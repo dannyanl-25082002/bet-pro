@@ -7,7 +7,7 @@ import { hashPassword, comparePassword, signAccessToken, signRefreshToken, verif
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
 import { normalizeEmail, parseRegistration, validatePassword } from "../lib/auth-validation";
 import { createRateLimiter } from "../lib/rate-limit";
-import { isTokenRevoked } from "../lib/security";
+import { isTokenRevoked, parseAllowedOrigins } from "../lib/security";
 import { buildPasswordResetEmail, buildVerifyEmail, buildEmailChangedNotice, sendEmail } from "../lib/mailer";
 import { logger } from "../lib/logger";
 
@@ -54,6 +54,18 @@ function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: 
 
 function clientIp(req: Request): string {
   return req.ip || "unknown";
+}
+
+/** Evita CSRF en endpoints que dependen de la cookie HttpOnly. */
+function hasTrustedOrigin(req: Request): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  const origin = req.get("origin");
+  if (!origin) return true; // Clientes no-browser; los navegadores envían Origin en POST.
+  const allowed = [
+    ...parseAllowedOrigins(process.env.CORS_ORIGINS),
+    ...parseAllowedOrigins(process.env.APP_URL),
+  ];
+  return allowed.includes(origin);
 }
 
 // Búsqueda de email sin distinguir mayúsculas (también encuentra cuentas antiguas guardadas con mayúsculas).
@@ -205,6 +217,7 @@ router.post("/login", async (req, res) => {
 // POST /api/auth/refresh
 router.post("/refresh", async (req, res) => {
   try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     if (rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
     // Compatibilidad temporal con clientes antiguos; las nuevas sesiones usan cookie HttpOnly.
     const refreshToken = req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken;
@@ -225,6 +238,7 @@ router.post("/refresh", async (req, res) => {
 // POST /api/auth/logout — revoca los tokens existentes de la cuenta y elimina la cookie local.
 router.post("/logout", requireAuth, async (req, res) => {
   try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     await db.update(usersTable)
       .set({ tokensValidAfter: new Date(Date.now() + 1000) })
       .where(eq(usersTable.id, req.userId!));
