@@ -20,6 +20,7 @@ export function resolveSecret(name: string, value: string | undefined, devFallba
 export interface AccessPayload {
   userId: number;
   role: string;
+  sessionId: string;
 }
 
 /**
@@ -31,14 +32,18 @@ export function isAccessPayload(payload: unknown): payload is AccessPayload {
   if (!payload || typeof payload !== "object") return false;
   const candidate = payload as Record<string, unknown>;
   return Number.isSafeInteger(candidate.userId) && Number(candidate.userId) > 0 &&
-    (candidate.role === "user" || candidate.role === "admin") && candidate.purpose === undefined;
+    (candidate.role === "user" || candidate.role === "admin") &&
+    typeof candidate.sessionId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.sessionId) &&
+    candidate.purpose === undefined;
 }
 
 /** Los refresh tokens solo pueden representar una sesión de usuario, nunca tokens de otro propósito. */
-export function isRefreshPayload(payload: unknown): payload is { userId: number } {
+export function isRefreshPayload(payload: unknown): payload is { userId: number; sessionId: string; tokenId: string } {
   if (!payload || typeof payload !== "object") return false;
   const candidate = payload as Record<string, unknown>;
   return Number.isSafeInteger(candidate.userId) && Number(candidate.userId) > 0 &&
+    typeof candidate.sessionId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.sessionId) &&
+    typeof candidate.tokenId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.tokenId) &&
     candidate.purpose === undefined && candidate.role === undefined;
 }
 
