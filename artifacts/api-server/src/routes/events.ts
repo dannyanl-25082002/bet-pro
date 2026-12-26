@@ -378,7 +378,7 @@ router.post("/selections/:selectionId/resolve", requireAdmin, async (req, res) =
       if (selection.eventStatus !== "finished") return { error: "EVENT_NOT_FINISHED" as const };
       const [updated] = await tx.update(betSelectionsTable).set({ status: status as Resolution })
         .where(and(eq(betSelectionsTable.id, selectionId), eq(betSelectionsTable.status, "pending"))).returning();
-      if (!updated) return { error: "ALREADY_RESOLVED" as const };
+      if (!updated) return { error: "ALREADY_RESOLVED" as const, betId: selection.betId };
       await recordBetSettlementAudit(tx, {
         idempotencyKey: `selection-resolve:${selectionId}`, action: "selection_resolved",
         entityType: "selection", entityId: selectionId, eventId: selection.eventId,
@@ -390,7 +390,9 @@ router.post("/selections/:selectionId/resolve", requireAdmin, async (req, res) =
     if ("error" in resolution) {
       if (resolution.error === "NOT_FOUND") return res.status(404).json({ error: "Selección no encontrada" });
       if (resolution.error === "EVENT_NOT_FINISHED") return res.status(409).json({ error: "La resolución manual solo está permitida después de finalizar el evento." });
-      return res.status(409).json({ error: "La selección ya fue resuelta" });
+      // Reintentar también puede completar una liquidación de apuesta interrumpida tras guardar la selección.
+      await resolveBetIfComplete(resolution.betId);
+      return res.status(409).json({ error: "La selección ya fue resuelta; se comprobó la liquidación de la apuesta." });
     }
     const updated = resolution.updated;
     await resolveBetIfComplete(updated.betId);
