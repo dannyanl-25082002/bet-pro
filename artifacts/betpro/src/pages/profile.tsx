@@ -56,9 +56,9 @@ export default function ProfilePage() {
       return;
     }
     try {
-      const result = await changePassword.mutateAsync({ data: { currentPassword: passwords.currentPassword, newPassword: passwords.newPassword } }) as { accessToken?: string; refreshToken?: string };
+      const result = await changePassword.mutateAsync({ data: { currentPassword: passwords.currentPassword, newPassword: passwords.newPassword } }) as { accessToken?: string };
       // El servidor cierra las otras sesiones y entrega tokens nuevos para esta.
-      if (result?.accessToken) login(result.accessToken, result.refreshToken);
+      if (result?.accessToken) login(result.accessToken);
       setPasswords({ currentPassword: "", newPassword: "", confirmPassword: "" });
       toast({ title: "Contrasena actualizada", description: "Tu contrasena ha sido cambiada exitosamente" });
     } catch (err: any) {
