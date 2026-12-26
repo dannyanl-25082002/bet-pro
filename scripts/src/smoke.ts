@@ -216,7 +216,7 @@ async function main() {
   check("informe financiero de conciliación responde y es de solo lectura", reconciliation.status === 200 && reconciliation.data?.readOnly === true && typeof reconciliation.data?.usersChecked === "number", reconciliation.data);
   check("el flujo registra operaciones financieras idempotentes", Array.isArray(reconciliation.data?.financialOperations) && reconciliation.data.financialOperations.length > 0, reconciliation.data?.financialOperations);
 
-  log("\\n8a. Inmutabilidad del registro financiero");
+  log("\n8a. Inmutabilidad del registro financiero");
   const auditKey = `smoke-immutable:${randomUUID()}`;
   await db.execute(sql`INSERT INTO financial_operations (idempotency_key, operation_type, user_id, reference_type, reference_id, amount, metadata)
     VALUES (${auditKey}, 'admin_adjustment', ${userId}, 'smoke_test', ${userId}, 0.01, '{"smoke":true}'::jsonb)`);
