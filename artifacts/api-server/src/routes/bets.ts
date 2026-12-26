@@ -89,14 +89,6 @@ router.post("/", requireAuth, async (req, res) => {
     const limits = parseBettingSettings(settings?.value);
     if (stakeAmount < Number(limits.minStake)) return res.status(400).json({ error: `La apuesta mínima es $${Number(limits.minStake).toFixed(2)}` });
     if (stakeAmount > Number(limits.maxStake)) return res.status(400).json({ error: `La apuesta máxima es $${Number(limits.maxStake).toFixed(2)}` });
-    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
-    const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay());
-    const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
-    const totalSince = async (date: Date) => stakedSince(req.userId!, date);
-    if (user.dailyBetLimit && await totalSince(startOfDay) + stakeAmount > Number(user.dailyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite diario de apuestas ($${Number(user.dailyBetLimit).toFixed(2)})` });
-    if (user.weeklyBetLimit && await totalSince(startOfWeek) + stakeAmount > Number(user.weeklyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite semanal de apuestas ($${Number(user.weeklyBetLimit).toFixed(2)})` });
-    if (user.monthlyBetLimit && await totalSince(startOfMonth) + stakeAmount > Number(user.monthlyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite mensual de apuestas ($${Number(user.monthlyBetLimit).toFixed(2)})` });
-    if (parseFloat(user.balance) < stakeAmount) return res.status(400).json({ error: "Saldo insuficiente" });
 
     // Validación de selecciones: el servidor decide el evento a partir de la cuota, nunca el cliente.
     if (type !== "single" && type !== "combined") return res.status(400).json({ error: "Tipo de apuesta no válido" });
@@ -132,6 +124,15 @@ router.post("/", requireAuth, async (req, res) => {
       return existing;
     });
     if (previousBet) return res.status(200).json(formatBet(previousBet));
+
+    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+    const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay());
+    const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
+    const totalSince = async (date: Date) => stakedSince(req.userId!, date);
+    if (user.dailyBetLimit && await totalSince(startOfDay) + stakeAmount > Number(user.dailyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite diario de apuestas (${Number(user.dailyBetLimit).toFixed(2)})` });
+    if (user.weeklyBetLimit && await totalSince(startOfWeek) + stakeAmount > Number(user.weeklyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite semanal de apuestas (${Number(user.weeklyBetLimit).toFixed(2)})` });
+    if (user.monthlyBetLimit && await totalSince(startOfMonth) + stakeAmount > Number(user.monthlyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite mensual de apuestas (${Number(user.monthlyBetLimit).toFixed(2)})` });
+    if (parseFloat(user.balance) < stakeAmount) return res.status(400).json({ error: "Saldo insuficiente" });
 
     // Calculate total odds
     const legOdds: number[] = [];
