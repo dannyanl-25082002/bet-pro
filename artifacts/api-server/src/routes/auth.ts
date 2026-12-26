@@ -223,11 +223,20 @@ router.post("/refresh", async (req, res) => {
 });
 
 // POST /api/auth/logout — revoca los tokens existentes de la cuenta y elimina la cookie local.
-router.post("/logout", requireAuth, async (req, res) => {
+router.post("/logout", async (req, res) => {
   try {
-    await db.update(usersTable)
-      .set({ tokensValidAfter: new Date(Date.now() + 1000) })
-      .where(eq(usersTable.id, req.userId!));
+    // La cookie permite cerrar sesión incluso si el access token ya expiró.
+    const token = req.cookies?.[REFRESH_COOKIE];
+    if (typeof token === "string" && token) {
+      try {
+        const payload = verifyRefreshToken(token);
+        await db.update(usersTable)
+          .set({ tokensValidAfter: new Date(Date.now() + 1000) })
+          .where(eq(usersTable.id, payload.userId));
+      } catch {
+        // La cookie inválida también debe poder eliminarse localmente.
+      }
+    }
     clearRefreshCookie(res);
     return res.status(204).end();
   } catch (err) {
