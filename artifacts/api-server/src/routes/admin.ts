@@ -369,6 +369,7 @@ router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
     // Se cierran las sesiones abiertas de esa cuenta.
     const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
     if (!updated) return res.status(404).json({ error: "Usuario no encontrado" });
+    await revokeAllSessions(userId, "admin_password_reset");
     await logAudit({ action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
     return res.json({ message: "Contraseña restablecida correctamente" });
   } catch (err) {
