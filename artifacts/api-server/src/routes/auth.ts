@@ -23,6 +23,26 @@ router.use((_req, res, next) => {
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 
+const REFRESH_COOKIE = "betpro_refresh";
+const REFRESH_COOKIE_MAX_AGE = 7 * 24 * HOUR;
+function setRefreshCookie(res: Response, token: string): void {
+  res.cookie(REFRESH_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+    maxAge: REFRESH_COOKIE_MAX_AGE,
+  });
+}
+function clearRefreshCookie(res: Response): void {
+  res.clearCookie(REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+  });
+}
+
 /** Devuelve true (y responde 429) si la clave superó el máximo dentro de la ventana. */
 function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: number): boolean {
   const { limited, retryAfterSec } = limiter.hit(key, maxAttempts, windowMs);
@@ -131,7 +151,8 @@ router.post("/register", async (req, res) => {
     issueEmailVerification(user).catch(err => logger.error({ err }, "No se pudo enviar la verificación de correo"));
     const accessToken = signAccessToken({ userId: user.id, role: user.role });
     const refreshToken = signRefreshToken({ userId: user.id });
-    return res.status(201).json({ accessToken, refreshToken, user: formatUser(user) });
+    setRefreshCookie(res, refreshToken);
+    return res.status(201).json({ accessToken, user: formatUser(user) });
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(400).json({ error: "El email o el nombre de usuario ya están registrados" });
     req.log.error(err);
@@ -173,7 +194,8 @@ router.post("/login", async (req, res) => {
     }
     const accessToken = signAccessToken({ userId: user.id, role: user.role });
     const refreshToken = signRefreshToken({ userId: user.id });
-    return res.json({ accessToken, refreshToken, user: formatUser(user) });
+    setRefreshCookie(res, refreshToken);
+    return res.json({ accessToken, user: formatUser(user) });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
@@ -184,17 +206,33 @@ router.post("/login", async (req, res) => {
 router.post("/refresh", async (req, res) => {
   try {
     if (rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
-    const { refreshToken } = req.body ?? {};
-    if (typeof refreshToken !== "string" || !refreshToken) return res.status(400).json({ error: "Refresh token requerido" });
+    // Compatibilidad temporal con clientes antiguos; las nuevas sesiones usan cookie HttpOnly.
+    const refreshToken = req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken;
+    if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
     const payload = verifyRefreshToken(refreshToken);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
     if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) return res.status(401).json({ error: "Sesión no válida" });
     if (user.status === "blocked") return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
     const newAccessToken = signAccessToken({ userId: user.id, role: user.role });
     const newRefreshToken = signRefreshToken({ userId: user.id });
-    return res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken, user: formatUser(user) });
+    setRefreshCookie(res, newRefreshToken);
+    return res.json({ accessToken: newAccessToken, user: formatUser(user) });
   } catch {
     return res.status(401).json({ error: "Refresh token inválido" });
+  }
+});
+
+// POST /api/auth/logout — revoca los tokens existentes de la cuenta y elimina la cookie local.
+router.post("/logout", requireAuth, async (req, res) => {
+  try {
+    await db.update(usersTable)
+      .set({ tokensValidAfter: new Date(Date.now() + 1000) })
+      .where(eq(usersTable.id, req.userId!));
+    clearRefreshCookie(res);
+    return res.status(204).end();
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo cerrar la sesión" });
   }
 });
 
@@ -242,7 +280,8 @@ router.post("/reset-password", async (req, res) => {
     }
     const passwordHash = await hashPassword(password);
     // Al restablecer la contraseña se cierran todas las sesiones abiertas de la cuenta.
-    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
+    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date(Date.now() + 1000) }).where(eq(usersTable.id, user.id));
+    clearRefreshCookie(res);
     return res.json({ message: "Contraseña actualizada correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -329,7 +368,8 @@ router.post("/2fa/verify", async (req, res) => {
       return res.status(403).json({ error: "Cuenta administrativa no disponible" });
     }
     limiter.reset(twoFactorKey);
-    return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), refreshToken: signRefreshToken({ userId: user.id }), user: formatUser(user) });
+    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
+    return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), user: formatUser(user) });
   } catch {
     return res.status(401).json({ error: "Verificación inválida o expirada" });
   }
@@ -369,11 +409,9 @@ router.post("/change-password", requireAuth, async (req, res) => {
     const passwordHash = await hashPassword(newPassword);
     // Se cierran las demás sesiones; esta recibe tokens nuevos para no interrumpir al usuario.
     await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
-    return res.json({
-      message: "Contraseña actualizada correctamente",
-      accessToken: signAccessToken({ userId: user.id, role: user.role }),
-      refreshToken: signRefreshToken({ userId: user.id }),
-    });
+    const accessToken = signAccessToken({ userId: user.id, role: user.role });
+    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
+    return res.json({ message: "Contraseña actualizada correctamente", accessToken });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
