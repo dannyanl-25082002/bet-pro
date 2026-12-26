@@ -85,7 +85,13 @@ paths:
     post:
       operationId: refreshToken
       tags: [auth]
-      summary: Refresh JWT token
+      summary: Refresh JWT token using the HttpOnly cookie
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshInput"
       responses:
         "200":
           description: OK
@@ -1802,9 +1808,8 @@ components:
 
     RefreshInput:
       type: object
-      required: [refreshToken]
       properties:
-        refreshToken: { type: string }
+        refreshToken: { type: string, description: "Legacy compatibility only; new clients use the HttpOnly cookie." }
 
     ForgotPasswordInput:
       type: object
