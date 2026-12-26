@@ -195,8 +195,13 @@ async function main() {
     });
     check("no permite resolver manualmente antes de finalizar el evento (409)", premature.status === 409, premature.data);
   }
-  const settle = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
-  check("admin liquida el evento", settle.status === 200, settle.data);
+  const [settleA, settleB] = await Promise.all([
+    api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } }),
+    api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 0, awayScore: 2 } }),
+  ]);
+  const settle = [settleA, settleB].find(result => result.status === 200) ?? settleA;
+  const rejectedConcurrent = [settleA, settleB].find(result => result.status === 409);
+  check("dos liquidaciones simultáneas con marcadores distintos: solo una gana el bloqueo", settle.status === 200 && !!rejectedConcurrent, { first: settleA, second: settleB });
   const again = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
   check("liquidar otra vez se rechaza (409)", again.status === 409, again.data);
   let betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
