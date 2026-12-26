@@ -240,7 +240,13 @@ router.post("/refresh", async (req, res) => {
     if (await rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
     const refreshToken = req.cookies?.[REFRESH_COOKIE];
     if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
-    const payload = verifyRefreshToken(refreshToken);
+    let payload: ReturnType<typeof verifyRefreshToken>;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: "Refresh token inválido" });
+    }
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
     if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) {
       clearRefreshCookie(res);
@@ -261,9 +267,10 @@ router.post("/refresh", async (req, res) => {
     const newAccessToken = signAccessToken({ userId: user.id, role: user.role, sessionId: rotation.sessionId });
     setRefreshCookie(res, rotation.refreshToken);
     return res.json({ accessToken: newAccessToken, user: formatUser(user) });
-  } catch {
-    clearRefreshCookie(res);
-    return res.status(401).json({ error: "Refresh token inválido" });
+  } catch (err) {
+    req.log.error(err);
+    // Un fallo de PostgreSQL no invalida una cookie válida: el cliente puede reintentar.
+    return res.status(503).json({ error: "No se pudo renovar la sesión temporalmente" });
   }
 });
 
