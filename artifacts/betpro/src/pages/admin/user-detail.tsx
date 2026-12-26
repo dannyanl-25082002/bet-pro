@@ -1,6 +1,6 @@
 import { useParams } from "wouter";
-import { useGetAdminUser, useUpdateAdminUser, useAdjustUserBalance } from "@workspace/api-client-react";
-import { useState } from "react";
+import { useGetAdminUser, useUpdateAdminUser, adjustUserBalance } from "@workspace/api-client-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,7 +27,7 @@ export default function AdminUserDetail() {
   const userId = parseInt(params.id);
   const { data: user, isLoading, refetch } = useGetAdminUser(userId);
   const updateUser = useUpdateAdminUser();
-  const adjustBalance = useAdjustUserBalance();
+  const adjustmentKey = useRef<string | null>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [adjustment, setAdjustment] = useState({ amount: "", reason: "", method: "transfermovil" });
@@ -61,7 +61,9 @@ export default function AdminUserDetail() {
     }
     if (!window.confirm(`${amount > 0 ? "Sumar" : "Restar"} $${Math.abs(amount).toFixed(2)} al saldo de ${u?.name ?? "este usuario"} (${adjustment.method}).\n\nMotivo: ${adjustment.reason.trim()}\n\nQuedará registrado en la auditoría.`)) return;
     try {
-      await adjustBalance.mutateAsync({ id: userId, data: { amount: Math.abs(parseFloat(adjustment.amount)), type: parseFloat(adjustment.amount) >= 0 ? "add" : "subtract", reason: adjustment.reason, method: adjustment.method as any } });
+      adjustmentKey.current ??= crypto.randomUUID();
+      await adjustUserBalance(userId, { amount: Math.abs(amount), type: amount >= 0 ? "add" : "subtract", reason: adjustment.reason.trim(), method: adjustment.method as any }, { headers: { "Idempotency-Key": adjustmentKey.current } });
+      adjustmentKey.current = null;
       refetch();
       setAdjustment({ amount: "", reason: "", method: "transfermovil" });
       toast({ title: "Saldo ajustado" });
@@ -130,8 +132,8 @@ export default function AdminUserDetail() {
               </select>
               <p className="text-xs text-muted-foreground">El saldo ajustado solo podrá retirarse mediante este método.</p>
             </div>
-            <Button type="submit" size="sm" variant="outline" disabled={adjustBalance.isPending}>
-              {adjustBalance.isPending ? "Ajustando..." : "Ajustar saldo"}
+            <Button type="submit" size="sm" variant="outline" disabled={false}>
+              Ajustar saldo
             </Button>
           </form>
         </div>
