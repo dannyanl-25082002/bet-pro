@@ -165,8 +165,15 @@ async function main() {
   } else {
     log("  · (se omite la prueba de cuota cambiada: 'Aceptar cambios de cuota' está activado)");
   }
-  const bet = await api("POST", "/api/bets", { token, body: { type: "single", amount: stake, selections: [selection] } });
+  const betBody = { type: "single", amount: stake, selections: [selection] };
+  const betKey = randomUUID();
+  check("apuesta válida sin clave idempotente se rechaza (400)", (await api("POST", "/api/bets", { token, body: betBody })).status === 400);
+  const bet = await api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } });
   check("apuesta simple responde 201", bet.status === 201, bet.data);
+  const betReplay = await api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } });
+  check("reintentar apuesta devuelve la misma apuesta sin duplicar", betReplay.status === 200 && betReplay.data?.id === bet.data?.id, betReplay.data);
+  const betConflict = await api("POST", "/api/bets", { token, body: { ...betBody, amount: stake + 1 }, headers: { "Idempotency-Key": betKey } });
+  check("reutilizar clave de apuesta con otro contenido se rechaza (409)", betConflict.status === 409 && betConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", betConflict.data);
   const betId: number = bet.data?.id;
   check("ganancia potencial = monto × cuota (redondeo exacto)", bet.data?.potentialWin === expectedPayout(stake, picked.odds), { esperado: expectedPayout(stake, picked.odds), recibido: bet.data?.potentialWin });
   wallet = (await api("GET", "/api/wallet", { token })).data;
@@ -199,8 +206,15 @@ async function main() {
     const balanceBefore = wallet.balance;
     check("retiro con monto cero se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 0, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
     check("retiro mayor al saldo se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 999999, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
-    const withdrawal = await api("POST", "/api/withdrawals", { token, body: { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } });
+    const withdrawalBody = { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test", notes: "smoke idempotency" };
+    const withdrawalKey = randomUUID();
+    check("retiro válido sin clave idempotente se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: withdrawalBody })).status === 400);
+    const withdrawal = await api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } });
     check("retiro válido responde 201", withdrawal.status === 201, withdrawal.data);
+    const withdrawalReplay = await api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } });
+    check("reintentar retiro devuelve la misma solicitud sin reservar dos veces", withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, withdrawalReplay.data);
+    const withdrawalConflict = await api("POST", "/api/withdrawals", { token, body: { ...withdrawalBody, notes: "contenido diferente" }, headers: { "Idempotency-Key": withdrawalKey } });
+    check("reutilizar clave de retiro con otro contenido se rechaza (409)", withdrawalConflict.status === 409 && withdrawalConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", withdrawalConflict.data);
     wallet = (await api("GET", "/api/wallet", { token })).data;
     check("el monto se reserva (saldo baja, retenido sube)", Math.abs(wallet.balance - (balanceBefore - withdrawAmount)) < 0.005 && Math.abs(wallet.retainedBalance - withdrawAmount) < 0.005, wallet);
     const completed = await api("POST", `/api/withdrawals/${withdrawal.data?.id}/review`, { token: admin, body: { action: "completed" } });
