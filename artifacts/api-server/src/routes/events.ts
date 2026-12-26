@@ -9,6 +9,7 @@ import { resolveSelection, type Resolution } from "../lib/settlement";
 import { combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
+import { recordBetSettlementAudit } from "../lib/bet-settlement-audit";
 import type { Response } from "express";
 
 const router = Router();
@@ -248,12 +249,19 @@ router.post("/:id/settle", requireAdmin, async (req, res) => {
     if (!Number.isInteger(homeScore) || !Number.isInteger(awayScore) || homeScore < 0 || awayScore < 0) {
       return res.status(400).json({ error: "El marcador debe contener enteros no negativos" });
     }
-    const [currentEvent] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
-    if (!currentEvent) return res.status(404).json({ error: "Evento no encontrado" });
-    if (currentEvent.status === "finished") return res.status(400).json({ error: "El evento ya fue liquidado" });
-    if (currentEvent.status === "cancelled") return res.status(400).json({ error: "El evento está cancelado; usa POST /events/:id/cancel para reintentar los reembolsos" });
-
-    await db.update(eventsTable).set({ status: "suspended", homeScore, awayScore, updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+    const gate = await db.transaction(async (tx) => {
+      const [event] = await tx.select().from(eventsTable).where(eq(eventsTable.id, eventId)).for("update").limit(1);
+      if (!event) return "NOT_FOUND" as const;
+      if (event.status === "finished") return "FINISHED" as const;
+      if (event.status === "cancelled") return "CANCELLED" as const;
+      if (event.status === "suspended" && (event.homeScore !== homeScore || event.awayScore !== awayScore)) return "SCORE_CONFLICT" as const;
+      await tx.update(eventsTable).set({ status: "suspended", homeScore, awayScore, updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+      return "OK" as const;
+    });
+    if (gate === "NOT_FOUND") return res.status(404).json({ error: "Evento no encontrado" });
+    if (gate === "FINISHED") return res.status(409).json({ error: "El evento ya fue liquidado" });
+    if (gate === "CANCELLED") return res.status(409).json({ error: "El evento está cancelado; usa POST /events/:id/cancel para reintentar los reembolsos" });
+    if (gate === "SCORE_CONFLICT") return res.status(409).json({ error: "El evento ya tiene una liquidación iniciada con otro marcador. No se puede sustituir automáticamente." });
 
     const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
     const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
@@ -272,7 +280,18 @@ router.post("/:id/settle", requireAdmin, async (req, res) => {
     }
     for (const betId of new Set(selections.map(s => s.betId))) await resolveBetIfComplete(betId);
 
-    await db.update(eventsTable).set({ status: "finished", updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+    await db.transaction(async (tx) => {
+      await tx.update(eventsTable).set({ status: "finished", updatedAt: new Date() })
+        .where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, "suspended"),
+          eq(eventsTable.homeScore, homeScore), eq(eventsTable.awayScore, awayScore)));
+      await recordBetSettlementAudit(tx, {
+        idempotencyKey: `event-settle:${eventId}:${homeScore}:${awayScore}`,
+        action: "event_settled", entityType: "event", entityId: eventId, eventId,
+        performedBy: req.userId!, outcome: "finished", homeScore, awayScore,
+        notes: typeof notes === "string" ? notes : "",
+        metadata: { pendingManualSelections: pendingManualSelections.length },
+      });
+    });
     await logAudit({
       action: "settle_event",
       entityType: "event",
@@ -299,15 +318,27 @@ router.post("/:id/cancel", requireAdmin, async (req, res) => {
   try {
     const eventId = parseInt(req.params.id as string);
     if (!Number.isInteger(eventId)) return res.status(400).json({ error: "ID de evento no válido" });
-    const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
-    if (!event) return res.status(404).json({ error: "Evento no encontrado" });
-    if (event.status === "finished") return res.status(400).json({ error: "Un evento liquidado no se puede cancelar" });
-
-    await db.update(eventsTable).set({ status: "cancelled", updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+    const gate = await db.transaction(async (tx) => {
+      const [event] = await tx.select().from(eventsTable).where(eq(eventsTable.id, eventId)).for("update").limit(1);
+      if (!event) return "NOT_FOUND" as const;
+      if (event.status === "finished") return "FINISHED" as const;
+      if (event.status === "suspended") return "SETTLING" as const;
+      await tx.update(eventsTable).set({ status: "cancelled", updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+      return "OK" as const;
+    });
+    if (gate === "NOT_FOUND") return res.status(404).json({ error: "Evento no encontrado" });
+    if (gate === "FINISHED") return res.status(409).json({ error: "Un evento liquidado no se puede cancelar" });
+    if (gate === "SETTLING") return res.status(409).json({ error: "El evento está en proceso de liquidación; completa o reintenta esa operación antes de cancelarlo." });
     const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
     await db.update(betSelectionsTable).set({ status: "cancelled" }).where(and(eq(betSelectionsTable.eventId, eventId), eq(betSelectionsTable.status, "pending")));
     for (const betId of new Set(selections.map(s => s.betId))) await resolveBetIfComplete(betId);
 
+    await db.transaction(async (tx) => recordBetSettlementAudit(tx, {
+      idempotencyKey: `event-cancel:${eventId}`, action: "event_cancelled",
+      entityType: "event", entityId: eventId, eventId, performedBy: req.userId!,
+      outcome: "cancelled", metadata: { affectedBets: new Set(selections.map(s => s.betId)).size },
+      notes: typeof req.body?.notes === "string" ? req.body.notes : "",
+    }));
     await logAudit({ action: "cancel_event", entityType: "event", entityId: eventId, performedBy: req.userId!, details: `Evento cancelado. Apuestas afectadas: ${new Set(selections.map(s => s.betId)).size}` });
     return res.json({ message: "Evento cancelado y apuestas reembolsadas" });
   } catch (err) {
@@ -324,12 +355,39 @@ router.post("/selections/:selectionId/resolve", requireAdmin, async (req, res) =
     const { status, notes } = req.body;
     if (!Number.isInteger(selectionId)) return res.status(400).json({ error: "ID de selección no válido" });
     if (!["won", "lost", "cancelled"].includes(status)) return res.status(400).json({ error: "Estado inválido" });
-    const [updated] = await db.update(betSelectionsTable).set({ status: status as Resolution })
-      .where(and(eq(betSelectionsTable.id, selectionId), eq(betSelectionsTable.status, "pending")))
-      .returning();
-    if (!updated) return res.status(400).json({ error: "La selección no existe o ya fue resuelta" });
+    if (typeof notes !== "string" || notes.trim().length < 3 || notes.length > 2000) {
+      return res.status(400).json({ error: "Debes indicar un motivo de resolución de entre 3 y 2000 caracteres" });
+    }
+    const resolution = await db.transaction(async (tx) => {
+      const [selection] = await tx.select({
+        id: betSelectionsTable.id, betId: betSelectionsTable.betId,
+        eventId: betSelectionsTable.eventId, userId: betsTable.userId,
+        eventStatus: eventsTable.status,
+      }).from(betSelectionsTable)
+        .innerJoin(eventsTable, eq(betSelectionsTable.eventId, eventsTable.id))
+        .innerJoin(betsTable, eq(betSelectionsTable.betId, betsTable.id))
+        .where(eq(betSelectionsTable.id, selectionId)).for("update").limit(1);
+      if (!selection) return { error: "NOT_FOUND" as const };
+      if (selection.eventStatus !== "finished") return { error: "EVENT_NOT_FINISHED" as const };
+      const [updated] = await tx.update(betSelectionsTable).set({ status: status as Resolution })
+        .where(and(eq(betSelectionsTable.id, selectionId), eq(betSelectionsTable.status, "pending"))).returning();
+      if (!updated) return { error: "ALREADY_RESOLVED" as const };
+      await recordBetSettlementAudit(tx, {
+        idempotencyKey: `selection-resolve:${selectionId}`, action: "selection_resolved",
+        entityType: "selection", entityId: selectionId, eventId: selection.eventId,
+        betId: selection.betId, selectionId, userId: selection.userId, performedBy: req.userId!,
+        outcome: status, notes,
+      });
+      return { updated };
+    });
+    if ("error" in resolution) {
+      if (resolution.error === "NOT_FOUND") return res.status(404).json({ error: "Selección no encontrada" });
+      if (resolution.error === "EVENT_NOT_FINISHED") return res.status(409).json({ error: "La resolución manual solo está permitida después de finalizar el evento." });
+      return res.status(409).json({ error: "La selección ya fue resuelta" });
+    }
+    const updated = resolution.updated;
     await resolveBetIfComplete(updated.betId);
-    await logAudit({ action: `resolve_selection_${status}`, entityType: "bet_selection", entityId: selectionId, performedBy: req.userId!, details: `Apuesta #${updated.betId}. ${notes || ""}` });
+    await logAudit({ action: `resolve_selection_${status}`, entityType: "bet_selection", entityId: selectionId, performedBy: req.userId!, details: `Apuesta #${updated.betId}. ${notes}` });
     return res.json({ message: "Selección resuelta", betId: updated.betId });
   } catch (err) {
     req.log.error(err);
