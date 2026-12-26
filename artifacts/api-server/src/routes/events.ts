@@ -183,6 +183,10 @@ router.patch("/:id", requireAdmin, async (req, res) => {
     const { startTime, status, homeScore, awayScore, isFeatured } = req.body;
     const [current] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
     if (!current) return res.status(404).json({ error: "Evento no encontrado" });
+    if (["suspended", "finished", "cancelled"].includes(current.status) &&
+      (homeScore !== undefined || awayScore !== undefined)) {
+      return res.status(409).json({ error: "El marcador de un evento suspendido, liquidado o cancelado no se puede modificar desde edición general." });
+    }
 
     if (status !== undefined) {
       if (status === "finished") return res.status(400).json({ error: "Para cerrar un evento usa la liquidación (POST /events/:id/settle)" });
@@ -203,7 +207,10 @@ router.patch("/:id", requireAdmin, async (req, res) => {
     if (homeScore !== undefined) updates.homeScore = homeScore;
     if (awayScore !== undefined) updates.awayScore = awayScore;
     if (isFeatured !== undefined) updates.isFeatured = Boolean(isFeatured);
-    const [event] = await db.update(eventsTable).set(updates).where(eq(eventsTable.id, eventId)).returning();
+    // Compare-and-set evita que una edición le gane a una liquidación que acaba de suspender el evento.
+    const [event] = await db.update(eventsTable).set(updates)
+      .where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, current.status))).returning();
+    if (!event) return res.status(409).json({ error: "El evento cambió durante la edición. Recarga y vuelve a intentarlo." });
     await logAudit({ action: "update_event", entityType: "event", entityId: event.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     return res.json(await enrichEvent(event));
   } catch (err) {
