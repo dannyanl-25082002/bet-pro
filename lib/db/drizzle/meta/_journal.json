@@ -71,6 +71,13 @@
       "when": 1798312000000,
       "tag": "0009_shared_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798314000000,
+      "tag": "0010_persistent_sessions",
+      "breakpoints": true
     }
   ]
 }
