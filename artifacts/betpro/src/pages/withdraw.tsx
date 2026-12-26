@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import Layout from "@/components/layout";
 import { createWithdrawal as submitWithdrawal, useGetWallet } from "@workspace/api-client-react";
-import { getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
+import { fingerprintFinancialRequest, getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -49,10 +49,11 @@ export default function WithdrawPage() {
       return;
     }
     const payload = { amount, method: selectedMethod as any, toPhone: form.toPhone, holderName: form.holderName, notes: form.notes || undefined };
-    const fingerprint = JSON.stringify(payload);
-    const idempotencyKey = getFinancialRequestKey("withdrawal", fingerprint);
     setIsSubmitting(true);
+    let fingerprint: string | undefined;
     try {
+      fingerprint = await fingerprintFinancialRequest(payload);
+      const idempotencyKey = getFinancialRequestKey("withdrawal", fingerprint);
       await submitWithdrawal(payload, { headers: { "Idempotency-Key": idempotencyKey } });
       clearFinancialRequestKey("withdrawal", fingerprint);
       queryClient.invalidateQueries({ queryKey: getGetWithdrawalsQueryKey() });
@@ -83,10 +84,9 @@ export default function WithdrawPage() {
           <h1 className="text-2xl font-black">Retirar</h1>
           <p className="text-muted-foreground text-sm">Saldo total disponible: <span className="text-primary font-bold">${balance.toFixed(2)}</span></p>
         </div>
-
         <div>
           <Label className="mb-2 block">Metodo de cobro</Label>
-         {availableMethods.length === 0 ? <p className="text-sm text-muted-foreground rounded-lg border border-border p-4">No tienes saldo disponible asociado a un método de retiro. Primero realiza y espera la aprobación de un depósito.</p> : <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {availableMethods.length === 0 ? <p className="text-sm text-muted-foreground rounded-lg border border-border p-4">No tienes saldo disponible asociado a un método de retiro. Primero realiza y espera la aprobación de un depósito.</p> : <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {availableMethods.map(m => (
               <button key={m.id} onClick={() => setMethod(m.id)}
                 className={cn("flex flex-col items-center gap-1 p-3 rounded-lg border text-xs font-medium transition-all", selectedMethod === m.id ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:border-primary/40")}>
@@ -97,7 +97,6 @@ export default function WithdrawPage() {
           </div>}
           {availableMethods.length > 0 && <p className="text-xs text-muted-foreground mt-2">Solo puedes retirar fondos del mismo método con el que fueron depositados.</p>}
         </div>
-
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">
             <Label htmlFor="amount">Monto a retirar (CUP) *</Label>
