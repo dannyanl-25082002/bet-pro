@@ -107,6 +107,39 @@ async function main() {
   check("reset elimina el contador compartido", afterReset.limited === false && afterReset.retryAfterSec >= 1 && afterReset.retryAfterSec <= 60, afterReset);
   await limiter.reset(rateLimitKey);
 
+  // Reproduce la carrera: el barrido selecciona una fila vencida mientras otra
+  // transacción la bloquea y renueva su ventana. El DELETE debe revalidar reset_at.
+  const sweepRaceKey = `smoke-rate-limit-sweep:${randomUUID()}`;
+  const sweepRaceHash = hashRateLimitKey(sweepRaceKey);
+  await db.execute(sql`INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
+    VALUES (${sweepRaceHash}, 4, now() - interval '1 minute')`);
+  let sweepPromise: Promise<unknown> | undefined;
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT key_hash FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash} FOR UPDATE`);
+    sweepPromise = db.execute(sql`
+      WITH expired AS (
+        SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
+        ORDER BY reset_at LIMIT 500
+      )
+      DELETE FROM rate_limit_buckets AS buckets USING expired
+      WHERE buckets.key_hash = expired.key_hash
+        AND buckets.reset_at <= now()
+    `);
+    await sleep(100);
+    await tx.execute(sql`UPDATE rate_limit_buckets
+      SET hit_count = 5, reset_at = now() + interval '1 minute'
+      WHERE key_hash = ${sweepRaceHash}`);
+  });
+  await sweepPromise;
+  const sweepRaceRow = await db.execute(sql`SELECT hit_count, reset_at > now() AS renewed
+    FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash}`);
+  check("el barrido no elimina un contador renovado concurrentemente",
+    sweepRaceRow.rows.length === 1 &&
+    Number((sweepRaceRow.rows[0] as { hit_count: number }).hit_count) === 5 &&
+    (sweepRaceRow.rows[0] as { renewed: boolean }).renewed === true,
+    sweepRaceRow.rows);
+  await db.execute(sql`DELETE FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash}`);
+
   log("\n2. Registro y sesión");
   const base = { name: "Smoke Test", username: `smoke${stamp}`.slice(0, 30), email, phone: "5355550000", password };
   check("registro sin aceptar términos se rechaza (400)", (await api("POST", "/api/auth/register", { body: { ...base, acceptTerms: false } })).status === 400);
