@@ -45,7 +45,6 @@ router.get("/", requireAuth, async (req, res) => {
       .orderBy(desc(withdrawalsTable.createdAt)).limit(limitNum).offset((pageNum - 1) * limitNum);
     return res.json({ data: rows.map(w => ({ ...w, amount: parseFloat(w.amount) })), total: count, page: pageNum, limit: limitNum });
   } catch (err) {
-    if (err instanceof Error && err.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra solicitud de retiro", code: "IDEMPOTENCY_KEY_REUSED" });
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
   }
