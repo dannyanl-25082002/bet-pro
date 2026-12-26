@@ -96,15 +96,23 @@ function parseRecoveryHashes(value: string | null | undefined): string[] {
 }
 
 async function consumeRecoveryCode(record: typeof userTwoFactorTable.$inferSelect, code: string) {
-  const hashes = parseRecoveryHashes(record.recoveryCodesHash);
-  for (let index = 0; index < hashes.length; index++) {
-    if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
-      hashes.splice(index, 1);
-      await db.update(userTwoFactorTable).set({ recoveryCodesHash: JSON.stringify(hashes), updatedAt: new Date() }).where(eq(userTwoFactorTable.id, record.id));
-      return true;
+  // Bloquea la fila para impedir que dos solicitudes consuman simultáneamente el mismo código.
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(userTwoFactorTable)
+      .where(eq(userTwoFactorTable.id, record.id)).for("update");
+    if (!current) return false;
+    const hashes = parseRecoveryHashes(current.recoveryCodesHash);
+    for (let index = 0; index < hashes.length; index++) {
+      if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
+        hashes.splice(index, 1);
+        await tx.update(userTwoFactorTable)
+          .set({ recoveryCodesHash: JSON.stringify(hashes), updatedAt: new Date() })
+          .where(eq(userTwoFactorTable.id, current.id));
+        return true;
+      }
     }
-  }
-  return false;
+    return false;
+  });
 }
 
 // POST /api/auth/register
