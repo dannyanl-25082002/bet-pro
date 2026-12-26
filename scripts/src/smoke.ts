@@ -183,6 +183,10 @@ async function main() {
   check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
 
   log("\n6. Liquidación");
+  const unforcedBetSettlement = await api("POST", `/api/admin/bets/${betId}/settle`, { token: admin, body: { status: "won" } });
+  check("no permite liquidar manualmente una apuesta con selecciones pendientes sin forzar (409)", unforcedBetSettlement.status === 409, unforcedBetSettlement.data);
+  const forcedWithoutReason = await api("POST", `/api/admin/bets/${betId}/settle`, { token: admin, body: { status: "won", force: true } });
+  check("exige motivo para una liquidación forzada (400)", forcedWithoutReason.status === 400, forcedWithoutReason.data);
   const pendingBetDetails = await api("GET", `/api/bets/${betId}`, { token });
   const firstSelectionId = pendingBetDetails.data?.selections?.[0]?.id;
   if (firstSelectionId) {
