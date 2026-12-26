@@ -3,7 +3,7 @@ import type { Request, Response } from "express";
 import crypto from "node:crypto";
 import { db, usersTable, userTwoFactorTable, authSessionsTable } from "@workspace/db";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
-import { hashPassword, comparePassword, signAccessToken, signRefreshToken, verifyRefreshToken, signTwoFactorToken, verifyTwoFactorToken, encryptTwoFactorSecret, decryptTwoFactorSecret, generateTotpSecret, generateRecoveryCode, verifyTotp, getTotpCounter, createOtpAuthUrl } from "../lib/auth";
+import { hashPassword, comparePassword, signAccessToken, verifyRefreshToken, signTwoFactorToken, verifyTwoFactorToken, encryptTwoFactorSecret, decryptTwoFactorSecret, generateTotpSecret, generateRecoveryCode, verifyTotp, getTotpCounter, createOtpAuthUrl } from "../lib/auth";
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
 import { normalizeEmail, parseRegistration, validatePassword } from "../lib/auth-validation";
 import { createRateLimiter } from "../lib/rate-limit";
