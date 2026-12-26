@@ -68,6 +68,20 @@ router.post("/", requireAuth, async (req, res) => {
     });
     const requestKey = ["withdrawal", req.userId, clientKey].join(":");
 
+    const previousWithdrawal = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
+        FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
+      if (prior.rows.length === 0) return null;
+      const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+      if (row.request_type !== "withdrawal" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
+      const [existing] = await tx.select().from(withdrawalsTable)
+        .where(and(eq(withdrawalsTable.id, Number(row.resource_id)), eq(withdrawalsTable.userId, req.userId!))).limit(1);
+      if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
+      return existing;
+    });
+    if (previousWithdrawal) return res.status(200).json({ ...previousWithdrawal, amount: parseFloat(previousWithdrawal.amount), user: null });
+
     // Con REQUIRE_EMAIL_VERIFICATION=true solo retiran las cuentas con el correo verificado.
     if (process.env.REQUIRE_EMAIL_VERIFICATION === "true") {
       const [account] = await db.select({ emailVerifiedAt: usersTable.emailVerifiedAt }).from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
