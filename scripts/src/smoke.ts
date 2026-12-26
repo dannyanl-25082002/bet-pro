@@ -213,8 +213,53 @@ async function main() {
   check("email repetido con otras mayúsculas se rechaza", duplicate.status === 400, duplicate.data);
   const me = await api("GET", "/api/users/me", { token });
   check("GET /api/users/me devuelve el usuario", me.status === 200 && me.data?.email === email, me.data);
+  const firstRefreshCookie = refreshCookie;
   const refreshed = await api("POST", "/api/auth/refresh");
-  check("refresh por cookie HttpOnly devuelve access token sin exponer refresh token", refreshed.status === 200 && !!refreshed.data?.accessToken && !refreshed.data?.refreshToken && !!refreshCookie, refreshed.data);
+  check("refresh por cookie HttpOnly rota el token y devuelve access token", refreshed.status === 200 && !!refreshed.data?.accessToken && !refreshed.data?.refreshToken && !!refreshCookie && refreshCookie !== firstRefreshCookie, refreshed.data);
+  const sessionListA = await api("GET", "/api/auth/sessions", { token });
+  const sessionA = sessionListA.data?.sessions?.[0];
+  check("la sesión de registro aparece en el listado con dispositivo y marca actual", sessionListA.status === 200 && sessionListA.data?.sessions?.length === 1 && sessionA?.current === true && !!sessionA?.id, sessionListA.data);
+
+  // Reutilizar el refresh token ya consumido debe revocar toda su sesión/familia.
+  refreshCookie = firstRefreshCookie;
+  const replayedRefresh = await api("POST", "/api/auth/refresh");
+  check("reutilizar un refresh token consumido responde 401", replayedRefresh.status === 401, replayedRefresh.data);
+  check("la reutilización revoca inmediatamente el access token de esa sesión", (await api("GET", "/api/users/me", { token })).status === 401);
+
+  // Dos inicios de sesión crean sesiones independientes; revocar una no afecta a la otra.
+  const loginB = await api("POST", "/api/auth/login", { body: { email, password } });
+  const tokenB: string = loginB.data?.accessToken;
+  const loginC = await api("POST", "/api/auth/login", { body: { email, password } });
+  const tokenC: string = loginC.data?.accessToken;
+  const sessionListBC = await api("GET", "/api/auth/sessions", { token: tokenC });
+  const sessionsBC = sessionListBC.data?.sessions ?? [];
+  const sessionB = sessionsBC.find((session: any) => session.current === false);
+  const sessionC = sessionsBC.find((session: any) => session.current === true);
+  check("cada login crea una sesión independiente", loginB.status === 200 && loginC.status === 200 && sessionsBC.length === 2 && !!sessionB && !!sessionC, sessionsBC);
+  const revokeB = await api("DELETE", `/api/auth/sessions/${sessionB?.id}`, { token: tokenC });
+  check("se puede revocar otra sesión del mismo usuario", revokeB.status === 204, revokeB.data);
+  check("la sesión revocada pierde acceso inmediatamente", (await api("GET", "/api/users/me", { token: tokenB })).status === 401);
+  check("revocar otro dispositivo no afecta a la sesión actual", (await api("GET", "/api/users/me", { token: tokenC })).status === 200);
+  const revokeCurrent = await api("DELETE", `/api/auth/sessions/${sessionC?.id}`, { token: tokenC });
+  check("se puede revocar también la sesión actual", revokeCurrent.status === 204);
+  check("la sesión actual revocada deja de autorizar peticiones", (await api("GET", "/api/users/me", { token: tokenC })).status === 401);
+
+  const loginD = await api("POST", "/api/auth/login", { body: { email, password } });
+  token = loginD.data?.accessToken;
+  const activeSessions = await api("GET", "/api/auth/sessions", { token });
+  check("una nueva autenticación crea una sesión limpia después de las revocaciones", loginD.status === 200 && activeSessions.status === 200 && activeSessions.data?.sessions?.length === 1 && activeSessions.data.sessions[0].current === true, activeSessions.data);
+  const sessionAudit = await db.execute(sql`SELECT action FROM auth_session_audit WHERE user_id = ${userId}`);
+  const sessionActions = sessionAudit.rows.map((row: any) => row.action);
+  check("la auditoría registra creación, rotación, reutilización y revocaciones", ["created", "refreshed", "reuse_detected", "revoked"].every(action => sessionActions.includes(action)), sessionActions);
+  let sessionAuditSqlState: string | undefined;
+  try {
+    await db.execute(sql`UPDATE auth_session_audit SET action = 'tampered' WHERE user_id = ${userId}`);
+  } catch (error) {
+    const failure = error as { code?: string; cause?: { code?: string } };
+    sessionAuditSqlState = failure.code ?? failure.cause?.code;
+  }
+  check("la auditoría de sesiones bloquea UPDATE con SQLSTATE 55000", sessionAuditSqlState === "55000", sessionAuditSqlState);
+
   check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
 
   log("\n3. Administrador");
