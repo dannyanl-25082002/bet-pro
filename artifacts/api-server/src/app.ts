@@ -46,7 +46,10 @@ app.use((_req, res, next) => {
 });
 
 // En producción el navegador llega por el mismo origen (rewrite del frontend); solo se permiten los orígenes de CORS_ORIGINS.
-const allowedOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
+const configuredOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
+const allowedOrigins = process.env.NODE_ENV === "production"
+  ? configuredOrigins.filter(origin => origin.startsWith("https://"))
+  : configuredOrigins;
 const corsOptions = allowedOrigins.length > 0
   ? { origin: allowedOrigins, credentials: true }
   : process.env.NODE_ENV === "production"
