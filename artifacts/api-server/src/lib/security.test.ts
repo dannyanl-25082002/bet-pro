@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveSecret, isAccessPayload } from "./security";
+import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
 import { createRateLimiter } from "./rate-limit";
 import { buildPasswordResetEmail } from "./mailer-template";
@@ -17,13 +17,33 @@ test("resolveSecret: fuera de producción usa el valor de desarrollo", () => {
   assert.equal(resolveSecret("JWT_SECRET", "real", "dev", "development"), "real");
 });
 
-test("isAccessPayload rechaza el token temporal de 2FA y payloads incompletos", () => {
+test("isAccessPayload rechaza roles desconocidos, IDs inválidos y tokens temporales", () => {
   assert.equal(isAccessPayload({ userId: 1, role: "admin" }), true);
+  assert.equal(isAccessPayload({ userId: 2, role: "user" }), true);
   assert.equal(isAccessPayload({ userId: 1, role: "admin", purpose: "2fa" }), false);
   assert.equal(isAccessPayload({ userId: "1", role: "admin" }), false);
+  assert.equal(isAccessPayload({ userId: 0, role: "admin" }), false);
+  assert.equal(isAccessPayload({ userId: 1, role: "owner" }), false);
   assert.equal(isAccessPayload({ userId: 1 }), false);
   assert.equal(isAccessPayload(null), false);
   assert.equal(isAccessPayload("token"), false);
+});
+
+test("isRefreshPayload acepta solo IDs válidos y rechaza payloads con otros propósitos", () => {
+  assert.equal(isRefreshPayload({ userId: 7 }), true);
+  assert.equal(isRefreshPayload({ userId: "7" }), false);
+  assert.equal(isRefreshPayload({ userId: 0 }), false);
+  assert.equal(isRefreshPayload({ userId: 7, role: "admin" }), false);
+  assert.equal(isRefreshPayload({ userId: 7, purpose: "2fa" }), false);
+  assert.equal(isRefreshPayload(null), false);
+});
+
+test("isTwoFactorPayload exige un administrador y el propósito 2FA", () => {
+  assert.equal(isTwoFactorPayload({ userId: 7, role: "admin", purpose: "2fa" }), true);
+  assert.equal(isTwoFactorPayload({ userId: 7, role: "user", purpose: "2fa" }), false);
+  assert.equal(isTwoFactorPayload({ userId: 7, role: "admin" }), false);
+  assert.equal(isTwoFactorPayload({ userId: 0, role: "admin", purpose: "2fa" }), false);
+  assert.equal(isTwoFactorPayload(null), false);
 });
 
 test("normalizeEmail: minúsculas, recorta y valida formato", () => {
