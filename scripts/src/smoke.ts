@@ -130,11 +130,12 @@ async function main() {
     let sweepIsBlocked = false;
     for (let attempt = 0; attempt < 100; attempt++) {
       const activity = await tx.execute(sql`
-        SELECT 1 FROM pg_stat_activity
-        WHERE pid <> pg_backend_pid()
-          AND datname = current_database()
-          AND wait_event_type = 'Lock'
-          AND query LIKE '%WITH expired AS%'
+        SELECT 1 FROM pg_stat_activity AS activity
+        WHERE activity.pid <> pg_backend_pid()
+          AND activity.datname = current_database()
+          AND activity.state = 'active'
+          AND pg_blocking_pids(activity.pid) @> ARRAY[pg_backend_pid()]
+          AND activity.query ILIKE '%rate_limit_buckets%'
         LIMIT 1
       `);
       if (activity.rows.length > 0) {
