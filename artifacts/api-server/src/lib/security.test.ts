@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins } from "./security";
+import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins, isTrustedRequestOrigin } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
 import { createRateLimiter } from "./rate-limit";
 import { buildPasswordResetEmail } from "./mailer-template";
@@ -102,6 +102,16 @@ test("rate limiter: reset y barrido de entradas vencidas", () => {
   time = 5000;
   limiter.sweep();
   assert.equal(limiter.size(), 0);
+});
+
+test("isTrustedRequestOrigin exige un Origin exacto permitido en producción", () => {
+  const allowed = ["https://app.example.com", "https://admin.example.com"];
+  assert.equal(isTrustedRequestOrigin("https://app.example.com", "production", allowed), true);
+  assert.equal(isTrustedRequestOrigin("https://evil.example", "production", allowed), false);
+  assert.equal(isTrustedRequestOrigin(undefined, "production", allowed), false);
+  assert.equal(isTrustedRequestOrigin("", "production", allowed), false);
+  assert.equal(isTrustedRequestOrigin("https://app.example.com/", "production", allowed), false);
+  assert.equal(isTrustedRequestOrigin(undefined, "test", allowed), true);
 });
 
 test("parseAllowedOrigins acepta solo orígenes HTTP(S) sin rutas ni credenciales", () => {
