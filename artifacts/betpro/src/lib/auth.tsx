@@ -10,7 +10,7 @@ interface AuthContextType {
   isAdmin: boolean;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (token: string, refreshToken?: string | null) => void;
+  login: (token: string) => void;
   logout: () => void;
 }
 
@@ -70,7 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } as any
   });
 
-  const login = (newToken: string, _refreshToken?: string | null) => {
+  const login = (newToken: string) => {
     accessTokenInMemory = newToken;
     setToken(newToken);
   };
