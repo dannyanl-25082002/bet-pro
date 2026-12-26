@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
-import { getGetMeQueryKey } from "@workspace/api-client-react";
+import { getGetMeQueryKey, customFetch } from "@workspace/api-client-react";
 import { User, Lock, ShieldCheck, MonitorSmartphone, RefreshCw, LogOut } from "lucide-react";
 
 export default function ProfilePage() {
