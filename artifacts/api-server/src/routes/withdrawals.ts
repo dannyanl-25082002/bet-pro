@@ -20,6 +20,7 @@ const WITHDRAWAL_LIMITS = { min: envNumber("MIN_WITHDRAWAL", 1), max: envNumber(
 const MAX_PENDING_WITHDRAWALS = 5;
 
 class InsufficientFundsError extends Error {}
+class TooManyPendingWithdrawalsError extends Error {}
 
 async function enrichWithdrawal(w: typeof withdrawalsTable.$inferSelect) {
   const [user] = await db.select().from(usersTable).where(eq(usersTable.id, w.userId)).limit(1);
@@ -61,16 +62,16 @@ router.post("/", requireAuth, async (req, res) => {
       if (!account?.emailVerifiedAt) return res.status(403).json({ error: "Verifica tu correo electrónico antes de solicitar un retiro", code: "EMAIL_NOT_VERIFIED" });
     }
 
-    const [{ count: pendingCount }] = await db.select({ count: sql<number>`count(*)::int` }).from(withdrawalsTable)
-      .where(and(eq(withdrawalsTable.userId, req.userId!), eq(withdrawalsTable.status, "pending")));
-    if (pendingCount >= MAX_PENDING_WITHDRAWALS) {
-      return res.status(429).json({ error: "Tienes demasiados retiros pendientes. Espera a que se procesen antes de solicitar otro." });
-    }
-
     await getPaymentBalances(req.userId!);
     let withdrawal: typeof withdrawalsTable.$inferSelect;
     try {
       [withdrawal] = await db.transaction(async (tx) => {
+        // El bloqueo por usuario hace atómico el límite de retiros pendientes.
+        await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+        const pendingResult = await tx.execute(sql`SELECT count(*)::int AS count FROM withdrawals WHERE user_id = ${req.userId} AND status = 'pending'`);
+        if (Number((pendingResult.rows[0] as { count: number }).count) >= MAX_PENDING_WITHDRAWALS) {
+          throw new TooManyPendingWithdrawalsError();
+        }
         await tx.insert(userPaymentBalancesTable).values({ userId: req.userId!, method: method as PaymentMethod }).onConflictDoNothing();
         const reserved = await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance - ${withdrawalAmount.toFixed(2)},
@@ -101,6 +102,7 @@ router.post("/", requireAuth, async (req, res) => {
     } catch (error) {
       // Solo la falta de saldo es un error del usuario; cualquier otro fallo es un 500 y queda en el log.
       if (error instanceof InsufficientFundsError) return res.status(400).json({ error: error.message });
+      if (error instanceof TooManyPendingWithdrawalsError) return res.status(429).json({ error: "Tienes demasiados retiros pendientes. Espera a que se procesen antes de solicitar otro." });
       throw error;
     }
     await createNotification({ userId: req.userId!, type: "withdrawal", title: "Retiro solicitado", message: `Tu solicitud de retiro de $${withdrawalAmount} está siendo procesada.` });
