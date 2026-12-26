@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { Request } from "express";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import {
-  db, authSessionsTable, authRefreshTokensTable, authSessionAuditTable,
+  db, usersTable, authSessionsTable, authRefreshTokensTable, authSessionAuditTable,
 } from "@workspace/db";
 import type { AuthSession } from "@workspace/db";
 import { signAccessToken, signRefreshToken } from "./auth";
@@ -28,9 +28,15 @@ export async function createSession(
   const sessionId = crypto.randomUUID();
   const tokenId = crypto.randomUUID();
   const refreshToken = signRefreshToken({ userId: user.id, sessionId, tokenId });
-  const accessToken = signAccessToken({ userId: user.id, role: user.role, sessionId });
 
+  let accessToken = "";
   await db.transaction(async (tx) => {
+    const [currentUser] = await tx.select({ role: usersTable.role, status: usersTable.status })
+      .from(usersTable).where(eq(usersTable.id, user.id)).for("update");
+    if (!currentUser || currentUser.status !== "active") {
+      throw new Error("La cuenta ya no está disponible para iniciar sesión");
+    }
+    accessToken = signAccessToken({ userId: user.id, role: currentUser.role, sessionId });
     await tx.insert(authSessionsTable).values({
       id: sessionId,
       userId: user.id,
