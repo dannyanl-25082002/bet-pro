@@ -125,7 +125,26 @@ async function main() {
       WHERE buckets.key_hash = expired.key_hash
         AND buckets.reset_at <= now()
     `);
-    await sleep(100);
+    // No liberar el lock hasta confirmar que PostgreSQL tiene la limpieza
+    // esperando por esta fila; así la prueba no depende de una pausa arbitraria.
+    let sweepIsBlocked = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const activity = await tx.execute(sql`
+        SELECT 1 FROM pg_stat_activity
+        WHERE pid <> pg_backend_pid()
+          AND datname = current_database()
+          AND wait_event_type = 'Lock'
+          AND query LIKE '%WITH expired AS%'
+        LIMIT 1
+      `);
+      if (activity.rows.length > 0) {
+        sweepIsBlocked = true;
+        break;
+      }
+      await sleep(20);
+    }
+    check("la limpieza llega a esperar el bloqueo de la fila", sweepIsBlocked);
+    if (!sweepIsBlocked) throw new Error("La prueba no consiguió sincronizar la limpieza con el bloqueo concurrente");
     await tx.execute(sql`UPDATE rate_limit_buckets
       SET hit_count = 5, reset_at = now() + interval '1 minute'
       WHERE key_hash = ${sweepRaceHash}`);
