@@ -9,7 +9,7 @@
 - Los endpoints de autenticación envían `Cache-Control: no-store` y `Pragma: no-cache`.
 - Se endurece la validación de claims JWT: identificador entero positivo, roles permitidos y propósito explícito para tokens 2FA.
 - El desafío 2FA vuelve a comprobar en base de datos que el usuario sigue siendo administrador y está activo.
-- El consumo de códigos de recuperación 2FA se serializa con bloqueo de fila para evitar reutilización concurrente.
+- El consumo de códigos de recuperación y TOTP 2FA se serializa con bloqueo de fila para evitar reutilización concurrente.
 - Se validan estrictamente los orígenes configurados para CORS.
 - Se añaden cabeceras defensivas HTTP y pruebas unitarias para claims y CORS.
 - Se confirma que `.agents/memory/` y `payment-method-funds.md` no están versionados en el árbol actual de `main`.
