@@ -44,12 +44,18 @@ function clearRefreshCookie(res: Response): void {
 }
 
 /** Devuelve true (y responde 429) si la clave superó el máximo dentro de la ventana. */
-function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: number): boolean {
-  const { limited, retryAfterSec } = limiter.hit(key, maxAttempts, windowMs);
-  if (!limited) return false;
-  res.setHeader("Retry-After", String(retryAfterSec));
-  res.status(429).json({ error: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo." });
-  return true;
+async function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: number): Promise<boolean> {
+  try {
+    const { limited, retryAfterSec } = await limiter.hit(key, maxAttempts, windowMs);
+    if (!limited) return false;
+    res.setHeader("Retry-After", String(retryAfterSec));
+    res.status(429).json({ error: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo." });
+    return true;
+  } catch (err) {
+    logger.error({ err }, "No se pudo consultar el limitador compartido");
+    res.status(503).json({ error: "Servicio temporalmente no disponible. Inténtalo de nuevo." });
+    return true;
+  }
 }
 
 function clientIp(req: Request): string {
@@ -163,7 +169,7 @@ async function consumeTotpCode(userId: number, code: string): Promise<number | n
 router.post("/register", async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
-    if (rateLimited(res, `register:${clientIp(req)}`, 10, HOUR)) return;
+    if (await rateLimited(res, `register:${clientIp(req)}`, 10, HOUR)) return;
     const parsed = parseRegistration(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { name, username, email, phone, password } = parsed.value;
@@ -190,14 +196,14 @@ router.post("/register", async (req, res) => {
 router.post("/login", async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
-    if (rateLimited(res, `login-ip:${clientIp(req)}`, 100, 15 * MINUTE)) return;
+    if (await rateLimited(res, `login-ip:${clientIp(req)}`, 100, 15 * MINUTE)) return;
     const email = normalizeEmail(req.body?.email);
     const password = req.body?.password;
     if (!email || typeof password !== "string" || !password) {
       return res.status(400).json({ error: "Email y contraseña requeridos" });
     }
     const accountKey = `login-account:${email}`;
-    if (rateLimited(res, accountKey, 10, 15 * MINUTE)) return;
+    if (await rateLimited(res, accountKey, 10, 15 * MINUTE)) return;
     const [user] = await db.select().from(usersTable).where(emailEquals(email)).limit(1);
     if (!user) {
       await burnPasswordCheck(password);
@@ -211,7 +217,7 @@ router.post("/login", async (req, res) => {
     if (user.status === "blocked") {
       return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
     }
-    limiter.reset(accountKey);
+    await limiter.reset(accountKey);
     if (user.role === "admin") {
       const [twoFactor] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, user.id)).limit(1);
       if (twoFactor?.enabled && twoFactor.secretEncrypted) {
@@ -232,7 +238,7 @@ router.post("/login", async (req, res) => {
 router.post("/refresh", async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
-    if (rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
+    if (await rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
     const refreshToken = req.cookies?.[REFRESH_COOKIE];
     if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
     const payload = verifyRefreshToken(refreshToken);
@@ -275,10 +281,10 @@ router.post("/logout", requireAuth, async (req, res) => {
 router.post("/forgot-password", async (req, res) => {
   const genericResponse = { message: "Si el email existe, recibirás instrucciones para recuperar tu contraseña." };
   try {
-    if (rateLimited(res, `forgot-ip:${clientIp(req)}`, 20, HOUR)) return;
+    if (await rateLimited(res, `forgot-ip:${clientIp(req)}`, 20, HOUR)) return;
     const email = normalizeEmail(req.body?.email);
     if (!email) return res.json(genericResponse);
-    if (rateLimited(res, `forgot-account:${email}`, 3, HOUR)) return;
+    if (await rateLimited(res, `forgot-account:${email}`, 3, HOUR)) return;
     const [user] = await db.select().from(usersTable).where(emailEquals(email)).limit(1);
     if (user && user.status !== "blocked") {
       const token = crypto.randomBytes(32).toString("hex");
@@ -303,7 +309,7 @@ router.post("/forgot-password", async (req, res) => {
 // POST /api/auth/reset-password
 router.post("/reset-password", async (req, res) => {
   try {
-    if (rateLimited(res, `reset-ip:${clientIp(req)}`, 20, 15 * MINUTE)) return;
+    if (await rateLimited(res, `reset-ip:${clientIp(req)}`, 20, 15 * MINUTE)) return;
     const { token, password } = req.body ?? {};
     if (typeof token !== "string" || !token || typeof password !== "string") return res.status(400).json({ error: "Token y contraseña requeridos" });
     const passwordError = validatePassword(password);
@@ -377,7 +383,7 @@ router.post("/2fa/verify-setup", requireAdmin, async (req, res) => {
 // POST /api/auth/2fa/verify
 router.post("/2fa/verify", async (req, res) => {
   try {
-    if (rateLimited(res, `2fa-ip:${clientIp(req)}`, 60, 15 * MINUTE)) return;
+    if (await rateLimited(res, `2fa-ip:${clientIp(req)}`, 60, 15 * MINUTE)) return;
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     const { tempToken, code } = req.body ?? {};
     const normalizedCode = typeof code === "string" ? code.replace(/[-\s]/g, "") : "";
@@ -386,7 +392,7 @@ router.post("/2fa/verify", async (req, res) => {
     }
     const payload = verifyTwoFactorToken(tempToken);
     const twoFactorKey = `2fa-account:${payload.userId}`;
-    if (rateLimited(res, twoFactorKey, 10, 15 * MINUTE)) return;
+    if (await rateLimited(res, twoFactorKey, 10, 15 * MINUTE)) return;
     if (payload.role !== "admin") return res.status(403).json({ error: "La doble verificación solo aplica a administradores" });
     const [record] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, payload.userId)).limit(1);
     if (!record?.enabled || !record.secretEncrypted) return res.status(400).json({ error: "La doble verificación no está activa" });
@@ -400,7 +406,7 @@ router.post("/2fa/verify", async (req, res) => {
     if (!user || user.status !== "active" || user.role !== "admin") {
       return res.status(403).json({ error: "Cuenta administrativa no disponible" });
     }
-    limiter.reset(twoFactorKey);
+    await limiter.reset(twoFactorKey);
     setRefreshCookie(res, signRefreshToken({ userId: user.id }));
     return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), user: formatUser(user) });
   } catch {
@@ -429,7 +435,7 @@ router.post("/2fa/disable", requireAdmin, async (req, res) => {
 // POST /api/auth/change-password
 router.post("/change-password", requireAuth, async (req, res) => {
   try {
-    if (rateLimited(res, `change-password:${req.userId}`, 10, 15 * MINUTE)) return;
+    if (await rateLimited(res, `change-password:${req.userId}`, 10, 15 * MINUTE)) return;
     const { currentPassword, newPassword } = req.body ?? {};
     if (typeof currentPassword !== "string" || !currentPassword) return res.status(400).json({ error: "La contraseña actual es obligatoria" });
     const passwordError = validatePassword(newPassword);
@@ -454,7 +460,7 @@ router.post("/change-password", requireAuth, async (req, res) => {
 // POST /api/auth/verify-email
 router.post("/verify-email", async (req, res) => {
   try {
-    if (rateLimited(res, `verify-ip:${clientIp(req)}`, 30, 15 * MINUTE)) return;
+    if (await rateLimited(res, `verify-ip:${clientIp(req)}`, 30, 15 * MINUTE)) return;
     const token = req.body?.token;
     if (typeof token !== "string" || !token) return res.status(400).json({ error: "Token requerido" });
     const [user] = await db.select().from(usersTable).where(eq(usersTable.emailVerifyToken, hashResetToken(token))).limit(1);
@@ -472,7 +478,7 @@ router.post("/verify-email", async (req, res) => {
 // POST /api/auth/resend-verification
 router.post("/resend-verification", requireAuth, async (req, res) => {
   try {
-    if (rateLimited(res, `resend-verification:${req.userId}`, 3, HOUR)) return;
+    if (await rateLimited(res, `resend-verification:${req.userId}`, 3, HOUR)) return;
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
     if (user.emailVerifiedAt) return res.json({ message: "Tu correo ya está verificado" });
@@ -488,7 +494,7 @@ router.post("/resend-verification", requireAuth, async (req, res) => {
 // Pide la contraseña, deja el correo nuevo sin verificar y avisa al correo anterior.
 router.post("/change-email", requireAuth, async (req, res) => {
   try {
-    if (rateLimited(res, `change-email:${req.userId}`, 5, HOUR)) return;
+    if (await rateLimited(res, `change-email:${req.userId}`, 5, HOUR)) return;
     const newEmail = normalizeEmail(req.body?.newEmail);
     const { password } = req.body ?? {};
     if (!newEmail) return res.status(400).json({ error: "El correo nuevo no es válido" });

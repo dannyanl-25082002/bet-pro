@@ -1,34 +1,53 @@
-/**
- * Limitador de intentos en memoria (una instancia del servidor).
- * Si algún día se ejecutan varias instancias, habrá que moverlo a Redis o a la base de datos.
- */
-export function createRateLimiter(now: () => number = () => Date.now()) {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
+import { db } from "@workspace/db";
+import { sql } from "drizzle-orm";
+import { hashRateLimitKey } from "./rate-limit-key";
+import { logger } from "./logger";
 
-  function sweep() {
-    const current = now();
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= current) buckets.delete(key);
-    }
+/** Limitador de ventana fija compartido por todas las instancias mediante PostgreSQL. */
+export function createRateLimiter() {
+  let operations = 0;
+  async function sweepExpired(): Promise<void> {
+    await db.execute(sql`
+      WITH expired AS (
+        SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
+        ORDER BY reset_at LIMIT 500
+      )
+      DELETE FROM rate_limit_buckets AS buckets USING expired
+      WHERE buckets.key_hash = expired.key_hash
+        AND buckets.reset_at <= now()
+    `);
   }
 
   return {
-    /** Registra un intento. `limited` es true cuando se supera `max` dentro de la ventana. */
-    hit(key: string, max: number, windowMs: number): { limited: boolean; retryAfterSec: number } {
-      const current = now();
-      if (buckets.size > 10_000) sweep(); // evita que el mapa crezca sin límite
-      const bucket = buckets.get(key);
-      if (!bucket || bucket.resetAt <= current) {
-        buckets.set(key, { count: 1, resetAt: current + windowMs });
-        return { limited: false, retryAfterSec: 0 };
+    async hit(key: string, max: number, windowMs: number): Promise<{ limited: boolean; retryAfterSec: number }> {
+      if (!Number.isSafeInteger(max) || max < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1) {
+        throw new Error("Configuración de rate limit inválida");
       }
-      bucket.count += 1;
-      return { limited: bucket.count > max, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - current) / 1000)) };
+      const keyHash = hashRateLimitKey(key);
+      const result = await db.execute(sql`
+        INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
+        VALUES (${keyHash}, 1, now() + (${windowMs} * interval '1 millisecond'))
+        ON CONFLICT (key_hash) DO UPDATE SET
+          hit_count = CASE WHEN rate_limit_buckets.reset_at <= now() THEN 1 ELSE rate_limit_buckets.hit_count + 1 END,
+          reset_at = CASE WHEN rate_limit_buckets.reset_at <= now() THEN EXCLUDED.reset_at ELSE rate_limit_buckets.reset_at END
+        RETURNING hit_count,
+          GREATEST(1, CEIL(EXTRACT(EPOCH FROM (reset_at - now()))))::integer AS retry_after_sec
+      `);
+      const row = result.rows[0] as { hit_count: number; retry_after_sec: number | string } | undefined;
+      if (!row) throw new Error("PostgreSQL no devolvió el contador del limitador");
+
+      if (++operations % 100 === 0) {
+        // La limpieza es best-effort, pero sus fallos quedan observables en logs.
+        void sweepExpired().catch(err => logger.warn({ err }, "No se pudo limpiar la tabla rate_limit_buckets"));
+      }
+      return {
+        limited: Number(row.hit_count) > max,
+        retryAfterSec: Math.max(1, Number(row.retry_after_sec)),
+      };
     },
-    reset(key: string) {
-      buckets.delete(key);
+
+    async reset(key: string): Promise<void> {
+      await db.execute(sql`DELETE FROM rate_limit_buckets WHERE key_hash = ${hashRateLimitKey(key)}`);
     },
-    sweep,
-    size: () => buckets.size,
   };
 }

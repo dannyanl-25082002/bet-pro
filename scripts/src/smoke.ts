@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { db } from "@workspace/db";
+import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
+import { hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit-key";
 /**
  * Recorrido de punta a punta contra una API en marcha:
  * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
@@ -86,6 +88,111 @@ async function main() {
   log("\n1. Salud");
   check("GET /api/healthz responde 200", (await api("GET", "/api/healthz")).status === 200);
   check("GET /api/readyz responde 200 (base conectada)", (await api("GET", "/api/readyz")).status === 200);
+
+  log("\\n1a. Rate limiting compartido en PostgreSQL");
+  const limiter = createRateLimiter();
+  const rateLimitKey = `smoke-rate-limit:${randomUUID()}`;
+  const keyHash = hashRateLimitKey(rateLimitKey);
+  check("la clave se almacena como HMAC hexadecimal, no como identificador", /^[a-f0-9]{64}$/.test(keyHash) && keyHash !== rateLimitKey);
+  await limiter.reset(rateLimitKey);
+  const concurrentHits = await Promise.all(
+    Array.from({ length: 20 }, () => limiter.hit(rateLimitKey, 10, 60_000)),
+  );
+  const allowedHits = concurrentHits.filter(result => !result.limited).length;
+  const blockedHits = concurrentHits.filter(result => result.limited).length;
+  check("20 solicitudes concurrentes respetan exactamente el límite de 10", allowedHits === 10 && blockedHits === 10, { allowedHits, blockedHits });
+  check("Retry-After es positivo y no supera la ventana", concurrentHits.every(result => result.retryAfterSec >= 1 && result.retryAfterSec <= 60), concurrentHits.map(result => result.retryAfterSec));
+  await limiter.reset(rateLimitKey);
+  const afterReset = await limiter.hit(rateLimitKey, 10, 60_000);
+  check("reset elimina el contador compartido", afterReset.limited === false && afterReset.retryAfterSec >= 1 && afterReset.retryAfterSec <= 60, afterReset);
+  await limiter.reset(rateLimitKey);
+
+  // Reproduce la carrera: el barrido selecciona una fila vencida mientras otra
+  // transacción la bloquea y renueva su ventana. El DELETE debe revalidar reset_at.
+  const sweepRaceKey = `smoke-rate-limit-sweep:${randomUUID()}`;
+  const sweepRaceHash = hashRateLimitKey(sweepRaceKey);
+  await db.execute(sql`INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
+    VALUES (${sweepRaceHash}, 4, now() - interval '100 years')`);
+  const lockClient = await pool.connect();
+  const sweepClient = await pool.connect();
+  let sweepIsBlocked = false;
+  let transactionOpen = false;
+  try {
+    await lockClient.query("BEGIN");
+    transactionOpen = true;
+    await lockClient.query(
+      "SELECT key_hash FROM rate_limit_buckets WHERE key_hash = $1 FOR UPDATE",
+      [sweepRaceHash],
+    );
+    const lockPidResult = await lockClient.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const sweepPidResult = await sweepClient.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const lockPid = Number(lockPidResult.rows[0]?.pid);
+    const sweepPid = Number(sweepPidResult.rows[0]?.pid);
+    if (!lockPid || !sweepPid || lockPid === sweepPid) {
+      throw new Error("La prueba no obtuvo dos conexiones PostgreSQL independientes");
+    }
+
+    // La consulta usa una conexión dedicada: no depende de la asignación interna
+    // del pool ni de que un timer arbitrario coincida con el inicio del DELETE.
+    const sweepPromise = sweepClient.query(
+      `/* smoke_rate_limit_sweep_race */
+       WITH expired AS (
+         SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
+         ORDER BY reset_at LIMIT 500
+       )
+       DELETE FROM rate_limit_buckets AS buckets USING expired
+       WHERE buckets.key_hash = expired.key_hash
+         AND buckets.reset_at <= now()`,
+    );
+
+    // Espera el bloqueo del PID exacto del barrido, y verifica que el PID
+    // bloqueador sea la transacción que mantiene el FOR UPDATE.
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const activity = await lockClient.query<{ wait_event_type: string | null; blockers: number[] }>(
+        `SELECT activity.wait_event_type,
+                pg_blocking_pids(activity.pid) AS blockers
+         FROM pg_stat_activity AS activity
+         WHERE activity.pid = $1
+           AND activity.datname = current_database()`,
+        [sweepPid],
+      );
+      const row = activity.rows[0];
+      const blockers = (row?.blockers ?? []).map(Number);
+      if (row?.wait_event_type === "Lock" && blockers.includes(lockPid)) {
+        sweepIsBlocked = true;
+        break;
+      }
+      await sleep(20);
+    }
+    check("la limpieza llega a esperar el bloqueo de la fila", sweepIsBlocked);
+    if (!sweepIsBlocked) {
+      throw new Error("La limpieza no quedó bloqueada por la conexión que mantiene FOR UPDATE");
+    }
+
+    await lockClient.query(
+      `UPDATE rate_limit_buckets
+       SET hit_count = 5, reset_at = now() + interval '1 minute'
+       WHERE key_hash = $1`,
+      [sweepRaceHash],
+    );
+    await lockClient.query("COMMIT");
+    transactionOpen = false;
+    await sweepPromise;
+  } finally {
+    if (transactionOpen) {
+      await lockClient.query("ROLLBACK").catch(() => undefined);
+    }
+    sweepClient.release();
+    lockClient.release();
+  }
+  const sweepRaceRow = await db.execute(sql`SELECT hit_count, reset_at > now() AS renewed
+    FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash}`);
+  check("el barrido no elimina un contador renovado concurrentemente",
+    sweepRaceRow.rows.length === 1 &&
+    Number((sweepRaceRow.rows[0] as { hit_count: number }).hit_count) === 5 &&
+    (sweepRaceRow.rows[0] as { renewed: boolean }).renewed === true,
+    sweepRaceRow.rows);
+  await db.execute(sql`DELETE FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash}`);
 
   log("\n2. Registro y sesión");
   const base = { name: "Smoke Test", username: `smoke${stamp}`.slice(0, 30), email, phone: "5355550000", password };
