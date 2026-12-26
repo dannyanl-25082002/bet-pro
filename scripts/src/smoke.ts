@@ -133,9 +133,8 @@ async function main() {
         SELECT 1 FROM pg_stat_activity AS activity
         WHERE activity.pid <> pg_backend_pid()
           AND activity.datname = current_database()
-          AND activity.state = 'active'
+          AND activity.wait_event_type = 'Lock'
           AND pg_blocking_pids(activity.pid) @> ARRAY[pg_backend_pid()]
-          AND activity.query ILIKE '%rate_limit_buckets%'
         LIMIT 1
       `);
       if (activity.rows.length > 0) {
