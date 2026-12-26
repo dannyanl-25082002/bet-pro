@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins, isTrustedRequestOrigin } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
-import { hashRateLimitKey } from "./rate-limit";
+import { hashRateLimitKey } from "./rate-limit-key";
 import { buildPasswordResetEmail } from "./mailer-template";
 
 test("resolveSecret: en producción exige el secreto y 32+ caracteres", () => {
