@@ -4,6 +4,8 @@
 - Cada autenticación completada crea una sesión independiente en PostgreSQL.
 - Los access tokens y refresh tokens quedan vinculados a un UUID de sesión.
 - Los refresh tokens se rotan en cada renovación; solo se almacena su SHA-256, nunca el token en claro.
+- La sesión vence tras 7 días de inactividad y tiene un límite absoluto de 30 días; después requiere autenticación completa.
+- Las sesiones expiradas se purgan de forma oportunista en lotes de hasta 100 tras 30 días adicionales; la auditoría se conserva.
 - Los tokens consumidos se conservan como evidencia. Si uno se presenta de nuevo, se revoca la sesión/familia completa.
 - La API permite listar sesiones activas, revocar un dispositivo o revocar todas las sesiones.
 - La revocación se comprueba también al validar cada access token, por lo que surte efecto inmediatamente.
