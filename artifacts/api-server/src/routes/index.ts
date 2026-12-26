@@ -1,5 +1,4 @@
 import { Router, type IRouter } from "express";
-import { HealthCheckResponse } from "@workspace/api-zod";
 import authRouter from "./auth";
 import usersRouter from "./users";
 import walletRouter from "./wallet";
@@ -16,13 +15,11 @@ import adminRouter from "./admin";
 import reportsRouter from "./reports";
 import favoritesRouter from "./favorites";
 import supportRouter from "./support";
+import healthRouter from "./health";
 
 const router: IRouter = Router();
 
-router.get("/healthz", (req, res) => {
-  const result = HealthCheckResponse.parse({ status: "ok" });
-  res.json(result);
-});
+router.use(healthRouter);
 
 router.use("/auth", authRouter);
 router.use("/users", usersRouter);
