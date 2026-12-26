@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { Request } from "express";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import {
   db, usersTable, authSessionsTable, authRefreshTokensTable, authSessionAuditTable,
 } from "@workspace/db";
@@ -8,6 +8,7 @@ import type { AuthSession } from "@workspace/db";
 import { signAccessToken, signRefreshToken } from "./auth";
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -25,12 +26,22 @@ export async function createSession(
 ): Promise<SessionTokenPayload> {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+  const absoluteExpiresAt = new Date(now.getTime() + MAX_SESSION_LIFETIME_MS);
   const sessionId = crypto.randomUUID();
   const tokenId = crypto.randomUUID();
   const refreshToken = signRefreshToken({ userId: user.id, sessionId, tokenId });
 
   let accessToken = "";
   await db.transaction(async (tx) => {
+    // Retención acotada: conserva sesiones expiradas 30 días para diagnóstico y luego elimina
+    // como máximo 100 por autenticación; la auditoría append-only permanece.
+    await tx.execute(sql`DELETE FROM auth_sessions
+      WHERE id IN (
+        SELECT id FROM auth_sessions
+        WHERE expires_at < now() - interval '30 days'
+        ORDER BY expires_at
+        LIMIT 100
+      )`);
     const [currentUser] = await tx.select({ role: usersTable.role, status: usersTable.status })
       .from(usersTable).where(eq(usersTable.id, user.id)).for("update");
     if (!currentUser || currentUser.status !== "active") {
@@ -44,6 +55,7 @@ export async function createSession(
       createdAt: now,
       lastUsedAt: now,
       expiresAt,
+      absoluteExpiresAt,
     });
     await tx.insert(authRefreshTokensTable).values({
       id: tokenId,
@@ -105,10 +117,10 @@ export async function rotateRefreshToken(
       return { status: "reuse" };
     }
 
-    if (session.revokedAt || session.expiresAt <= new Date()) return { status: "invalid" };
-
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+    if (session.revokedAt || session.expiresAt <= now || session.absoluteExpiresAt <= now) return { status: "invalid" };
+
+    const expiresAt = new Date(Math.min(now.getTime() + SESSION_TTL_MS, session.absoluteExpiresAt.getTime()));
     const nextTokenId = crypto.randomUUID();
     const nextRefreshToken = signRefreshToken({
       userId: payload.userId,
