@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db } from "@workspace/db";
+import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
 import { hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit-key";
@@ -113,45 +113,78 @@ async function main() {
   const sweepRaceHash = hashRateLimitKey(sweepRaceKey);
   await db.execute(sql`INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
     VALUES (${sweepRaceHash}, 4, now() - interval '100 years')`);
-  let sweepPromise: Promise<unknown> | undefined;
-  await db.transaction(async tx => {
-    await tx.execute(sql`SELECT key_hash FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash} FOR UPDATE`);
-    sweepPromise = db.execute(sql`
-      /* smoke_rate_limit_sweep_race */
-      WITH expired AS (
-        SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
-        ORDER BY reset_at LIMIT 500
-      )
-      DELETE FROM rate_limit_buckets AS buckets USING expired
-      WHERE buckets.key_hash = expired.key_hash
-        AND buckets.reset_at <= now()
-    `);
-    // No liberar el lock hasta confirmar que PostgreSQL tiene la limpieza
-    // esperando por esta fila; así la prueba no depende de una pausa arbitraria.
-    let sweepIsBlocked = false;
+  const lockClient = await pool.connect();
+  const sweepClient = await pool.connect();
+  let sweepIsBlocked = false;
+  let transactionOpen = false;
+  try {
+    await lockClient.query("BEGIN");
+    transactionOpen = true;
+    await lockClient.query(
+      "SELECT key_hash FROM rate_limit_buckets WHERE key_hash = $1 FOR UPDATE",
+      [sweepRaceHash],
+    );
+    const lockPidResult = await lockClient.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const sweepPidResult = await sweepClient.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const lockPid = Number(lockPidResult.rows[0]?.pid);
+    const sweepPid = Number(sweepPidResult.rows[0]?.pid);
+    if (!lockPid || !sweepPid || lockPid === sweepPid) {
+      throw new Error("La prueba no obtuvo dos conexiones PostgreSQL independientes");
+    }
+
+    // La consulta usa una conexión dedicada: no depende de la asignación interna
+    // del pool ni de que un timer arbitrario coincida con el inicio del DELETE.
+    const sweepPromise = sweepClient.query(
+      `/* smoke_rate_limit_sweep_race */
+       WITH expired AS (
+         SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
+         ORDER BY reset_at LIMIT 500
+       )
+       DELETE FROM rate_limit_buckets AS buckets USING expired
+       WHERE buckets.key_hash = expired.key_hash
+         AND buckets.reset_at <= now()`,
+    );
+
+    // Espera el bloqueo del PID exacto del barrido, y verifica que el PID
+    // bloqueador sea la transacción que mantiene el FOR UPDATE.
     for (let attempt = 0; attempt < 100; attempt++) {
-      const activity = await tx.execute(sql`
-        SELECT 1 FROM pg_stat_activity AS activity
-        WHERE activity.pid <> pg_backend_pid()
-          AND activity.datname = current_database()
-          AND activity.wait_event_type = 'Lock'
-          AND activity.query LIKE '%smoke_rate_limit_sweep_race%'
-          AND pg_blocking_pids(activity.pid) @> ARRAY[pg_backend_pid()]
-        LIMIT 1
-      `);
-      if (activity.rows.length > 0) {
+      const activity = await lockClient.query<{ wait_event_type: string | null; blockers: number[] }>(
+        `SELECT activity.wait_event_type,
+                pg_blocking_pids(activity.pid) AS blockers
+         FROM pg_stat_activity AS activity
+         WHERE activity.pid = $1
+           AND activity.datname = current_database()`,
+        [sweepPid],
+      );
+      const row = activity.rows[0];
+      const blockers = (row?.blockers ?? []).map(Number);
+      if (row?.wait_event_type === "Lock" && blockers.includes(lockPid)) {
         sweepIsBlocked = true;
         break;
       }
       await sleep(20);
     }
     check("la limpieza llega a esperar el bloqueo de la fila", sweepIsBlocked);
-    if (!sweepIsBlocked) throw new Error("La prueba no consiguió sincronizar la limpieza con el bloqueo concurrente");
-    await tx.execute(sql`UPDATE rate_limit_buckets
-      SET hit_count = 5, reset_at = now() + interval '1 minute'
-      WHERE key_hash = ${sweepRaceHash}`);
-  });
-  await sweepPromise;
+    if (!sweepIsBlocked) {
+      throw new Error("La limpieza no quedó bloqueada por la conexión que mantiene FOR UPDATE");
+    }
+
+    await lockClient.query(
+      `UPDATE rate_limit_buckets
+       SET hit_count = 5, reset_at = now() + interval '1 minute'
+       WHERE key_hash = $1`,
+      [sweepRaceHash],
+    );
+    await lockClient.query("COMMIT");
+    transactionOpen = false;
+    await sweepPromise;
+  } finally {
+    if (transactionOpen) {
+      await lockClient.query("ROLLBACK").catch(() => undefined);
+    }
+    sweepClient.release();
+    lockClient.release();
+  }
   const sweepRaceRow = await db.execute(sql`SELECT hit_count, reset_at > now() AS renewed
     FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash}`);
   check("el barrido no elimina un contador renovado concurrentemente",
