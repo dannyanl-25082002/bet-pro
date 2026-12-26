@@ -1,7 +1,5 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { logger } from "./logger";
-
 import { hashRateLimitKey } from "./rate-limit-key";
 import { logger } from "./logger";
 
