@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
-import { useGetMe, getGetMeQueryKey, setAuthTokenGetter, setUnauthorizedHandler, refreshToken as requestRefresh } from "@workspace/api-client-react";
+import { useGetMe, getGetMeQueryKey, setAuthTokenGetter, setUnauthorizedHandler, customFetch } from "@workspace/api-client-react";
 import type { User } from "@workspace/api-client-react";
 
-const TOKEN_KEY = "betpro_token";
-const REFRESH_KEY = "betpro_refresh_token";
+// El access token vive solo en memoria; el refresh token permanece en una cookie HttpOnly del servidor.
+let accessTokenInMemory: string | null = null;
 
 interface AuthContextType {
   user: User | null;
@@ -20,21 +20,17 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 let refreshInFlight: Promise<string | null> | null = null;
 
 function clearSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  accessTokenInMemory = null;
 }
 
 /** Renueva el access token con el refresh token. Devuelve null si la sesión ya no es válida. */
 function renewAccessToken(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight;
-  const stored = localStorage.getItem(REFRESH_KEY);
-  if (!stored) return Promise.resolve(null);
   refreshInFlight = (async () => {
     try {
-      const res = await requestRefresh({ refreshToken: stored });
+      const res = await customFetch<{ accessToken?: string }>("/api/auth/refresh", { method: "POST" });
       if (!res.accessToken) return null;
-      localStorage.setItem(TOKEN_KEY, res.accessToken);
-      if (res.refreshToken) localStorage.setItem(REFRESH_KEY, res.refreshToken);
+      accessTokenInMemory = res.accessToken;
       return res.accessToken;
     } catch (err) {
       // Solo se cierra la sesión si el servidor la rechaza; un fallo de red no debe expulsar al usuario.
@@ -49,12 +45,21 @@ function renewAccessToken(): Promise<string | null> {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
+  const [token, setToken] = useState<string | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
 
   useEffect(() => {
-    setAuthTokenGetter(() => localStorage.getItem(TOKEN_KEY));
+    setAuthTokenGetter(() => accessTokenInMemory);
     setUnauthorizedHandler(renewAccessToken);
-    return () => setUnauthorizedHandler(null);
+    void renewAccessToken()
+      .then(restoredToken => {
+        if (restoredToken) setToken(restoredToken);
+      })
+      .finally(() => setIsRestoringSession(false));
+    return () => {
+      setAuthTokenGetter(null);
+      setUnauthorizedHandler(null);
+    };
   }, []);
 
   const { data: user, isLoading, error } = useGetMe({
@@ -65,14 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } as any
   });
 
-  const login = (newToken: string, newRefreshToken?: string | null) => {
-    localStorage.setItem(TOKEN_KEY, newToken);
-    if (newRefreshToken) localStorage.setItem(REFRESH_KEY, newRefreshToken);
-    else localStorage.removeItem(REFRESH_KEY);
+  const login = (newToken: string, _refreshToken?: string | null) => {
+    accessTokenInMemory = newToken;
     setToken(newToken);
   };
 
   const logout = () => {
+    // El servidor revoca la sesión y elimina la cookie HttpOnly.
+    void customFetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     clearSession();
     setToken(null);
   };
@@ -80,7 +85,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Si /me falla con 401/403 ya se intentó renovar la sesión: la cuenta no es válida, se cierra.
   useEffect(() => {
     const status = (error as { status?: number } | null)?.status;
-    if (status === 401 || status === 403) logout();
+    if (status === 401 || status === 403) {
+      clearSession();
+      setToken(null);
+    }
   }, [error]);
 
   return (
@@ -89,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: user || null,
         isAdmin: user?.role === "admin",
         isAuthenticated: !!user,
-        isLoading,
+        isLoading: isRestoringSession || (!!token && isLoading),
         login,
         logout,
       }}
