@@ -64,7 +64,7 @@ function hasTrustedOrigin(req: Request): boolean {
   const allowed = [
     ...parseAllowedOrigins(process.env.CORS_ORIGINS),
     ...parseAllowedOrigins(process.env.APP_URL),
-  ];
+  ].filter(value => value.startsWith("https://"));
   return allowed.includes(origin);
 }
 
