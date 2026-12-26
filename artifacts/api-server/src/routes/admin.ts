@@ -11,6 +11,7 @@ import { DEFAULT_BETTING_SETTINGS, parseBettingSettings, parseStake } from "../l
 import { getTransactionTotals, getPaymentBalances, settleBetFunding, type PaymentMethod, PAYMENT_METHODS } from "../lib/funds";
 import { validateIdParam, cleanString } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
+import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -185,6 +186,7 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
     if (role !== undefined) updates.role = role;
     if (status !== undefined) updates.status = status;
     const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+    if (status === "blocked") await revokeAllSessions(userId, "account_blocked");
     await logAudit({ action: "update_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     return res.json(formatUser(user));
   } catch (err) {
@@ -333,6 +335,7 @@ router.post("/users/:id/block", requireAdmin, async (req, res) => {
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
     if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
     await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    await revokeAllSessions(userId, "account_blocked");
     await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
     return res.json({ message: "Usuario bloqueado correctamente" });
   } catch (err) {
