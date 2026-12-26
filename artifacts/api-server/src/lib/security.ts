@@ -60,6 +60,22 @@ export function isTokenRevoked(iat: number | undefined, validAfter: Date | null 
   return iat < Math.floor(validAfter.getTime() / 1000);
 }
 
+/**
+ * Los endpoints que crean o renuevan cookies solo aceptan orígenes explícitamente permitidos.
+ * En producción, la ausencia de Origin se rechaza: los navegadores lo envían en POST.
+ */
+export function isTrustedRequestOrigin(
+  origin: string | undefined,
+  nodeEnv: string | undefined,
+  configuredOrigins: string[],
+): boolean {
+  if (nodeEnv !== "production") return true;
+  if (!origin) return false;
+  const normalizedOrigin = parseAllowedOrigins(origin)[0];
+  if (!normalizedOrigin || normalizedOrigin !== origin) return false;
+  return configuredOrigins.includes(normalizedOrigin);
+}
+
 /** Orígenes permitidos para CORS a partir de una lista separada por comas. */
 export function parseAllowedOrigins(value: string | undefined): string[] {
   const origins = new Set<string>();
