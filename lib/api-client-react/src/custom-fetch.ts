@@ -377,7 +377,7 @@ export async function customFetch<T = unknown>(
 
   const requestInfo = { method, url: resolveUrl(input) };
 
-  let response = await fetch(input, { ...init, method, headers });
+  let response = await fetch(input, { ...init, method, headers, credentials: init.credentials ?? "include" });
 
   // Sesión caducada: se intenta renovar y se repite la petición una vez.
   if (
@@ -391,7 +391,7 @@ export async function customFetch<T = unknown>(
     if (freshToken) {
       const retryHeaders = new Headers(headers);
       retryHeaders.set("authorization", `Bearer ${freshToken}`);
-      response = await fetch(input, { ...init, method, headers: retryHeaders });
+      response = await fetch(input, { ...init, method, headers: retryHeaders, credentials: init.credentials ?? "include" });
     }
   }
 
