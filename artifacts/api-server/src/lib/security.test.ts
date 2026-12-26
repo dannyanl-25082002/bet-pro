@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload } from "./security";
+import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
 import { createRateLimiter } from "./rate-limit";
 import { buildPasswordResetEmail } from "./mailer-template";
@@ -102,6 +102,14 @@ test("rate limiter: reset y barrido de entradas vencidas", () => {
   time = 5000;
   limiter.sweep();
   assert.equal(limiter.size(), 0);
+});
+
+test("parseAllowedOrigins acepta solo orígenes HTTP(S) sin rutas ni credenciales", () => {
+  assert.deepEqual(
+    parseAllowedOrigins(" https://app.example.com/,http://localhost:5173,https://evil.example/path,ftp://example.com,https://user:pass@example.com,not-a-url,https://app.example.com "),
+    ["https://app.example.com", "http://localhost:5173"],
+  );
+  assert.deepEqual(parseAllowedOrigins(undefined), []);
 });
 
 test("email de recuperación incluye el enlace", () => {
