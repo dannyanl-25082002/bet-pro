@@ -152,6 +152,8 @@ router.post("/", requireAuth, async (req, res) => {
 
     return res.status(replayed ? 200 : 201).json({ ...withdrawal, amount: parseFloat(withdrawal.amount), user: null });
   } catch (err) {
+    if (err instanceof Error && err.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra solicitud de retiro", code: "IDEMPOTENCY_KEY_REUSED" });
+    if (err instanceof Error && err.message === "IDEMPOTENCY_RESOURCE_MISSING") return res.status(500).json({ error: "No se encontró el retiro asociado a la clave de idempotencia" });
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
   }
