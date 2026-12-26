@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import Layout from "@/components/layout";
-import { useCreateWithdrawal, useGetWallet } from "@workspace/api-client-react";
+import { createWithdrawal as submitWithdrawal, useGetWallet } from "@workspace/api-client-react";
+import { getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,7 +24,7 @@ export default function WithdrawPage() {
   const [form, setForm] = useState({ amount: "", toPhone: "", holderName: "", notes: "" });
   const [submitted, setSubmitted] = useState(false);
   const { data: wallet } = useGetWallet();
-  const createWithdrawal = useCreateWithdrawal();
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
@@ -47,15 +48,20 @@ export default function WithdrawPage() {
       toast({ title: "Saldo insuficiente para este método", description: `Disponible por ${selectedMethodConfig?.label}: $${selectedMethodBalance.toFixed(2)}`, variant: "destructive" });
       return;
     }
+    const payload = { amount, method: selectedMethod as any, toPhone: form.toPhone, holderName: form.holderName, notes: form.notes || undefined };
+    const fingerprint = JSON.stringify(payload);
+    const idempotencyKey = getFinancialRequestKey("withdrawal", fingerprint);
+    setIsSubmitting(true);
     try {
-      await createWithdrawal.mutateAsync({
-        data: { amount, method: selectedMethod as any, toPhone: form.toPhone, holderName: form.holderName, notes: form.notes || undefined },
-      });
+      await submitWithdrawal(payload, { headers: { "Idempotency-Key": idempotencyKey } });
+      clearFinancialRequestKey("withdrawal", fingerprint);
       queryClient.invalidateQueries({ queryKey: getGetWithdrawalsQueryKey() });
       queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
       setSubmitted(true);
     } catch (err: any) {
       toast({ title: "Error", description: err?.data?.error || "No se pudo procesar el retiro", variant: "destructive" });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -109,8 +115,8 @@ export default function WithdrawPage() {
             <Label htmlFor="notes">Notas (opcional)</Label>
             <Input id="notes" placeholder="Informacion adicional" value={form.notes} onChange={set("notes")} />
           </div>
-          <Button type="submit" className="w-full" disabled={createWithdrawal.isPending}>
-            {createWithdrawal.isPending ? "Procesando..." : "Solicitar retiro"}
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting ? "Procesando..." : "Solicitar retiro"}
           </Button>
         </form>
       </div>
