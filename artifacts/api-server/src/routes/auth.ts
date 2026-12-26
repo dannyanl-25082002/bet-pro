@@ -345,8 +345,8 @@ router.post("/2fa/verify", async (req, res) => {
   try {
     if (rateLimited(res, `2fa-ip:${clientIp(req)}`, 60, 15 * MINUTE)) return;
     const { tempToken, code } = req.body ?? {};
-    const normalizedCode = typeof code === "string" ? code.replace(/[-\\s]/g, "") : "";
-    if (typeof tempToken !== "string" || !tempToken || !/^(?:\\d{6}|[a-fA-F0-9]{10})$/.test(normalizedCode)) {
+    const normalizedCode = typeof code === "string" ? code.replace(/[-\s]/g, "") : "";
+    if (typeof tempToken !== "string" || !tempToken || !/^(?:\d{6}|[a-fA-F0-9]{10})$/.test(normalizedCode)) {
       return res.status(400).json({ error: "Token temporal y código válido requeridos" });
     }
     const payload = verifyTwoFactorToken(tempToken);
