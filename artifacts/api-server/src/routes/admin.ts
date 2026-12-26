@@ -460,8 +460,9 @@ router.get("/settlement-audit", requireAdmin, async (req, res) => {
     if (entityType && !["event", "selection", "bet"].includes(entityType)) {
       return res.status(400).json({ error: "entityType no válido" });
     }
-    const result = await db.execute(sql`SELECT id, action, entity_type, entity_id, event_id, bet_id,
-      selection_id, user_id, performed_by, outcome, home_score, away_score, notes, metadata, created_at
+    const result = await db.execute(sql`SELECT id, action, entity_type AS "entityType", entity_id AS "entityId", event_id AS "eventId", bet_id AS "betId",
+      selection_id AS "selectionId", user_id AS "userId", performed_by AS "performedBy", outcome,
+      home_score AS "homeScore", away_score AS "awayScore", notes, metadata, created_at AS "createdAt"
       FROM bet_settlement_audit
       WHERE (${entityType ?? null}::text IS NULL OR entity_type = ${entityType ?? null})
       ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`);
