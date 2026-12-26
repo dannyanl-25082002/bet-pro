@@ -21,7 +21,7 @@ CREATE TABLE auth_refresh_tokens (
   consumed_at timestamptz,
   replaced_by uuid,
   CONSTRAINT auth_refresh_tokens_expiry_after_issue CHECK (expires_at > issued_at),
-  CONSTRAINT auth_refresh_tokens_consumed_replacement CHECK ((consumed_at IS NULL AND replaced_by IS NULL) OR consumed_at IS NOT NULL)
+  CONSTRAINT auth_refresh_tokens_consumed_replacement CHECK ((consumed_at IS NULL) = (replaced_by IS NULL))
 );
 CREATE INDEX auth_refresh_tokens_session_id_idx ON auth_refresh_tokens(session_id);
 
