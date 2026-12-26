@@ -7,5 +7,5 @@
  */
 
 export interface RefreshInput {
-  refreshToken: string;
+  refreshToken?: string;
 }
