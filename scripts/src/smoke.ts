@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { createRateLimiter, hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit";
 /**
  * Recorrido de punta a punta contra una API en marcha:
  * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
@@ -86,6 +87,24 @@ async function main() {
   log("\n1. Salud");
   check("GET /api/healthz responde 200", (await api("GET", "/api/healthz")).status === 200);
   check("GET /api/readyz responde 200 (base conectada)", (await api("GET", "/api/readyz")).status === 200);
+
+  log("\\n1a. Rate limiting compartido en PostgreSQL");
+  const limiter = createRateLimiter();
+  const rateLimitKey = `smoke-rate-limit:${randomUUID()}`;
+  const keyHash = hashRateLimitKey(rateLimitKey);
+  check("la clave se almacena como HMAC hexadecimal, no como identificador", /^[a-f0-9]{64}$/.test(keyHash) && keyHash !== rateLimitKey);
+  await limiter.reset(rateLimitKey);
+  const concurrentHits = await Promise.all(
+    Array.from({ length: 20 }, () => limiter.hit(rateLimitKey, 10, 60_000)),
+  );
+  const allowedHits = concurrentHits.filter(result => !result.limited).length;
+  const blockedHits = concurrentHits.filter(result => result.limited).length;
+  check("20 solicitudes concurrentes respetan exactamente el límite de 10", allowedHits === 10 && blockedHits === 10, { allowedHits, blockedHits });
+  check("Retry-After es positivo y no supera la ventana", concurrentHits.every(result => result.retryAfterSec >= 1 && result.retryAfterSec <= 60), concurrentHits.map(result => result.retryAfterSec));
+  await limiter.reset(rateLimitKey);
+  const afterReset = await limiter.hit(rateLimitKey, 10, 60_000);
+  check("reset elimina el contador compartido", afterReset.limited === false && afterReset.retryAfterSec >= 1 && afterReset.retryAfterSec <= 60, afterReset);
+  await limiter.reset(rateLimitKey);
 
   log("\n2. Registro y sesión");
   const base = { name: "Smoke Test", username: `smoke${stamp}`.slice(0, 30), email, phone: "5355550000", password };
