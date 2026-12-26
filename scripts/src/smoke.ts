@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { createRateLimiter, hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit";
+import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
+import { hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit-key";
 /**
  * Recorrido de punta a punta contra una API en marcha:
  * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
