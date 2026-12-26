@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
-import { db, usersTable, userTwoFactorTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { db, usersTable, userTwoFactorTable, authSessionsTable } from "@workspace/db";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { verifyAccessToken } from "../lib/auth";
 import { isTokenRevoked } from "../lib/security";
 
@@ -9,6 +9,7 @@ declare global {
     interface Request {
       userId?: number;
       userRole?: string;
+      sessionId?: string;
     }
   }
 }
@@ -26,10 +27,12 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   }
   let userId: number;
   let issuedAt: number | undefined;
+  let sessionId: string;
   try {
     const payload = verifyAccessToken(authHeader.slice(7));
     userId = payload.userId;
     issuedAt = payload.iat;
+    sessionId = payload.sessionId;
   } catch {
     res.status(401).json({ error: "Token inválido o expirado" });
     return;
@@ -45,8 +48,20 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
       return;
     }
+    const [session] = await db.select({ id: authSessionsTable.id }).from(authSessionsTable)
+      .where(and(
+        eq(authSessionsTable.id, sessionId),
+        eq(authSessionsTable.userId, user.id),
+        isNull(authSessionsTable.revokedAt),
+        gt(authSessionsTable.expiresAt, new Date()),
+      )).limit(1);
+    if (!session) {
+      res.status(401).json({ error: "Sesión revocada o expirada" });
+      return;
+    }
     req.userId = user.id;
     req.userRole = user.role;
+    req.sessionId = session.id;
     next();
   } catch (err) {
     req.log?.error(err);
