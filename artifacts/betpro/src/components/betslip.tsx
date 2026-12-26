@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useBetSlip } from "@/lib/betslip";
 import { useAuth } from "@/lib/auth";
 import { placeBet as submitBet } from "@workspace/api-client-react";
-import { getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
+import { fingerprintFinancialRequest, getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetWalletQueryKey, getGetBetsQueryKey } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
@@ -56,10 +56,11 @@ export default function BetSlip() {
         oddsValue: s.oddsValue,
       })),
     };
-    const fingerprint = JSON.stringify(payload);
-    const idempotencyKey = getFinancialRequestKey("bet", fingerprint);
     setIsSubmitting(true);
+    let fingerprint: string | undefined;
     try {
+      fingerprint = await fingerprintFinancialRequest(payload);
+      const idempotencyKey = getFinancialRequestKey("bet", fingerprint);
       await submitBet(payload, { headers: { "Idempotency-Key": idempotencyKey } });
       clearFinancialRequestKey("bet", fingerprint);
       queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
@@ -69,7 +70,6 @@ export default function BetSlip() {
       setStake("");
       toast({ title: "Apuesta realizada", description: `Ganancia potencial: $${potentialWin.toFixed(2)}` });
     } catch (err: any) {
-      // El servidor rechazó la apuesta porque las cuotas cambiaron: se actualiza el cupón y el usuario decide.
       if (err?.status === 409 && err?.data?.code === "ODDS_CHANGED" && Array.isArray(err.data.changes)) {
         updateOdds(err.data.changes);
         toast({ title: "Las cuotas cambiaron", description: "Revisamos tu cupón con las cuotas actuales. Confirma de nuevo si sigues de acuerdo.", variant: "destructive" });
@@ -83,7 +83,6 @@ export default function BetSlip() {
 
   return (
     <div className="fixed bottom-4 right-4 z-50 bg-card border border-border rounded-xl shadow-2xl w-80">
-      {/* Header */}
       <div className="flex items-center justify-between p-3 border-b border-border">
         <div className="flex items-center gap-2">
           <TrendingUp className="w-4 h-4 text-primary" />
@@ -94,8 +93,6 @@ export default function BetSlip() {
           <button onClick={() => setIsOpen(false)}><X className="w-4 h-4 text-muted-foreground hover:text-foreground" /></button>
         </div>
       </div>
-
-      {/* Selections */}
       <div className="max-h-64 overflow-y-auto">
         {selections.map((sel: any) => (
           <div key={sel.oddsId} className="p-3 border-b border-border/50 flex items-start gap-2">
@@ -111,8 +108,6 @@ export default function BetSlip() {
           </div>
         ))}
       </div>
-
-      {/* Footer */}
       <div className="p-3 space-y-3">
         {selections.length > 1 && (
           <div className="flex items-center justify-between text-xs">
@@ -120,14 +115,7 @@ export default function BetSlip() {
             <span className="font-bold text-primary">{totalOdds.toFixed(2)}</span>
           </div>
         )}
-        <Input
-          type="number"
-          placeholder="Monto a apostar (CUP)"
-          value={stake}
-          onChange={e => setStake(e.target.value)}
-          className="h-8 text-sm"
-          min="1"
-        />
+        <Input type="number" placeholder="Monto a apostar (CUP)" value={stake} onChange={e => setStake(e.target.value)} className="h-8 text-sm" min="1" />
         {stakeNum > 0 && (
           <div className="flex items-center justify-between text-xs">
             <span className="text-muted-foreground">Ganancia potencial</span>
