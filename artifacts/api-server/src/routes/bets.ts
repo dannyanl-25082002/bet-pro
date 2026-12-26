@@ -82,13 +82,10 @@ router.post("/", requireAuth, async (req, res) => {
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (user.selfExcludedUntil && user.selfExcludedUntil > new Date()) return res.status(403).json({ error: `Tu cuenta está autoexcluida hasta ${user.selfExcludedUntil.toLocaleDateString("es-CU")}` });
     const stakeAmount = parseStake(amount);
     if (stakeAmount === null) return res.status(400).json({ error: "El monto de la apuesta no es válido (máximo 2 decimales)" });
     const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
     const limits = parseBettingSettings(settings?.value);
-    if (stakeAmount < Number(limits.minStake)) return res.status(400).json({ error: `La apuesta mínima es $${Number(limits.minStake).toFixed(2)}` });
-    if (stakeAmount > Number(limits.maxStake)) return res.status(400).json({ error: `La apuesta máxima es $${Number(limits.maxStake).toFixed(2)}` });
 
     // Validación de selecciones: el servidor decide el evento a partir de la cuota, nunca el cliente.
     if (type !== "single" && type !== "combined") return res.status(400).json({ error: "Tipo de apuesta no válido" });
@@ -124,6 +121,9 @@ router.post("/", requireAuth, async (req, res) => {
       return existing;
     });
     if (previousBet) return res.status(200).json(formatBet(previousBet));
+    if (user.selfExcludedUntil && user.selfExcludedUntil > new Date()) return res.status(403).json({ error: `Tu cuenta está autoexcluida hasta ${user.selfExcludedUntil.toLocaleDateString("es-CU")}` });
+    if (stakeAmount < Number(limits.minStake)) return res.status(400).json({ error: `La apuesta mínima es ${Number(limits.minStake).toFixed(2)}` });
+    if (stakeAmount > Number(limits.maxStake)) return res.status(400).json({ error: `La apuesta máxima es ${Number(limits.maxStake).toFixed(2)}` });
 
     const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
     const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay());
