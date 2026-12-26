@@ -308,8 +308,9 @@ router.get("/sessions", requireAuth, async (req, res) => {
 router.delete("/sessions/:sessionId", requireAuth, async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
-    const sessionId = req.params.sessionId;
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+    const sessionParam = req.params.sessionId;
+    const sessionId = Array.isArray(sessionParam) ? sessionParam[0] : sessionParam;
+    if (typeof sessionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
       return res.status(400).json({ error: "Identificador de sesión inválido" });
     }
     const revoked = await revokeSession(req.userId!, sessionId, "user_revoked");
