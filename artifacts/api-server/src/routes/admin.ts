@@ -451,6 +451,30 @@ router.get("/withdrawals", requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin/settlement-audit
+// Evidencia append-only de cierres de eventos, resoluciones manuales y liquidaciones forzadas.
+router.get("/settlement-audit", requireAdmin, async (req, res) => {
+  try {
+    const { page, limit, offset } = parsePaging(req.query);
+    const entityType = typeof req.query.entityType === "string" ? req.query.entityType : undefined;
+    if (entityType && !["event", "selection", "bet"].includes(entityType)) {
+      return res.status(400).json({ error: "entityType no válido" });
+    }
+    const result = await db.execute(sql`SELECT id, action, entity_type AS "entityType", entity_id AS "entityId", event_id AS "eventId", bet_id AS "betId",
+      selection_id AS "selectionId", user_id AS "userId", performed_by AS "performedBy", outcome,
+      home_score AS "homeScore", away_score AS "awayScore", notes, metadata, created_at AS "createdAt"
+      FROM bet_settlement_audit
+      WHERE (${entityType ?? null}::text IS NULL OR entity_type = ${entityType ?? null})
+      ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`);
+    const count = await db.execute(sql`SELECT count(*)::int AS total FROM bet_settlement_audit
+      WHERE (${entityType ?? null}::text IS NULL OR entity_type = ${entityType ?? null})`);
+    return res.json({ data: result.rows, total: Number((count.rows[0] as { total: number }).total), page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
 // GET /api/admin/bets
 router.get("/bets", requireAdmin, async (req, res) => {
   try {
@@ -484,40 +508,40 @@ router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
     const { status, notes } = req.body;
     if (!["won", "lost", "cancelled"].includes(status)) return res.status(400).json({ error: "Estado inválido" });
 
+    if (!Number.isInteger(betId) || betId <= 0) return res.status(400).json({ error: "ID de apuesta no válido" });
+    const reason = typeof notes === "string" ? notes.trim() : "";
+    const force = req.body.force === true;
+    if (force && reason.length < 3) return res.status(400).json({ error: "Una liquidación forzada requiere un motivo de al menos 3 caracteres" });
+    if (reason.length > 2000) return res.status(400).json({ error: "El motivo no puede superar 2000 caracteres" });
+
     const [bet] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
     if (!bet) return res.status(404).json({ error: "Apuesta no encontrada" });
-    if (bet.status !== "pending") return res.status(400).json({ error: "Apuesta ya fue liquidada" });
+    if (bet.status !== "pending") return res.status(409).json({ error: "Apuesta ya fue liquidada" });
 
     const amount = parseFloat(bet.amount);
     const potentialWin = parseFloat(bet.potentialWin);
-
-    if (status === "won" && req.body.force !== true) {
-      const [lostSelection] = await db.select().from(betSelectionsTable)
-        .where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "lost"))).limit(1);
-      if (lostSelection) return res.status(400).json({ error: "La apuesta tiene selecciones perdidas. Envía force: true si de verdad debe pagarse." });
+    const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
+    const hasPending = selections.some(selection => selection.status === "pending");
+    // El resultado administrativo debe coincidir con todas las piernas; cualquier excepción exige force + motivo.
+    const conflictsWithSelection = selections.some(selection => selection.status !== status);
+    if ((hasPending || conflictsWithSelection) && (!force || reason.length < 3)) {
+      return res.status(409).json({ error: "La liquidación contradice o deja selecciones pendientes. Para forzarla debes enviar force: true y un motivo explícito." });
     }
 
     const settlement = await settleBetFunding(
-      betId,
-      bet.userId,
-      amount,
-      status as "won" | "lost" | "cancelled",
-      status === "won" ? potentialWin : 0,
-      notes,
+      betId, bet.userId, amount, status as "won" | "lost" | "cancelled",
+      status === "won" ? potentialWin : 0, reason,
+      { resolvePendingSelections: true, performedBy: req.userId!, source: "admin_manual" },
     );
-    if (settlement === "already") return res.status(400).json({ error: "Apuesta ya fue liquidada" });
+    if (settlement === "already") return res.status(409).json({ error: "Apuesta ya fue liquidada" });
 
     if (status === "won") {
-      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${potentialWin.toFixed(2)} en tu apuesta #${betId}.` });
-      await db.update(betSelectionsTable).set({ status: "won" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
-    } else if (status === "lost") {
-      await db.update(betSelectionsTable).set({ status: "lost" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
-    } else {
+      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste ${potentialWin.toFixed(2)} en tu apuesta #${betId}.` });
+    } else if (status === "cancelled") {
       await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta cancelada", message: `Tu apuesta #${betId} fue cancelada y el monto reembolsado.` });
-      await db.update(betSelectionsTable).set({ status: "cancelled" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
     }
 
-    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: notes || "" });
+    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: reason });
     const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
     return res.json({ ...updated!, amount: parseFloat(updated!.amount), potentialWin: parseFloat(updated!.potentialWin), totalOdds: parseFloat(updated!.totalOdds), actualWin: updated!.actualWin ? parseFloat(updated!.actualWin) : null });
   } catch (err) {

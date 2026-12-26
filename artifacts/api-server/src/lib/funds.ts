@@ -1,6 +1,7 @@
-import { db, depositsTable, withdrawalsTable, usersTable, userPaymentBalancesTable, betFundingAllocationsTable, betsTable, transactionsTable } from "@workspace/db";
+import { db, depositsTable, withdrawalsTable, usersTable, userPaymentBalancesTable, betFundingAllocationsTable, betsTable, betSelectionsTable, transactionsTable } from "@workspace/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { recordFinancialOperation } from "./financial-operations";
+import { recordBetSettlementAudit } from "./bet-settlement-audit";
 
 export type PaymentMethod = "transfermovil" | "enzona" | "saldo_movil" | "crypto";
 
@@ -106,6 +107,7 @@ export async function settleBetFunding(
   status: "won" | "lost" | "cancelled",
   payout = 0,
   notes?: string,
+  options?: { resolvePendingSelections?: boolean; performedBy?: number; source?: string },
 ): Promise<"funded" | "legacy" | "already"> {
   await seedExistingBalances(userId);
   return db.transaction(async (tx) => {
@@ -119,6 +121,19 @@ export async function settleBetFunding(
       .where(and(eq(betsTable.id, betId), eq(betsTable.userId, userId), eq(betsTable.status, "pending")))
       .returning({ id: betsTable.id });
     if (!claimedBet) return "already";
+
+    if (options?.resolvePendingSelections) {
+      await tx.update(betSelectionsTable).set({ status })
+        .where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
+    }
+    if (options?.performedBy) {
+      await recordBetSettlementAudit(tx, {
+        idempotencyKey: `bet-manual-settle:${betId}`,
+        action: "bet_manually_settled", entityType: "bet", entityId: betId,
+        betId, userId, performedBy: options.performedBy, outcome: status,
+        notes: notes ?? "", metadata: { source: options.source ?? "admin" },
+      });
+    }
 
     const allocations = await tx.select().from(betFundingAllocationsTable)
       .where(and(eq(betFundingAllocationsTable.betId, betId), eq(betFundingAllocationsTable.userId, userId)))

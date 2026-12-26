@@ -183,17 +183,41 @@ async function main() {
   check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
 
   log("\n6. Liquidación");
-  const settle = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
-  check("admin liquida el evento", settle.status === 200, settle.data);
+  const unforcedBetSettlement = await api("POST", `/api/admin/bets/${betId}/settle`, { token: admin, body: { status: "won" } });
+  check("no permite liquidar manualmente una apuesta con selecciones pendientes sin forzar (409)", unforcedBetSettlement.status === 409, unforcedBetSettlement.data);
+  const forcedWithoutReason = await api("POST", `/api/admin/bets/${betId}/settle`, { token: admin, body: { status: "won", force: true } });
+  check("exige motivo para una liquidación forzada (400)", forcedWithoutReason.status === 400, forcedWithoutReason.data);
+  const pendingBetDetails = await api("GET", `/api/bets/${betId}`, { token });
+  const firstSelectionId = pendingBetDetails.data?.selections?.[0]?.id;
+  if (firstSelectionId) {
+    const premature = await api("POST", `/api/events/selections/${firstSelectionId}/resolve`, {
+      token: admin, body: { status: "cancelled", notes: "Prueba de bloqueo previo al cierre" },
+    });
+    check("no permite resolver manualmente antes de finalizar el evento (409)", premature.status === 409, premature.data);
+  }
+  const [settleA, settleB] = await Promise.all([
+    api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } }),
+    api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 0, awayScore: 2 } }),
+  ]);
+  const settle = [settleA, settleB].find(result => result.status === 200) ?? settleA;
+  const rejectedConcurrent = [settleA, settleB].find(result => result.status === 409);
+  check("dos liquidaciones simultáneas con marcadores distintos: solo una gana el bloqueo", settle.status === 200 && !!rejectedConcurrent, { first: settleA, second: settleB });
   const again = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
-  check("liquidar otra vez se rechaza (400)", again.status === 400, again.data);
+  check("liquidar otra vez se rechaza (409)", again.status === 409, again.data);
+  const scoreEditAfterSettlement = await api("PATCH", `/api/events/${picked.eventId}`, { token: admin, body: { homeScore: 9, awayScore: 9 } });
+  check("no permite modificar el marcador por edición general tras iniciar liquidación (409)", scoreEditAfterSettlement.status === 409, scoreEditAfterSettlement.data);
   let betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
   if (betAfter?.status === "pending") {
     log("  · la selección quedó pendiente (mercado no automático): se resuelve a mano como 'anulada'");
     const manual = await api("GET", "/api/admin/pending-selections?limit=100", { token: admin });
     const item = (manual.data?.data ?? []).find((s: any) => s.betId === betId);
     check("aparece en 'Resolución manual'", !!item, manual.data);
-    if (item) check("admin resuelve la selección", (await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled" } })).status === 200);
+    if (item) {
+      const missingReason = await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled" } });
+      check("exige motivo para una resolución manual (400)", missingReason.status === 400, missingReason.data);
+      const resolved = await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled", notes: "Smoke test: resolución manual controlada" } });
+      check("admin resuelve la selección con motivo", resolved.status === 200, resolved.data);
+    }
     betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
   }
   check("la apuesta ya no está pendiente", betAfter?.status !== "pending", betAfter?.status);
@@ -201,6 +225,27 @@ async function main() {
   const expectedBalance = betAfter?.status === "won" ? 90 + betAfter.actualWin : betAfter?.status === "cancelled" ? 100 : 90;
   check(`saldo final correcto para apuesta '${betAfter?.status}'`, Math.abs(wallet?.balance - expectedBalance) < 0.005 && wallet?.retainedBalance === 0, { esperado: expectedBalance, wallet });
   if (betAfter?.status === "won") check("el pago es exactamente la ganancia potencial mostrada", betAfter.actualWin === bet.data?.potentialWin, { pagado: betAfter.actualWin, potencial: bet.data?.potentialWin });
+
+  const settlementAudit = await api("GET", "/api/admin/settlement-audit?limit=100", { token: admin });
+  check("el registro de liquidaciones es consultable por admin", settlementAudit.status === 200 && Array.isArray(settlementAudit.data?.data) && settlementAudit.data.data.some((row: any) => row.eventId === picked!.eventId && row.action === "event_settled"), settlementAudit.data);
+  const auditRow = settlementAudit.data?.data?.find((row: any) => row.eventId === picked!.eventId && row.action === "event_settled");
+  if (auditRow) {
+    for (const [label, statement] of [
+      ["UPDATE", sql`UPDATE bet_settlement_audit SET notes = 'tampered' WHERE id = ${auditRow.id}`],
+      ["DELETE", sql`DELETE FROM bet_settlement_audit WHERE id = ${auditRow.id}`],
+      ["TRUNCATE", sql`TRUNCATE TABLE bet_settlement_audit`],
+    ] as const) {
+      let sqlState: string | undefined;
+      try { await db.transaction(async tx => { await tx.execute(statement); }); }
+      catch (error) {
+        const failure = error as { code?: string; cause?: { code?: string } };
+        sqlState = failure.code ?? failure.cause?.code;
+      }
+      check(`el registro de liquidaciones bloquea ${label} con SQLSTATE 55000`, sqlState === "55000", { sqlState });
+    }
+    const intact = await db.execute(sql`SELECT id FROM bet_settlement_audit WHERE id = ${auditRow.id}`);
+    check("la evidencia de liquidación permanece intacta", intact.rows.length === 1, intact.rows.length);
+  }
 
   log("\n7. Retiro");
   const available = wallet?.paymentBalances?.find((b: any) => b.method === "transfermovil")?.availableBalance ?? 0;
