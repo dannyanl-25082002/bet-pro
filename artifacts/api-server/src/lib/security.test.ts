@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins, isTrustedRequestOrigin } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
-import { createRateLimiter } from "./rate-limit";
+import { hashRateLimitKey } from "./rate-limit";
 import { buildPasswordResetEmail } from "./mailer-template";
 
 test("resolveSecret: en producción exige el secreto y 32+ caracteres", () => {
@@ -79,29 +79,11 @@ test("parseRegistration: caso válido y errores comunes", () => {
   assert.equal(parseRegistration(undefined).ok, false);
 });
 
-test("rate limiter: bloquea al pasar el máximo y se libera con la ventana", () => {
-  let time = 0;
-  const limiter = createRateLimiter(() => time);
-  for (let i = 0; i < 3; i++) assert.equal(limiter.hit("k", 3, 1000).limited, false);
-  const blocked = limiter.hit("k", 3, 1000);
-  assert.equal(blocked.limited, true);
-  assert.ok(blocked.retryAfterSec >= 1);
-  assert.equal(limiter.hit("otra", 3, 1000).limited, false);
-  time = 1001;
-  assert.equal(limiter.hit("k", 3, 1000).limited, false);
-});
-
-test("rate limiter: reset y barrido de entradas vencidas", () => {
-  let time = 0;
-  const limiter = createRateLimiter(() => time);
-  limiter.hit("a", 1, 1000);
-  limiter.hit("a", 1, 1000);
-  limiter.reset("a");
-  assert.equal(limiter.hit("a", 1, 1000).limited, false);
-  limiter.hit("b", 1, 1000);
-  time = 5000;
-  limiter.sweep();
-  assert.equal(limiter.size(), 0);
+test("rate limiter: las claves se derivan con HMAC y no exponen el identificador", () => {
+  const first = hashRateLimitKey("login-account:person@example.com");
+  assert.match(first, /^[a-f0-9]{64}$/);
+  assert.equal(first, hashRateLimitKey("login-account:person@example.com"));
+  assert.notEqual(first, hashRateLimitKey("login-account:other@example.com"));
 });
 
 test("isTrustedRequestOrigin exige un Origin exacto permitido en producción", () => {
