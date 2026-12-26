@@ -251,6 +251,27 @@ async function main() {
   const immutableRow = await db.execute(sql`SELECT id FROM financial_operations WHERE idempotency_key = ${auditKey}`);
   check("el registro permanece intacto tras los intentos de mutación", immutableRow.rows.length === 1, immutableRow.rows.length);
 
+  log("\\n8a. Inmutabilidad de claves de idempotencia");
+  const requestKey = `smoke-request:${randomUUID()}`;
+  await db.execute(sql`INSERT INTO financial_request_idempotency (idempotency_key, user_id, request_type, fingerprint, resource_id)
+    VALUES (${requestKey}, ${userId}, 'bet', ${"a".repeat(64)}, ${userId})`);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE financial_request_idempotency SET fingerprint = ${"b".repeat(64)} WHERE idempotency_key = ${requestKey}`],
+    ["DELETE", sql`DELETE FROM financial_request_idempotency WHERE idempotency_key = ${requestKey}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE financial_request_idempotency`],
+  ] as const) {
+    let sqlState: string | undefined;
+    try {
+      await db.transaction(async tx => { await tx.execute(statement); });
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`la tabla de idempotencia bloquea ${label} con SQLSTATE 55000`, sqlState === "55000", { sqlState });
+  }
+  const requestRow = await db.execute(sql`SELECT idempotency_key FROM financial_request_idempotency WHERE idempotency_key = ${requestKey}`);
+  check("la clave de idempotencia permanece intacta", requestRow.rows.length === 1, requestRow.rows.length);
+
   const byMethodAvailable = sum((wallet?.paymentBalances ?? []).map((b: any) => b.availableBalance));
   const byMethodRetained = sum((wallet?.paymentBalances ?? []).map((b: any) => b.retainedBalance));
   check("saldo total = suma de saldos por método", Math.abs(wallet.balance - byMethodAvailable) < 0.005, { balance: wallet.balance, porMetodo: byMethodAvailable });
