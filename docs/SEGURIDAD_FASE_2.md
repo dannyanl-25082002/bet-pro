@@ -16,10 +16,17 @@
 
 ## Riesgos pendientes que no deben darse por resueltos
 
-1. El limitador de intentos sigue siendo local a cada proceso. Para varias instancias necesita un almacén compartido (por ejemplo, Redis o PostgreSQL).
+1. **Cerrado en fase 6:** los límites de intentos usan contadores atómicos en PostgreSQL, compartidos por todas las instancias. Las claves se almacenan como SHA-256; si PostgreSQL no está disponible, los endpoints protegidos fallan cerrados con HTTP 503.
 2. Los refresh tokens siguen siendo JWT sin registro individual de sesiones en base de datos. No hay revocación por dispositivo ni rotación con detección fiable de reutilización; el cierre actual invalida todas las sesiones de la cuenta.
 3. **Cerrado en fase 4:** `/api/auth/refresh` solo acepta el refresh token de la cookie HttpOnly; se retiró el modo de compatibilidad en el cuerpo.
 4. La política CSP no se activa todavía: debe diseñarse y probarse contra los recursos reales del frontend para evitar bloquear la aplicación.
+
+## Actualización — Fase 6
+
+- Los límites de intentos de autenticación y recuperación se comparten mediante PostgreSQL.
+- Los contadores se actualizan atómicamente con `INSERT ... ON CONFLICT`; reiniciar una instancia no reinicia el límite.
+- Las claves derivadas de IP/cuenta se guardan como SHA-256, no como valores originales. La limpieza de ventanas expiradas es oportunista y por lotes.
+- Si el almacén no está disponible, los endpoints limitados responden 503 (fail-closed).
 
 ## Actualización — Fase 4
 
