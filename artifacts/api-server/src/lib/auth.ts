@@ -22,25 +22,25 @@ export function comparePassword(password: string, hash: string): Promise<boolean
   return bcrypt.compare(password, hash);
 }
 
-export function signAccessToken(payload: { userId: number; role: string }) {
+export function signAccessToken(payload: { userId: number; role: string; sessionId: string }) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: ACCESS_EXPIRES });
 }
 
-export function signRefreshToken(payload: { userId: number }) {
+export function signRefreshToken(payload: { userId: number; sessionId: string; tokenId: string }) {
   return jwt.sign(payload, JWT_REFRESH_SECRET, { expiresIn: REFRESH_EXPIRES });
 }
 
-export function verifyAccessToken(token: string): { userId: number; role: string; iat?: number } {
+export function verifyAccessToken(token: string): { userId: number; role: string; sessionId: string; iat?: number } {
   const payload = jwt.verify(token, JWT_SECRET);
   // Rechaza el token temporal de 2FA (mismo secreto, lleva `purpose`): no puede usarse como sesión.
   if (!isAccessPayload(payload)) throw new Error("Invalid access token");
-  return { userId: payload.userId, role: payload.role, iat: (payload as { iat?: number }).iat };
+  return { userId: payload.userId, role: payload.role, sessionId: payload.sessionId, iat: (payload as { iat?: number }).iat };
 }
 
-export function verifyRefreshToken(token: string): { userId: number; iat?: number } {
+export function verifyRefreshToken(token: string): { userId: number; sessionId: string; tokenId: string; iat?: number } {
   const payload = jwt.verify(token, JWT_REFRESH_SECRET);
   if (!isRefreshPayload(payload)) throw new Error("Invalid refresh token");
-  return { userId: payload.userId, iat: (payload as { iat?: number }).iat };
+  return { userId: payload.userId, sessionId: payload.sessionId, tokenId: payload.tokenId, iat: (payload as { iat?: number }).iat };
 }
 
 export function signTwoFactorToken(payload: { userId: number; role: string }) {
