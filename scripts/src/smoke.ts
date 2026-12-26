@@ -33,15 +33,30 @@ interface ApiResult<T = any> {
   data: T;
 }
 
+let refreshCookie: string | null = null;
+let refreshCookieHeader = "";
+
 async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = {
+    ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    ...(path.startsWith("/api/auth/") && refreshCookie ? { Cookie: refreshCookie } : {}),
+  };
   const response = await fetch(`${BASE}${path}`, {
     method,
-    headers: {
-      ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
-    },
+    headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
+  // Node fetch no mantiene un cookie jar; conserva explícitamente la cookie HttpOnly para el smoke test.
+  const responseHeaders = response.headers as Headers & { getSetCookie?: () => string[] };
+  const setCookies = responseHeaders.getSetCookie?.() ?? [response.headers.get("set-cookie") ?? ""];
+  for (const setCookie of setCookies) {
+    const cookiePair = setCookie.split(";", 1)[0];
+    if (cookiePair.startsWith("betpro_refresh=")) {
+      refreshCookie = cookiePair.endsWith("=") ? null : cookiePair;
+      refreshCookieHeader = setCookie;
+    }
+  }
   const text = await response.text();
   let data: any = null;
   try {
@@ -73,16 +88,22 @@ async function main() {
   check("registro sin aceptar términos se rechaza (400)", (await api("POST", "/api/auth/register", { body: { ...base, acceptTerms: false } })).status === 400);
   check("contraseña débil se rechaza (400)", (await api("POST", "/api/auth/register", { body: { ...base, password: "corta", acceptTerms: true } })).status === 400);
   const registered = await api("POST", "/api/auth/register", { body: { ...base, acceptTerms: true } });
-  check("registro válido responde 201 con tokens", registered.status === 201 && !!registered.data?.accessToken && !!registered.data?.refreshToken, registered.data);
+  check(
+    "registro válido responde 201 con access token y cookie HttpOnly",
+    registered.status === 201 && !!registered.data?.accessToken &&
+      !registered.data?.refreshToken && !!refreshCookie &&
+      /httponly/i.test(refreshCookieHeader) && /samesite=lax/i.test(refreshCookieHeader) &&
+      /path=\/api\/auth/i.test(refreshCookieHeader),
+    registered.data,
+  );
   const userId: number = registered.data?.user?.id;
   let token: string = registered.data?.accessToken;
-  const refresh: string = registered.data?.refreshToken;
   const duplicate = await api("POST", "/api/auth/register", { body: { ...base, email: email.toUpperCase(), username: `${base.username}x`.slice(0, 30), acceptTerms: true } });
   check("email repetido con otras mayúsculas se rechaza", duplicate.status === 400, duplicate.data);
   const me = await api("GET", "/api/users/me", { token });
   check("GET /api/users/me devuelve el usuario", me.status === 200 && me.data?.email === email, me.data);
-  const refreshed = await api("POST", "/api/auth/refresh", { body: { refreshToken: refresh } });
-  check("refresh devuelve tokens nuevos", refreshed.status === 200 && !!refreshed.data?.accessToken, refreshed.data);
+  const refreshed = await api("POST", "/api/auth/refresh");
+  check("refresh por cookie HttpOnly devuelve access token sin exponer refresh token", refreshed.status === 200 && !!refreshed.data?.accessToken && !refreshed.data?.refreshToken && !!refreshCookie, refreshed.data);
   check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
 
   log("\n3. Administrador");
