@@ -8,6 +8,7 @@ import { logAudit } from "../lib/audit";
 import { getPaymentBalances, PAYMENT_METHODS, type PaymentMethod } from "../lib/funds";
 import { validateIdParam } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
+import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -56,6 +57,17 @@ router.post("/", requireAuth, async (req, res) => {
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount: withdrawalAmount, method, toPhone, holderName, notes } = parsed.value;
 
+    const clientKey = parseIdempotencyKey(req.get("Idempotency-Key"));
+    if (!clientKey) return res.status(400).json({ error: IDEMPOTENCY_KEY_REQUIRED });
+    const requestFingerprint = fingerprintFinancialRequest({
+      amount: withdrawalAmount.toFixed(2),
+      method,
+      toPhone,
+      holderName,
+      notes: notes ?? null,
+    });
+    const requestKey = ["withdrawal", req.userId, clientKey].join(":");
+
     // Con REQUIRE_EMAIL_VERIFICATION=true solo retiran las cuentas con el correo verificado.
     if (process.env.REQUIRE_EMAIL_VERIFICATION === "true") {
       const [account] = await db.select({ emailVerifiedAt: usersTable.emailVerifiedAt }).from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
@@ -63,11 +75,22 @@ router.post("/", requireAuth, async (req, res) => {
     }
 
     await getPaymentBalances(req.userId!);
-    let withdrawal: typeof withdrawalsTable.$inferSelect;
+    let withdrawalResult: { withdrawal: typeof withdrawalsTable.$inferSelect; replayed: boolean };
     try {
-      [withdrawal] = await db.transaction(async (tx) => {
+      withdrawalResult = await db.transaction(async (tx) => {
         // El bloqueo por usuario hace atómico el límite de retiros pendientes.
         await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+
+        const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
+          FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
+        if (prior.rows.length > 0) {
+          const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+          if (row.request_type !== "withdrawal" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
+          const [existing] = await tx.select().from(withdrawalsTable)
+            .where(and(eq(withdrawalsTable.id, Number(row.resource_id)), eq(withdrawalsTable.userId, req.userId!))).limit(1);
+          if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
+          return { withdrawal: existing, replayed: true };
+        }
         const pendingResult = await tx.execute(sql`SELECT count(*)::int AS count FROM withdrawals WHERE user_id = ${req.userId} AND status = 'pending'`);
         if (Number((pendingResult.rows[0] as { count: number }).count) >= MAX_PENDING_WITHDRAWALS) {
           throw new TooManyPendingWithdrawalsError();
@@ -97,17 +120,22 @@ router.post("/", requireAuth, async (req, res) => {
           notes,
         }).returning();
         await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-reserve:${created.id}`, operationType: "withdrawal_reserve", userId: req.userId!, referenceType: "withdrawal", referenceId: created.id, amount: created.amount, metadata: { method } });
-        return [created];
+        await tx.execute(sql`INSERT INTO financial_request_idempotency (idempotency_key, user_id, request_type, fingerprint, resource_id)
+          VALUES (${requestKey}, ${req.userId}, 'withdrawal', ${requestFingerprint}, ${created.id})`);
+        return { withdrawal: created, replayed: false };
       });
     } catch (error) {
       // Solo la falta de saldo es un error del usuario; cualquier otro fallo es un 500 y queda en el log.
+      if (error instanceof Error && error.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra solicitud de retiro", code: "IDEMPOTENCY_KEY_REUSED" });
+      if (error instanceof Error && error.message === "IDEMPOTENCY_RESOURCE_MISSING") throw error;
       if (error instanceof InsufficientFundsError) return res.status(400).json({ error: error.message });
       if (error instanceof TooManyPendingWithdrawalsError) return res.status(429).json({ error: "Tienes demasiados retiros pendientes. Espera a que se procesen antes de solicitar otro." });
       throw error;
     }
-    await createNotification({ userId: req.userId!, type: "withdrawal", title: "Retiro solicitado", message: `Tu solicitud de retiro de $${withdrawalAmount} está siendo procesada.` });
+    const { withdrawal, replayed } = withdrawalResult;
+    if (!replayed) await createNotification({ userId: req.userId!, type: "withdrawal", title: "Retiro solicitado", message: `Tu solicitud de retiro de ${withdrawalAmount} está siendo procesada.` });
 
-    return res.status(201).json({ ...withdrawal, amount: parseFloat(withdrawal.amount), user: null });
+    return res.status(replayed ? 200 : 201).json({ ...withdrawal, amount: parseFloat(withdrawal.amount), user: null });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
