@@ -21,7 +21,12 @@
 3. **Cerrado en fase 4:** `/api/auth/refresh` solo acepta el refresh token de la cookie HttpOnly; se retiró el modo de compatibilidad en el cuerpo.
 4. La política CSP no se activa todavía: debe diseñarse y probarse contra los recursos reales del frontend para evitar bloquear la aplicación.
 
-## Actualización — Fase 4\n\n- Los endpoints que crean o renuevan cookies (`register`, `login`, `refresh`, `logout` y `2fa/verify`) rechazan en producción solicitudes sin `Origin` y orígenes no incluidos en `CORS_ORIGINS` o `APP_URL`.\n- El refresh token ya no se acepta en el cuerpo de la solicitud. Los clientes deben enviar la cookie HttpOnly.\n\n## Configuración operativa
+## Actualización — Fase 4
+
+- Los endpoints que crean o renuevan cookies (`register`, `login`, `refresh`, `logout` y `2fa/verify`) rechazan en producción solicitudes sin `Origin` y orígenes no incluidos en `CORS_ORIGINS` o `APP_URL`.
+- El refresh token ya no se acepta en el cuerpo de la solicitud. Los clientes deben enviar la cookie HttpOnly.
+
+## Configuración operativa
 
 - En Render, mantener `NODE_ENV=production`, secretos JWT/SESSION fuertes y `CORS_ORIGINS` con el origen del frontend cuando se llame directamente a la API. Con el rewrite `/api/*`, el navegador opera en el mismo origen.
 - `REQUIRE_ADMIN_2FA=true` debe activarse cuando todos los administradores hayan enrolado 2FA.
