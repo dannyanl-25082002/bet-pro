@@ -225,9 +225,14 @@ async function main() {
     ["DELETE", sql`DELETE FROM financial_operations WHERE idempotency_key = ${auditKey}`],
     ["TRUNCATE", sql`TRUNCATE TABLE financial_operations`],
   ] as const) {
-    let blocked = false;
-    try { await db.transaction(async tx => { await tx.execute(statement); }); } catch { blocked = true; }
-    check(`el trigger bloquea ${label} en financial_operations`, blocked);
+    let sqlState: string | undefined;
+    try {
+      await db.transaction(async tx => { await tx.execute(statement); });
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`el trigger bloquea ${label} con SQLSTATE 55000`, sqlState === "55000", { sqlState });
   }
   const immutableRow = await db.execute(sql`SELECT id FROM financial_operations WHERE idempotency_key = ${auditKey}`);
   check("el registro permanece intacto tras los intentos de mutación", immutableRow.rows.length === 1, immutableRow.rows.length);
