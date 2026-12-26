@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetMeQueryKey } from "@workspace/api-client-react";
-import { User, Lock, ShieldCheck } from "lucide-react";
+import { User, Lock, ShieldCheck, MonitorSmartphone, RefreshCw, LogOut } from "lucide-react";
 
 export default function ProfilePage() {
   const { user, login } = useAuth();
@@ -22,6 +22,52 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState({ name: "", phone: "" });
   const [passwords, setPasswords] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [limits, setLimits] = useState({ daily: "", weekly: "", monthly: "", selfExcludedUntil: "" });
+  const [sessions, setSessions] = useState<Array<{ id: string; userAgent: string | null; createdAt: string; lastUsedAt: string; expiresAt: string; current: boolean }>>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionAction, setSessionAction] = useState<string | null>(null);
+
+  const loadSessions = async () => {
+    setSessionsLoading(true);
+    try {
+      const result = await customFetch<{ sessions: typeof sessions }>("/api/auth/sessions");
+      setSessions(result.sessions ?? []);
+    } catch (err: any) {
+      toast({ title: "No se pudieron cargar las sesiones", description: err?.data?.error || "Inténtalo de nuevo.", variant: "destructive" });
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadSessions(); }, []);
+
+  const revokeDeviceSession = async (sessionId: string, current: boolean) => {
+    setSessionAction(sessionId);
+    try {
+      await customFetch(`/api/auth/sessions/${sessionId}`, { method: "DELETE" });
+      if (current) {
+        toast({ title: "Sesión cerrada", description: "Vuelve a iniciar sesión para continuar." });
+        window.location.assign("/login");
+        return;
+      }
+      await loadSessions();
+      toast({ title: "Sesión revocada", description: "El dispositivo ya no podrá acceder a tu cuenta." });
+    } catch (err: any) {
+      toast({ title: "No se pudo revocar la sesión", description: err?.data?.error || "Inténtalo de nuevo.", variant: "destructive" });
+    } finally {
+      setSessionAction(null);
+    }
+  };
+
+  const revokeEverySession = async () => {
+    setSessionAction("all");
+    try {
+      await customFetch("/api/auth/sessions", { method: "DELETE" });
+      window.location.assign("/login");
+    } catch (err: any) {
+      toast({ title: "No se pudieron cerrar las sesiones", description: err?.data?.error || "Inténtalo de nuevo.", variant: "destructive" });
+      setSessionAction(null);
+    }
+  };
 
   useEffect(() => {
     if (user) setProfile({ name: user.name ?? "", phone: user.phone ?? "" });
@@ -60,6 +106,7 @@ export default function ProfilePage() {
       // El servidor cierra las otras sesiones y entrega tokens nuevos para esta.
       if (result?.accessToken) login(result.accessToken);
       setPasswords({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      await loadSessions();
       toast({ title: "Contrasena actualizada", description: "Tu contrasena ha sido cambiada exitosamente" });
     } catch (err: any) {
       toast({ title: "Error", description: err?.data?.error || "No se pudo cambiar la contrasena", variant: "destructive" });
@@ -147,6 +194,49 @@ export default function ProfilePage() {
               {changePassword.isPending ? "Cambiando..." : "Cambiar contrasena"}
             </Button>
           </form>
+        </div>
+
+        <div className="bg-card border border-border rounded-xl p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <MonitorSmartphone className="w-4 h-4 text-primary" />
+              <div>
+                <h2 className="font-semibold">Sesiones y dispositivos</h2>
+                <p className="text-xs text-muted-foreground mt-1">Consulta dónde está abierta tu cuenta y revoca accesos que no reconozcas.</p>
+              </div>
+            </div>
+            <Button type="button" variant="ghost" size="icon" onClick={() => void loadSessions()} disabled={sessionsLoading}>
+              <RefreshCw className={`w-4 h-4 ${sessionsLoading ? "animate-spin" : ""}`} />
+            </Button>
+          </div>
+          {sessionsLoading && sessions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Cargando sesiones...</p>
+          ) : sessions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No hay sesiones activas registradas.</p>
+          ) : (
+            <div className="space-y-3">
+              {sessions.map(session => (
+                <div key={session.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-border p-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-medium break-all">{session.userAgent || "Navegador o dispositivo desconocido"}</p>
+                      {session.current && <span className="text-xs rounded-full bg-primary/10 text-primary px-2 py-0.5">Este dispositivo</span>}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">Último uso: {new Date(session.lastUsedAt).toLocaleString()}</p>
+                    <p className="text-xs text-muted-foreground">Creada: {new Date(session.createdAt).toLocaleString()} · Expira: {new Date(session.expiresAt).toLocaleString()}</p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" disabled={!!sessionAction} onClick={() => void revokeDeviceSession(session.id, session.current)}>
+                    <LogOut className="w-4 h-4 mr-2" /> {session.current ? "Cerrar esta sesión" : "Revocar"}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="pt-2 border-t border-border">
+            <Button type="button" variant="destructive" size="sm" disabled={!!sessionAction || sessions.length === 0} onClick={() => void revokeEverySession()}>
+              {sessionAction === "all" ? "Cerrando..." : "Cerrar todas las sesiones"}
+            </Button>
+          </div>
         </div>
 
         <div className="bg-card border border-border rounded-xl p-6 space-y-4">
