@@ -31,7 +31,7 @@ export default function LoginTwoFactorPage() {
       const response = await verify.mutateAsync({ data: { tempToken, code: submittedCode } });
       sessionStorage.removeItem("betpro_2fa_temp_token");
       if (!response.accessToken) throw new Error("No se recibió la sesión");
-      login(response.accessToken, response.refreshToken);
+      login(response.accessToken);
       navigate("/");
     } catch (error: any) {
       toast({ title: "Código inválido", description: error?.data?.error || "Verifica el código e inténtalo de nuevo.", variant: "destructive" });

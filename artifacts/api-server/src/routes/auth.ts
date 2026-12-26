@@ -7,14 +7,41 @@ import { hashPassword, comparePassword, signAccessToken, signRefreshToken, verif
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
 import { normalizeEmail, parseRegistration, validatePassword } from "../lib/auth-validation";
 import { createRateLimiter } from "../lib/rate-limit";
-import { isTokenRevoked } from "../lib/security";
+import { isTokenRevoked, parseAllowedOrigins } from "../lib/security";
 import { buildPasswordResetEmail, buildVerifyEmail, buildEmailChangedNotice, sendEmail } from "../lib/mailer";
 import { logger } from "../lib/logger";
 
 const router = Router();
 const limiter = createRateLimiter();
+
+// Las respuestas de autenticación nunca deben almacenarse en cachés compartidas o del navegador.
+router.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, private");
+  res.setHeader("Pragma", "no-cache");
+  next();
+});
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+
+const REFRESH_COOKIE = "betpro_refresh";
+const REFRESH_COOKIE_MAX_AGE = 7 * 24 * HOUR;
+function setRefreshCookie(res: Response, token: string): void {
+  res.cookie(REFRESH_COOKIE, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+    maxAge: REFRESH_COOKIE_MAX_AGE,
+  });
+}
+function clearRefreshCookie(res: Response): void {
+  res.clearCookie(REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+  });
+}
 
 /** Devuelve true (y responde 429) si la clave superó el máximo dentro de la ventana. */
 function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: number): boolean {
@@ -27,6 +54,18 @@ function rateLimited(res: Response, key: string, maxAttempts: number, windowMs: 
 
 function clientIp(req: Request): string {
   return req.ip || "unknown";
+}
+
+/** Evita CSRF en endpoints que dependen de la cookie HttpOnly. */
+function hasTrustedOrigin(req: Request): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  const origin = req.get("origin");
+  if (!origin) return true; // Clientes no-browser; los navegadores envían Origin en POST.
+  const allowed = [
+    ...parseAllowedOrigins(process.env.CORS_ORIGINS),
+    ...parseAllowedOrigins(process.env.APP_URL),
+  ].filter(value => value.startsWith("https://"));
+  return allowed.includes(origin);
 }
 
 // Búsqueda de email sin distinguir mayúsculas (también encuentra cuentas antiguas guardadas con mayúsculas).
@@ -89,15 +128,38 @@ function parseRecoveryHashes(value: string | null | undefined): string[] {
 }
 
 async function consumeRecoveryCode(record: typeof userTwoFactorTable.$inferSelect, code: string) {
-  const hashes = parseRecoveryHashes(record.recoveryCodesHash);
-  for (let index = 0; index < hashes.length; index++) {
-    if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
-      hashes.splice(index, 1);
-      await db.update(userTwoFactorTable).set({ recoveryCodesHash: JSON.stringify(hashes), updatedAt: new Date() }).where(eq(userTwoFactorTable.id, record.id));
-      return true;
+  // Bloquea la fila para impedir que dos solicitudes consuman simultáneamente el mismo código.
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(userTwoFactorTable)
+      .where(eq(userTwoFactorTable.id, record.id)).for("update");
+    if (!current?.enabled) return false;
+    const hashes = parseRecoveryHashes(current.recoveryCodesHash);
+    for (let index = 0; index < hashes.length; index++) {
+      if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
+        hashes.splice(index, 1);
+        await tx.update(userTwoFactorTable)
+          .set({ recoveryCodesHash: JSON.stringify(hashes), lastUsedCounter: getTotpCounter(), updatedAt: new Date() })
+          .where(eq(userTwoFactorTable.id, current.id));
+        return true;
+      }
     }
-  }
-  return false;
+    return false;
+  });
+}
+
+/** Verifica y marca un TOTP dentro del mismo bloqueo para impedir su reutilización concurrente. */
+async function consumeTotpCode(userId: number, code: string): Promise<number | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(userTwoFactorTable)
+      .where(eq(userTwoFactorTable.userId, userId)).for("update");
+    if (!current?.enabled || !current.secretEncrypted) return null;
+    const counter = verifyTotp(decryptTwoFactorSecret(current.secretEncrypted), code, current.lastUsedCounter);
+    if (counter === null) return null;
+    await tx.update(userTwoFactorTable)
+      .set({ lastUsedCounter: counter, updatedAt: new Date() })
+      .where(eq(userTwoFactorTable.id, current.id));
+    return counter;
+  });
 }
 
 // POST /api/auth/register
@@ -116,7 +178,8 @@ router.post("/register", async (req, res) => {
     issueEmailVerification(user).catch(err => logger.error({ err }, "No se pudo enviar la verificación de correo"));
     const accessToken = signAccessToken({ userId: user.id, role: user.role });
     const refreshToken = signRefreshToken({ userId: user.id });
-    return res.status(201).json({ accessToken, refreshToken, user: formatUser(user) });
+    setRefreshCookie(res, refreshToken);
+    return res.status(201).json({ accessToken, user: formatUser(user) });
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(400).json({ error: "El email o el nombre de usuario ya están registrados" });
     req.log.error(err);
@@ -158,7 +221,8 @@ router.post("/login", async (req, res) => {
     }
     const accessToken = signAccessToken({ userId: user.id, role: user.role });
     const refreshToken = signRefreshToken({ userId: user.id });
-    return res.json({ accessToken, refreshToken, user: formatUser(user) });
+    setRefreshCookie(res, refreshToken);
+    return res.json({ accessToken, user: formatUser(user) });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
@@ -168,18 +232,43 @@ router.post("/login", async (req, res) => {
 // POST /api/auth/refresh
 router.post("/refresh", async (req, res) => {
   try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     if (rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
-    const { refreshToken } = req.body ?? {};
-    if (typeof refreshToken !== "string" || !refreshToken) return res.status(400).json({ error: "Refresh token requerido" });
+    // Compatibilidad temporal con clientes antiguos; las nuevas sesiones usan cookie HttpOnly.
+    const refreshToken = req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken;
+    if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
     const payload = verifyRefreshToken(refreshToken);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
-    if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) return res.status(401).json({ error: "Sesión no válida" });
-    if (user.status === "blocked") return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
+    if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: "Sesión no válida" });
+    }
+    if (user.status === "blocked") {
+      clearRefreshCookie(res);
+      return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
+    }
     const newAccessToken = signAccessToken({ userId: user.id, role: user.role });
     const newRefreshToken = signRefreshToken({ userId: user.id });
-    return res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken, user: formatUser(user) });
+    setRefreshCookie(res, newRefreshToken);
+    return res.json({ accessToken: newAccessToken, user: formatUser(user) });
   } catch {
+    clearRefreshCookie(res);
     return res.status(401).json({ error: "Refresh token inválido" });
+  }
+});
+
+// POST /api/auth/logout — revoca los tokens existentes de la cuenta y elimina la cookie local.
+router.post("/logout", requireAuth, async (req, res) => {
+  try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
+    await db.update(usersTable)
+      .set({ tokensValidAfter: new Date(Date.now() + 1000) })
+      .where(eq(usersTable.id, req.userId!));
+    clearRefreshCookie(res);
+    return res.status(204).end();
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo cerrar la sesión" });
   }
 });
 
@@ -227,7 +316,8 @@ router.post("/reset-password", async (req, res) => {
     }
     const passwordHash = await hashPassword(password);
     // Al restablecer la contraseña se cierran todas las sesiones abiertas de la cuenta.
-    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
+    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date(Date.now() + 1000) }).where(eq(usersTable.id, user.id));
+    clearRefreshCookie(res);
     return res.json({ message: "Contraseña actualizada correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -291,24 +381,29 @@ router.post("/2fa/verify", async (req, res) => {
   try {
     if (rateLimited(res, `2fa-ip:${clientIp(req)}`, 60, 15 * MINUTE)) return;
     const { tempToken, code } = req.body ?? {};
-    if (typeof tempToken !== "string" || !tempToken || !code) return res.status(400).json({ error: "Token temporal y código requeridos" });
+    const normalizedCode = typeof code === "string" ? code.replace(/[-\s]/g, "") : "";
+    if (typeof tempToken !== "string" || !tempToken || !/^(?:\d{6}|[a-fA-F0-9]{10})$/.test(normalizedCode)) {
+      return res.status(400).json({ error: "Token temporal y código válido requeridos" });
+    }
     const payload = verifyTwoFactorToken(tempToken);
     const twoFactorKey = `2fa-account:${payload.userId}`;
     if (rateLimited(res, twoFactorKey, 10, 15 * MINUTE)) return;
     if (payload.role !== "admin") return res.status(403).json({ error: "La doble verificación solo aplica a administradores" });
     const [record] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, payload.userId)).limit(1);
     if (!record?.enabled || !record.secretEncrypted) return res.status(400).json({ error: "La doble verificación no está activa" });
-    let counter = verifyTotp(decryptTwoFactorSecret(record.secretEncrypted), code, record.lastUsedCounter);
+    const counter = await consumeTotpCode(payload.userId, normalizedCode);
     if (counter === null) {
-      const consumed = await consumeRecoveryCode(record, String(code));
+      const consumed = await consumeRecoveryCode(record, normalizedCode);
       if (!consumed) return res.status(401).json({ error: "Código inválido o ya utilizado" });
-      counter = getTotpCounter();
     }
-    await db.update(userTwoFactorTable).set({ lastUsedCounter: counter, updatedAt: new Date() }).where(eq(userTwoFactorTable.id, record.id));
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
-    if (!user || user.status === "blocked") return res.status(403).json({ error: "Cuenta no disponible" });
+    // El rol y el estado actuales prevalecen sobre los claims emitidos al iniciar el desafío 2FA.
+    if (!user || user.status !== "active" || user.role !== "admin") {
+      return res.status(403).json({ error: "Cuenta administrativa no disponible" });
+    }
     limiter.reset(twoFactorKey);
-    return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), refreshToken: signRefreshToken({ userId: user.id }), user: formatUser(user) });
+    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
+    return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), user: formatUser(user) });
   } catch {
     return res.status(401).json({ error: "Verificación inválida o expirada" });
   }
@@ -348,11 +443,9 @@ router.post("/change-password", requireAuth, async (req, res) => {
     const passwordHash = await hashPassword(newPassword);
     // Se cierran las demás sesiones; esta recibe tokens nuevos para no interrumpir al usuario.
     await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
-    return res.json({
-      message: "Contraseña actualizada correctamente",
-      accessToken: signAccessToken({ userId: user.id, role: user.role }),
-      refreshToken: signRefreshToken({ userId: user.id }),
-    });
+    const accessToken = signAccessToken({ userId: user.id, role: user.role });
+    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
+    return res.json({ message: "Contraseña actualizada correctamente", accessToken });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });

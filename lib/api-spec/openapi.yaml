@@ -85,9 +85,9 @@ paths:
     post:
       operationId: refreshToken
       tags: [auth]
-      summary: Refresh JWT token
+      summary: Refresh JWT token using the HttpOnly cookie
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -99,6 +99,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthResponse"
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Close the current authenticated session
+      responses:
+        "204":
+          description: Session revoked and refresh cookie cleared
 
   /auth/forgot-password:
     post:
@@ -1799,9 +1808,8 @@ components:
 
     RefreshInput:
       type: object
-      required: [refreshToken]
       properties:
-        refreshToken: { type: string }
+        refreshToken: { type: string, description: "Legacy compatibility only; new clients use the HttpOnly cookie." }
 
     ForgotPasswordInput:
       type: object
@@ -1825,10 +1833,9 @@ components:
 
     AuthResponse:
       type: object
-      required: [accessToken, refreshToken, user]
+      required: [accessToken, user]
       properties:
         accessToken: { type: string }
-        refreshToken: { type: string }
         user:
           $ref: "#/components/schemas/User"
 
@@ -1836,7 +1843,6 @@ components:
       type: object
       properties:
         accessToken: { type: string }
-        refreshToken: { type: string }
         user:
           $ref: "#/components/schemas/User"
         twoFactorRequired: { type: boolean }
@@ -2574,7 +2580,6 @@ components:
       properties:
         message: { type: string }
         accessToken: { type: string }
-        refreshToken: { type: string }
 
     PendingSelection:
       type: object

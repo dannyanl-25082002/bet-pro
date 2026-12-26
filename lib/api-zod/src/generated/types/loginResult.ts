@@ -9,7 +9,6 @@ import type { User } from './user';
 
 export interface LoginResult {
   accessToken?: string;
-  refreshToken?: string;
   user?: User;
   twoFactorRequired?: boolean;
   tempToken?: string;

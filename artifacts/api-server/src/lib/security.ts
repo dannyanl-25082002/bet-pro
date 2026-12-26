@@ -30,7 +30,24 @@ export interface AccessPayload {
 export function isAccessPayload(payload: unknown): payload is AccessPayload {
   if (!payload || typeof payload !== "object") return false;
   const candidate = payload as Record<string, unknown>;
-  return Number.isInteger(candidate.userId) && typeof candidate.role === "string" && candidate.purpose === undefined;
+  return Number.isSafeInteger(candidate.userId) && Number(candidate.userId) > 0 &&
+    (candidate.role === "user" || candidate.role === "admin") && candidate.purpose === undefined;
+}
+
+/** Los refresh tokens solo pueden representar una sesión de usuario, nunca tokens de otro propósito. */
+export function isRefreshPayload(payload: unknown): payload is { userId: number } {
+  if (!payload || typeof payload !== "object") return false;
+  const candidate = payload as Record<string, unknown>;
+  return Number.isSafeInteger(candidate.userId) && Number(candidate.userId) > 0 &&
+    candidate.purpose === undefined && candidate.role === undefined;
+}
+
+/** Los tokens temporales de segundo factor deben ser explícitamente de administrador y de propósito 2FA. */
+export function isTwoFactorPayload(payload: unknown): payload is { userId: number; role: "admin"; purpose: "2fa" } {
+  if (!payload || typeof payload !== "object") return false;
+  const candidate = payload as Record<string, unknown>;
+  return Number.isSafeInteger(candidate.userId) && Number(candidate.userId) > 0 &&
+    candidate.role === "admin" && candidate.purpose === "2fa";
 }
 
 /**
@@ -45,5 +62,19 @@ export function isTokenRevoked(iat: number | undefined, validAfter: Date | null 
 
 /** Orígenes permitidos para CORS a partir de una lista separada por comas. */
 export function parseAllowedOrigins(value: string | undefined): string[] {
-  return (value ?? "").split(",").map(origin => origin.trim().replace(/\/+$/, "")).filter(Boolean);
+  const origins = new Set<string>();
+  for (const candidate of (value ?? "").split(",")) {
+    const value = candidate.trim();
+    if (!value) continue;
+    try {
+      const parsed = new URL(value);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+          parsed.username || parsed.password || parsed.pathname !== "/" ||
+          parsed.search || parsed.hash) continue;
+      origins.add(parsed.origin);
+    } catch {
+      // Una entrada mal formada nunca debe ampliar la política CORS.
+    }
+  }
+  return [...origins];
 }

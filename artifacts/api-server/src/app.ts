@@ -1,5 +1,6 @@
 import express, { type Express, type ErrorRequestHandler } from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
@@ -36,18 +37,31 @@ app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   if (process.env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
   next();
 });
 
 // En producción el navegador llega por el mismo origen (rewrite del frontend); solo se permiten los orígenes de CORS_ORIGINS.
-const allowedOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
-app.use(cors(process.env.NODE_ENV === "production" ? { origin: allowedOrigins.length > 0 ? allowedOrigins : false } : undefined));
+const configuredOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
+const allowedOrigins = process.env.NODE_ENV === "production"
+  ? configuredOrigins.filter(origin => origin.startsWith("https://"))
+  : configuredOrigins;
+const corsOptions = allowedOrigins.length > 0
+  ? { origin: allowedOrigins, credentials: true }
+  : process.env.NODE_ENV === "production"
+    ? { origin: false, credentials: true }
+    : undefined;
+app.use(cors(corsOptions));
 // Los comprobantes de depósito llegan como data URL (imagen comprimida en el cliente): este es el único
 // endpoint con un límite mayor. El resto de la API conserva el límite por defecto (100 kb).
 app.use("/api/deposits", express.json({ limit: "1.5mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 
 app.use("/api", router);
 
