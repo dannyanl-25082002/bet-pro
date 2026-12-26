@@ -7,6 +7,7 @@ import { createNotification } from "../lib/notifications";
 import { logAudit } from "../lib/audit";
 import { getPaymentBalances, PAYMENT_METHODS, type PaymentMethod } from "../lib/funds";
 import { validateIdParam } from "../lib/input";
+import { recordFinancialOperation } from "../lib/financial-operations";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -86,7 +87,7 @@ router.post("/", requireAuth, async (req, res) => {
           RETURNING id`);
         if (globalBalance.rows.length === 0) throw new InsufficientFundsError("Saldo total insuficiente");
 
-        return tx.insert(withdrawalsTable).values({
+        const [created] = await tx.insert(withdrawalsTable).values({
           userId: req.userId!,
           amount: withdrawalAmount.toFixed(2),
           method: method as PaymentMethod,
@@ -94,6 +95,8 @@ router.post("/", requireAuth, async (req, res) => {
           holderName,
           notes,
         }).returning();
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-reserve:${created.id}`, operationType: "withdrawal_reserve", userId: req.userId!, referenceType: "withdrawal", referenceId: created.id, amount: created.amount, metadata: { method } });
+        return [created];
       });
     } catch (error) {
       // Solo la falta de saldo es un error del usuario; cualquier otro fallo es un 500 y queda en el log.
@@ -146,12 +149,14 @@ router.post("/:id/review", requireAdmin, async (req, res) => {
           WHERE user_id = ${w.userId} AND method = ${w.method}`);
         await tx.execute(sql`UPDATE users SET retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
         await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado` });
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method } });
       } else {
         await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance + ${w.amount},
               retained_balance = GREATEST(retained_balance - ${w.amount}, 0), updated_at = NOW()
           WHERE user_id = ${w.userId} AND method = ${w.method}`);
         await tx.execute(sql`UPDATE users SET balance = balance + ${w.amount}, retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-release:${w.id}`, operationType: "withdrawal_release", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method } });
       }
       return updatedWithdrawal;
     });

@@ -36,6 +36,13 @@
       "when": 1796818333908,
       "tag": "0004_email_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798290000000,
+      "tag": "0005_financial_operations",
+      "breakpoints": true
     }
   ]
 }

@@ -208,6 +208,10 @@ async function main() {
   }
 
   log("\n8. Conciliación");
+  const reconciliation = await api("GET", "/api/admin/reconciliation", { token: admin });
+  check("informe financiero de conciliación responde y es de solo lectura", reconciliation.status === 200 && reconciliation.data?.readOnly === true && typeof reconciliation.data?.usersChecked === "number", reconciliation.data);
+  check("el flujo registra operaciones financieras idempotentes", Array.isArray(reconciliation.data?.financialOperations) && reconciliation.data.financialOperations.length > 0, reconciliation.data?.financialOperations);
+
   const byMethodAvailable = sum((wallet?.paymentBalances ?? []).map((b: any) => b.availableBalance));
   const byMethodRetained = sum((wallet?.paymentBalances ?? []).map((b: any) => b.retainedBalance));
   check("saldo total = suma de saldos por método", Math.abs(wallet.balance - byMethodAvailable) < 0.005, { balance: wallet.balance, porMetodo: byMethodAvailable });

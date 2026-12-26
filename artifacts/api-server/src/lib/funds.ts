@@ -1,5 +1,6 @@
 import { db, depositsTable, withdrawalsTable, usersTable, userPaymentBalancesTable, betFundingAllocationsTable, betsTable, transactionsTable } from "@workspace/db";
 import { and, asc, eq, sql } from "drizzle-orm";
+import { recordFinancialOperation } from "./financial-operations";
 
 export type PaymentMethod = "transfermovil" | "enzona" | "saldo_movil" | "crypto";
 
@@ -124,6 +125,7 @@ export async function settleBetFunding(
       .orderBy(asc(betFundingAllocationsTable.id));
 
     if (status === "lost") {
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-loss:${betId}`, operationType: "bet_loss", userId, referenceType: "bet", referenceId: betId, amount: stake.toFixed(2) });
       for (const allocation of allocations) {
         await tx.execute(sql`UPDATE user_payment_balances
           SET retained_balance = GREATEST(retained_balance - ${allocation.amount}, 0), updated_at = NOW()
@@ -131,6 +133,7 @@ export async function settleBetFunding(
       }
       await tx.execute(sql`UPDATE users SET retained_balance = GREATEST(retained_balance - ${stake.toFixed(2)}, 0) WHERE id = ${userId}`);
     } else if (status === "cancelled") {
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-refund:${betId}`, operationType: "bet_refund", userId, referenceType: "bet", referenceId: betId, amount: stake.toFixed(2) });
       for (const allocation of allocations) {
         await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance + ${allocation.amount},
@@ -142,6 +145,7 @@ export async function settleBetFunding(
         WHERE id = ${userId}`);
       await tx.insert(transactionsTable).values({ userId, type: "refund", amount: stake.toFixed(2), description: `Reembolso apuesta #${betId}` });
     } else {
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-payout:${betId}`, operationType: "bet_payout", userId, referenceType: "bet", referenceId: betId, amount: payout.toFixed(2) });
       let distributed = 0;
       for (let index = 0; index < allocations.length; index++) {
         const allocation = allocations[index];

@@ -10,6 +10,8 @@ import { parseRegistration, validatePassword } from "../lib/auth-validation";
 import { DEFAULT_BETTING_SETTINGS, parseBettingSettings, parseStake } from "../lib/bet-rules";
 import { getTransactionTotals, getPaymentBalances, settleBetFunding, type PaymentMethod, PAYMENT_METHODS } from "../lib/funds";
 import { validateIdParam, cleanString } from "../lib/input";
+import { randomUUID } from "node:crypto";
+import { recordFinancialOperation } from "../lib/financial-operations";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -256,8 +258,9 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
             userId,
             type: "adjustment",
             amount: adjustmentAmount.toFixed(2),
-            description: `Ajuste manual +$${adjustmentAmount}: ${reason}`,
+            description: `Ajuste manual +${adjustmentAmount}: ${reason}`,
           });
+          await recordFinancialOperation(tx, { idempotencyKey: `admin-adjustment:${randomUUID()}`, operationType: "admin_adjustment", userId, referenceType: "admin_adjustment", referenceId: userId, amount: adjustmentAmount.toFixed(2), metadata: { direction: "add", reason, method } });
         } else {
           const balanceResult = await tx.execute(sql`UPDATE user_payment_balances
             SET available_balance = available_balance - ${adjustmentAmount.toFixed(2)}, updated_at = NOW()
@@ -273,8 +276,9 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
             userId,
             type: "adjustment",
             amount: (-adjustmentAmount).toFixed(2),
-            description: `Ajuste manual -$${adjustmentAmount}: ${reason}`,
+            description: `Ajuste manual -${adjustmentAmount}: ${reason}`,
           });
+          await recordFinancialOperation(tx, { idempotencyKey: `admin-adjustment:${randomUUID()}`, operationType: "admin_adjustment", userId, referenceType: "admin_adjustment", referenceId: userId, amount: (-adjustmentAmount).toFixed(2), metadata: { direction: "subtract", reason, method } });
         }
       });
     } catch (error) {

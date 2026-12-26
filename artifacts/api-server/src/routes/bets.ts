@@ -8,6 +8,7 @@ import { isEventBettable } from "../lib/settlement";
 import { combineOdds, payoutFor } from "../lib/money";
 import { parseBettingSettings, parseStake, detectOddsChanges, exceedsExposure } from "../lib/bet-rules";
 import { validateIdParam } from "../lib/input";
+import { recordFinancialOperation } from "../lib/financial-operations";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -160,6 +161,15 @@ router.post("/", requireAuth, async (req, res) => {
 
     await getPaymentBalances(req.userId!);
     const bet = await db.transaction(async (tx) => {
+      // Serializa las apuestas de una misma cuenta para que los límites diarios/semanales/mensuales no se puedan superar por concurrencia.
+      await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const lockedUserBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfDay}`);
+      const lockedDayTotal = Number((lockedUserBets.rows[0] as { total: string }).total);
+      if (user.dailyBetLimit && lockedDayTotal + stakeAmount > Number(user.dailyBetLimit)) throw new Error("DAILY_LIMIT");
+      const lockedWeekBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfWeek}`);
+      if (user.weeklyBetLimit && Number((lockedWeekBets.rows[0] as { total: string }).total) + stakeAmount > Number(user.weeklyBetLimit)) throw new Error("WEEKLY_LIMIT");
+      const lockedMonthBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfMonth}`);
+      if (user.monthlyBetLimit && Number((lockedMonthBets.rows[0] as { total: string }).total) + stakeAmount > Number(user.monthlyBetLimit)) throw new Error("MONTHLY_LIMIT");
       // Bloqueo compartido de los eventos: una liquidación concurrente espera a que termine esta apuesta
       // y, una vez suspendido el evento, las apuestas nuevas ya no pasan.
       const lockedEvents = await tx.select().from(eventsTable)
@@ -241,6 +251,7 @@ router.post("/", requireAuth, async (req, res) => {
         amount: String(stakeAmount),
         description: `Apuesta #${createdBet.id}`,
       });
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-reserve:${createdBet.id}`, operationType: "bet_reserve", userId: req.userId!, referenceType: "bet", referenceId: createdBet.id, amount: stakeAmount.toFixed(2), metadata: { methods: allocations.map(a => a.method) } });
       return createdBet;
     });
 
@@ -251,6 +262,7 @@ router.post("/", requireAuth, async (req, res) => {
     req.log.error(err);
     if (err instanceof Error && err.message === "EXPOSURE_LIMIT") return res.status(400).json({ error: "Este evento alcanzó el límite de apuestas aceptadas. Prueba con un monto menor o más tarde." });
     if (err instanceof Error && err.message === "EVENT_CLOSED") return res.status(400).json({ error: "Uno de los eventos ya no admite apuestas" });
+    if (err instanceof Error && ["DAILY_LIMIT", "WEEKLY_LIMIT", "MONTHLY_LIMIT"].includes(err.message)) return res.status(400).json({ error: "La operación concurrente alcanzó tu límite de apuestas configurado." });
     if (err instanceof Error && err.message.toLowerCase().includes("saldo")) return res.status(400).json({ error: err.message });
     return res.status(500).json({ error: "Error interno" });
   }

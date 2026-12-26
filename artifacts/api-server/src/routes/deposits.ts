@@ -7,6 +7,7 @@ import { logAudit } from "../lib/audit";
 import { getPaymentBalances } from "../lib/funds";
 import { parseDepositInput } from "../lib/deposit-validation";
 import { validateIdParam } from "../lib/input";
+import { recordFinancialOperation } from "../lib/financial-operations";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -134,6 +135,7 @@ router.post("/:id/review", requireAdmin, async (req, res) => {
           WHERE user_id = ${deposit.userId} AND method = ${deposit.method}`);
         await tx.execute(sql`UPDATE users SET balance = balance + ${deposit.amount} WHERE id = ${deposit.userId}`);
         await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.amount, description: `Depósito #${deposit.id} aprobado` });
+        await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.amount, metadata: { method: deposit.method } });
       }
       return updatedDeposit;
     });
