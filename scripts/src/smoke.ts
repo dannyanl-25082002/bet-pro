@@ -168,10 +168,13 @@ async function main() {
   const betBody = { type: "single", amount: stake, selections: [selection] };
   const betKey = randomUUID();
   check("apuesta válida sin clave idempotente se rechaza (400)", (await api("POST", "/api/bets", { token, body: betBody })).status === 400);
-  const bet = await api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } });
-  check("apuesta simple responde 201", bet.status === 201, bet.data);
-  const betReplay = await api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } });
-  check("reintentar apuesta devuelve la misma apuesta sin duplicar", betReplay.status === 200 && betReplay.data?.id === bet.data?.id, betReplay.data);
+  const [betAttemptA, betAttemptB] = await Promise.all([
+    api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } }),
+    api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } }),
+  ]);
+  const bet = [betAttemptA, betAttemptB].find(result => result.status === 201) ?? betAttemptA;
+  const betReplay = [betAttemptA, betAttemptB].find(result => result.status === 200) ?? betAttemptB;
+  check("dos apuestas simultáneas con la misma clave crean una sola operación", bet.status === 201 && betReplay.status === 200 && betReplay.data?.id === bet.data?.id, { first: betAttemptA, second: betAttemptB });
   const betConflict = await api("POST", "/api/bets", { token, body: { ...betBody, amount: stake + 1 }, headers: { "Idempotency-Key": betKey } });
   check("reutilizar clave de apuesta con otro contenido se rechaza (409)", betConflict.status === 409 && betConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", betConflict.data);
   const betId: number = bet.data?.id;
@@ -209,10 +212,13 @@ async function main() {
     const withdrawalBody = { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test", notes: "smoke idempotency" };
     const withdrawalKey = randomUUID();
     check("retiro válido sin clave idempotente se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: withdrawalBody })).status === 400);
-    const withdrawal = await api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } });
-    check("retiro válido responde 201", withdrawal.status === 201, withdrawal.data);
-    const withdrawalReplay = await api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } });
-    check("reintentar retiro devuelve la misma solicitud sin reservar dos veces", withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, withdrawalReplay.data);
+    const [withdrawalAttemptA, withdrawalAttemptB] = await Promise.all([
+      api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } }),
+      api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } }),
+    ]);
+    const withdrawal = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 201) ?? withdrawalAttemptA;
+    const withdrawalReplay = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 200) ?? withdrawalAttemptB;
+    check("dos retiros simultáneos con la misma clave crean una sola reserva", withdrawal.status === 201 && withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, { first: withdrawalAttemptA, second: withdrawalAttemptB });
     const withdrawalConflict = await api("POST", "/api/withdrawals", { token, body: { ...withdrawalBody, notes: "contenido diferente" }, headers: { "Idempotency-Key": withdrawalKey } });
     check("reutilizar clave de retiro con otro contenido se rechaza (409)", withdrawalConflict.status === 409 && withdrawalConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", withdrawalConflict.data);
     wallet = (await api("GET", "/api/wallet", { token })).data;
