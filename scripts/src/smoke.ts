@@ -248,17 +248,32 @@ async function main() {
   token = loginD.data?.accessToken;
   const activeSessions = await api("GET", "/api/auth/sessions", { token });
   check("una nueva autenticación crea una sesión limpia después de las revocaciones", loginD.status === 200 && activeSessions.status === 200 && activeSessions.data?.sessions?.length === 1 && activeSessions.data.sessions[0].current === true, activeSessions.data);
+  const revokeAll = await api("DELETE", "/api/auth/sessions", { token });
+  check("el cierre global revoca todas las sesiones (204)", revokeAll.status === 204);
+  check("el cierre global invalida inmediatamente el access token actual", (await api("GET", "/api/users/me", { token })).status === 401);
+  const loginE = await api("POST", "/api/auth/login", { body: { email, password } });
+  token = loginE.data?.accessToken;
+  check("el usuario puede crear una sesión nueva después del cierre global", loginE.status === 200 && (await api("GET", "/api/users/me", { token })).status === 200);
+
   const sessionAudit = await db.execute(sql`SELECT action FROM auth_session_audit WHERE user_id = ${userId}`);
   const sessionActions = sessionAudit.rows.map((row: any) => row.action);
-  check("la auditoría registra creación, rotación, reutilización y revocaciones", ["created", "refreshed", "reuse_detected", "revoked"].every(action => sessionActions.includes(action)), sessionActions);
-  let sessionAuditSqlState: string | undefined;
-  try {
-    await db.execute(sql`UPDATE auth_session_audit SET action = 'tampered' WHERE user_id = ${userId}`);
-  } catch (error) {
-    const failure = error as { code?: string; cause?: { code?: string } };
-    sessionAuditSqlState = failure.code ?? failure.cause?.code;
+  check("la auditoría registra creación, rotación, reutilización y revocaciones", ["created", "refreshed", "reuse_detected", "revoked", "revoked_all"].every(action => sessionActions.includes(action)), sessionActions);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE auth_session_audit SET action = 'tampered' WHERE user_id = ${userId}`],
+    ["DELETE", sql`DELETE FROM auth_session_audit WHERE user_id = ${userId}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE auth_session_audit`],
+  ] as const) {
+    let sessionAuditSqlState: string | undefined;
+    try {
+      await db.execute(statement);
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sessionAuditSqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`la auditoría de sesiones bloquea ${label} con SQLSTATE 55000`, sessionAuditSqlState === "55000", sessionAuditSqlState);
   }
-  check("la auditoría de sesiones bloquea UPDATE con SQLSTATE 55000", sessionAuditSqlState === "55000", sessionAuditSqlState);
+  const retainedSessionAudit = await db.execute(sql`SELECT count(*)::int AS n FROM auth_session_audit WHERE user_id = ${userId}`);
+  check("la evidencia de auditoría permanece tras los intentos de modificación", Number((retainedSessionAudit.rows[0] as { n: number }).n) > 0);
 
   check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
 
