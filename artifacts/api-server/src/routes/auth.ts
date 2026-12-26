@@ -132,7 +132,7 @@ async function consumeRecoveryCode(record: typeof userTwoFactorTable.$inferSelec
   return db.transaction(async (tx) => {
     const [current] = await tx.select().from(userTwoFactorTable)
       .where(eq(userTwoFactorTable.id, record.id)).for("update");
-    if (!current) return false;
+    if (!current?.enabled) return false;
     const hashes = parseRecoveryHashes(current.recoveryCodesHash);
     for (let index = 0; index < hashes.length; index++) {
       if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
