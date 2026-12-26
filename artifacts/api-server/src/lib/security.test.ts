@@ -17,24 +17,31 @@ test("resolveSecret: fuera de producción usa el valor de desarrollo", () => {
   assert.equal(resolveSecret("JWT_SECRET", "real", "dev", "development"), "real");
 });
 
-test("isAccessPayload rechaza roles desconocidos, IDs inválidos y tokens temporales", () => {
-  assert.equal(isAccessPayload({ userId: 1, role: "admin" }), true);
-  assert.equal(isAccessPayload({ userId: 2, role: "user" }), true);
-  assert.equal(isAccessPayload({ userId: 1, role: "admin", purpose: "2fa" }), false);
-  assert.equal(isAccessPayload({ userId: "1", role: "admin" }), false);
-  assert.equal(isAccessPayload({ userId: 0, role: "admin" }), false);
-  assert.equal(isAccessPayload({ userId: 1, role: "owner" }), false);
+test("isAccessPayload exige identidad, rol y UUID de sesión; rechaza tokens temporales", () => {
+  const sessionId = "6d2c3f15-7c34-4a17-9c3e-8d2b7f9c0a11";
+  assert.equal(isAccessPayload({ userId: 1, role: "admin", sessionId }), true);
+  assert.equal(isAccessPayload({ userId: 2, role: "user", sessionId }), true);
+  assert.equal(isAccessPayload({ userId: 1, role: "admin", sessionId, purpose: "2fa" }), false);
+  assert.equal(isAccessPayload({ userId: 1, role: "admin" }), false);
+  assert.equal(isAccessPayload({ userId: 1, role: "admin", sessionId: "invalid" }), false);
+  assert.equal(isAccessPayload({ userId: "1", role: "admin", sessionId }), false);
+  assert.equal(isAccessPayload({ userId: 0, role: "admin", sessionId }), false);
+  assert.equal(isAccessPayload({ userId: 1, role: "owner", sessionId }), false);
   assert.equal(isAccessPayload({ userId: 1 }), false);
   assert.equal(isAccessPayload(null), false);
   assert.equal(isAccessPayload("token"), false);
 });
 
-test("isRefreshPayload acepta solo IDs válidos y rechaza payloads con otros propósitos", () => {
-  assert.equal(isRefreshPayload({ userId: 7 }), true);
-  assert.equal(isRefreshPayload({ userId: "7" }), false);
-  assert.equal(isRefreshPayload({ userId: 0 }), false);
-  assert.equal(isRefreshPayload({ userId: 7, role: "admin" }), false);
-  assert.equal(isRefreshPayload({ userId: 7, purpose: "2fa" }), false);
+test("isRefreshPayload exige usuario, sesión y token UUID", () => {
+  const sessionId = "6d2c3f15-7c34-4a17-9c3e-8d2b7f9c0a11";
+  const tokenId = "7d2c3f15-7c34-4a17-9c3e-8d2b7f9c0a12";
+  assert.equal(isRefreshPayload({ userId: 7, sessionId, tokenId }), true);
+  assert.equal(isRefreshPayload({ userId: 7, sessionId }), false);
+  assert.equal(isRefreshPayload({ userId: 7, sessionId: "invalid", tokenId }), false);
+  assert.equal(isRefreshPayload({ userId: "7", sessionId, tokenId }), false);
+  assert.equal(isRefreshPayload({ userId: 0, sessionId, tokenId }), false);
+  assert.equal(isRefreshPayload({ userId: 7, sessionId, tokenId, role: "admin" }), false);
+  assert.equal(isRefreshPayload({ userId: 7, sessionId, tokenId, purpose: "2fa" }), false);
   assert.equal(isRefreshPayload(null), false);
 });
 
