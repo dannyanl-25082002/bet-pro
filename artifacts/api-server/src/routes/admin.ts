@@ -522,11 +522,8 @@ router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
     const potentialWin = parseFloat(bet.potentialWin);
     const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
     const hasPending = selections.some(selection => selection.status === "pending");
-    const conflictsWithSelection = selections.some(selection =>
-      (status === "won" && selection.status === "lost") ||
-      (status === "lost" && selection.status === "won") ||
-      (status === "cancelled" && selection.status !== "cancelled")
-    );
+    // El resultado administrativo debe coincidir con todas las piernas; cualquier excepción exige force + motivo.
+    const conflictsWithSelection = selections.some(selection => selection.status !== status);
     if ((hasPending || conflictsWithSelection) && (!force || reason.length < 3)) {
       return res.status(409).json({ error: "La liquidación contradice o deja selecciones pendientes. Para forzarla debes enviar force: true y un motivo explícito." });
     }
@@ -544,7 +541,7 @@ router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
       await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta cancelada", message: `Tu apuesta #${betId} fue cancelada y el monto reembolsado.` });
     }
 
-    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: notes || "" });
+    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: reason });
     const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
     return res.json({ ...updated!, amount: parseFloat(updated!.amount), potentialWin: parseFloat(updated!.potentialWin), totalOdds: parseFloat(updated!.totalOdds), actualWin: updated!.actualWin ? parseFloat(updated!.actualWin) : null });
   } catch (err) {
