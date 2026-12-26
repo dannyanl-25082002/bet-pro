@@ -62,5 +62,19 @@ export function isTokenRevoked(iat: number | undefined, validAfter: Date | null 
 
 /** Orígenes permitidos para CORS a partir de una lista separada por comas. */
 export function parseAllowedOrigins(value: string | undefined): string[] {
-  return (value ?? "").split(",").map(origin => origin.trim().replace(/\/+$/, "")).filter(Boolean);
+  const origins = new Set<string>();
+  for (const candidate of (value ?? "").split(",")) {
+    const value = candidate.trim();
+    if (!value) continue;
+    try {
+      const parsed = new URL(value);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+          parsed.username || parsed.password || parsed.pathname !== "/" ||
+          parsed.search || parsed.hash) continue;
+      origins.add(parsed.origin);
+    } catch {
+      // Una entrada mal formada nunca debe ampliar la política CORS.
+    }
+  }
+  return [...origins];
 }
