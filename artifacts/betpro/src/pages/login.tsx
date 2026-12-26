@@ -27,7 +27,7 @@ export default function LoginPage() {
         return;
       }
       if (!res.accessToken) throw new Error("No se recibió la sesión");
-      login(res.accessToken, res.refreshToken);
+      login(res.accessToken);
       navigate("/");
     } catch (err: any) {
       toast({ title: "Error de inicio de sesión", description: err?.data?.error || "Credenciales inválidas", variant: "destructive" });
