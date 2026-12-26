@@ -36,6 +36,27 @@
       "when": 1796818333908,
       "tag": "0004_email_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798290000000,
+      "tag": "0005_financial_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0006_financial_operations_immutable",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798310000000,
+      "tag": "0007_financial_request_idempotency",
+      "breakpoints": true
     }
   ]
 }

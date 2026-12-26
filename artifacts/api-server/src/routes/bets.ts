@@ -8,6 +8,8 @@ import { isEventBettable } from "../lib/settlement";
 import { combineOdds, payoutFor } from "../lib/money";
 import { parseBettingSettings, parseStake, detectOddsChanges, exceedsExposure } from "../lib/bet-rules";
 import { validateIdParam } from "../lib/input";
+import { recordFinancialOperation } from "../lib/financial-operations";
+import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -80,21 +82,10 @@ router.post("/", requireAuth, async (req, res) => {
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (user.selfExcludedUntil && user.selfExcludedUntil > new Date()) return res.status(403).json({ error: `Tu cuenta está autoexcluida hasta ${user.selfExcludedUntil.toLocaleDateString("es-CU")}` });
     const stakeAmount = parseStake(amount);
     if (stakeAmount === null) return res.status(400).json({ error: "El monto de la apuesta no es válido (máximo 2 decimales)" });
     const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
     const limits = parseBettingSettings(settings?.value);
-    if (stakeAmount < Number(limits.minStake)) return res.status(400).json({ error: `La apuesta mínima es $${Number(limits.minStake).toFixed(2)}` });
-    if (stakeAmount > Number(limits.maxStake)) return res.status(400).json({ error: `La apuesta máxima es $${Number(limits.maxStake).toFixed(2)}` });
-    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
-    const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay());
-    const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
-    const totalSince = async (date: Date) => stakedSince(req.userId!, date);
-    if (user.dailyBetLimit && await totalSince(startOfDay) + stakeAmount > Number(user.dailyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite diario de apuestas ($${Number(user.dailyBetLimit).toFixed(2)})` });
-    if (user.weeklyBetLimit && await totalSince(startOfWeek) + stakeAmount > Number(user.weeklyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite semanal de apuestas ($${Number(user.weeklyBetLimit).toFixed(2)})` });
-    if (user.monthlyBetLimit && await totalSince(startOfMonth) + stakeAmount > Number(user.monthlyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite mensual de apuestas ($${Number(user.monthlyBetLimit).toFixed(2)})` });
-    if (parseFloat(user.balance) < stakeAmount) return res.status(400).json({ error: "Saldo insuficiente" });
 
     // Validación de selecciones: el servidor decide el evento a partir de la cuota, nunca el cliente.
     if (type !== "single" && type !== "combined") return res.status(400).json({ error: "Tipo de apuesta no válido" });
@@ -104,6 +95,44 @@ router.post("/", requireAuth, async (req, res) => {
     const oddsIds = selections.map((sel: { oddsId?: unknown }) => Number(sel?.oddsId));
     if (oddsIds.some(id => !Number.isInteger(id) || id <= 0)) return res.status(400).json({ error: "Selección no válida" });
     if (new Set(oddsIds).size !== oddsIds.length) return res.status(400).json({ error: "Hay selecciones repetidas" });
+
+    const clientKey = parseIdempotencyKey(req.get("Idempotency-Key"));
+    if (!clientKey) return res.status(400).json({ error: IDEMPOTENCY_KEY_REQUIRED });
+    const requestFingerprint = fingerprintFinancialRequest({
+      type,
+      amount: stakeAmount.toFixed(2),
+      selections: selections.map((sel: { oddsId?: unknown; oddsValue?: unknown }) => ({
+        oddsId: Number(sel.oddsId),
+        oddsValue: sel.oddsValue === undefined || sel.oddsValue === null ? null : Number(sel.oddsValue),
+      })),
+    });
+    const requestKey = ["bet", req.userId, clientKey].join(":");
+
+    // Check the key before mutable odds/event validation so a retry returns the original result.
+    const previousBet = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
+        FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
+      if (prior.rows.length === 0) return null;
+      const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+      if (row.request_type !== "bet" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
+      const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, Number(row.resource_id)), eq(betsTable.userId, req.userId!))).limit(1);
+      if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
+      return existing;
+    });
+    if (previousBet) return res.status(200).json(formatBet(previousBet));
+    if (user.selfExcludedUntil && user.selfExcludedUntil > new Date()) return res.status(403).json({ error: `Tu cuenta está autoexcluida hasta ${user.selfExcludedUntil.toLocaleDateString("es-CU")}` });
+    if (stakeAmount < Number(limits.minStake)) return res.status(400).json({ error: `La apuesta mínima es ${Number(limits.minStake).toFixed(2)}` });
+    if (stakeAmount > Number(limits.maxStake)) return res.status(400).json({ error: `La apuesta máxima es ${Number(limits.maxStake).toFixed(2)}` });
+
+    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+    const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfDay.getDate() - startOfDay.getDay());
+    const startOfMonth = new Date(startOfDay.getFullYear(), startOfDay.getMonth(), 1);
+    const totalSince = async (date: Date) => stakedSince(req.userId!, date);
+    if (user.dailyBetLimit && await totalSince(startOfDay) + stakeAmount > Number(user.dailyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite diario de apuestas (${Number(user.dailyBetLimit).toFixed(2)})` });
+    if (user.weeklyBetLimit && await totalSince(startOfWeek) + stakeAmount > Number(user.weeklyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite semanal de apuestas (${Number(user.weeklyBetLimit).toFixed(2)})` });
+    if (user.monthlyBetLimit && await totalSince(startOfMonth) + stakeAmount > Number(user.monthlyBetLimit)) return res.status(400).json({ error: `Has alcanzado tu límite mensual de apuestas (${Number(user.monthlyBetLimit).toFixed(2)})` });
+    if (parseFloat(user.balance) < stakeAmount) return res.status(400).json({ error: "Saldo insuficiente" });
 
     // Calculate total odds
     const legOdds: number[] = [];
@@ -159,7 +188,25 @@ router.post("/", requireAuth, async (req, res) => {
     if (potentialWin > Number(limits.maxPayout)) return res.status(400).json({ error: `La ganancia máxima permitida es $${Number(limits.maxPayout).toFixed(2)}` });
 
     await getPaymentBalances(req.userId!);
-    const bet = await db.transaction(async (tx) => {
+    const betResult = await db.transaction(async (tx) => {
+      // Serializa las apuestas de una misma cuenta para que los límites diarios/semanales/mensuales no se puedan superar por concurrencia.
+      await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
+        FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
+      if (prior.rows.length > 0) {
+        const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+        if (row.request_type !== "bet" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
+        const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, Number(row.resource_id)), eq(betsTable.userId, req.userId!))).limit(1);
+        if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
+        return { bet: existing, replayed: true };
+      }
+      const lockedUserBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfDay}`);
+      const lockedDayTotal = Number((lockedUserBets.rows[0] as { total: string }).total);
+      if (user.dailyBetLimit && lockedDayTotal + stakeAmount > Number(user.dailyBetLimit)) throw new Error("DAILY_LIMIT");
+      const lockedWeekBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfWeek}`);
+      if (user.weeklyBetLimit && Number((lockedWeekBets.rows[0] as { total: string }).total) + stakeAmount > Number(user.weeklyBetLimit)) throw new Error("WEEKLY_LIMIT");
+      const lockedMonthBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfMonth}`);
+      if (user.monthlyBetLimit && Number((lockedMonthBets.rows[0] as { total: string }).total) + stakeAmount > Number(user.monthlyBetLimit)) throw new Error("MONTHLY_LIMIT");
       // Bloqueo compartido de los eventos: una liquidación concurrente espera a que termine esta apuesta
       // y, una vez suspendido el evento, las apuestas nuevas ya no pasan.
       const lockedEvents = await tx.select().from(eventsTable)
@@ -241,16 +288,23 @@ router.post("/", requireAuth, async (req, res) => {
         amount: String(stakeAmount),
         description: `Apuesta #${createdBet.id}`,
       });
-      return createdBet;
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-reserve:${createdBet.id}`, operationType: "bet_reserve", userId: req.userId!, referenceType: "bet", referenceId: createdBet.id, amount: stakeAmount.toFixed(2), metadata: { methods: allocations.map(a => a.method) } });
+      await tx.execute(sql`INSERT INTO financial_request_idempotency (idempotency_key, user_id, request_type, fingerprint, resource_id)
+        VALUES (${requestKey}, ${req.userId}, 'bet', ${requestFingerprint}, ${createdBet.id})`);
+      return { bet: createdBet, replayed: false };
     });
 
-    await createNotification({ userId: req.userId!, type: "bet", title: "Apuesta realizada", message: `Tu apuesta de $${stakeAmount} fue registrada. Ganancia potencial: $${potentialWin.toFixed(2)}` });
+    const { bet, replayed } = betResult;
+    if (!replayed) await createNotification({ userId: req.userId!, type: "bet", title: "Apuesta realizada", message: `Tu apuesta de ${stakeAmount} fue registrada. Ganancia potencial: ${potentialWin.toFixed(2)}` });
 
-    return res.status(201).json(formatBet(bet));
+    return res.status(replayed ? 200 : 201).json(formatBet(bet));
   } catch (err) {
     req.log.error(err);
+    if (err instanceof Error && err.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra apuesta", code: "IDEMPOTENCY_KEY_REUSED" });
+    if (err instanceof Error && err.message === "IDEMPOTENCY_RESOURCE_MISSING") return res.status(500).json({ error: "No se encontró la apuesta asociada a la clave de idempotencia" });
     if (err instanceof Error && err.message === "EXPOSURE_LIMIT") return res.status(400).json({ error: "Este evento alcanzó el límite de apuestas aceptadas. Prueba con un monto menor o más tarde." });
     if (err instanceof Error && err.message === "EVENT_CLOSED") return res.status(400).json({ error: "Uno de los eventos ya no admite apuestas" });
+    if (err instanceof Error && ["DAILY_LIMIT", "WEEKLY_LIMIT", "MONTHLY_LIMIT"].includes(err.message)) return res.status(400).json({ error: "La operación concurrente alcanzó tu límite de apuestas configurado." });
     if (err instanceof Error && err.message.toLowerCase().includes("saldo")) return res.status(400).json({ error: err.message });
     return res.status(500).json({ error: "Error interno" });
   }

@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { db } from "@workspace/db";
+import { sql } from "drizzle-orm";
 /**
  * Recorrido de punta a punta contra una API en marcha:
  * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
@@ -36,10 +39,11 @@ interface ApiResult<T = any> {
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
 
-async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    ...(options.headers ?? {}),
     ...(path.startsWith("/api/auth/") && refreshCookie ? { Cookie: refreshCookie } : {}),
   };
   const response = await fetch(`${BASE}${path}`, {
@@ -161,8 +165,18 @@ async function main() {
   } else {
     log("  · (se omite la prueba de cuota cambiada: 'Aceptar cambios de cuota' está activado)");
   }
-  const bet = await api("POST", "/api/bets", { token, body: { type: "single", amount: stake, selections: [selection] } });
-  check("apuesta simple responde 201", bet.status === 201, bet.data);
+  const betBody = { type: "single", amount: stake, selections: [selection] };
+  const betKey = randomUUID();
+  check("apuesta válida sin clave idempotente se rechaza (400)", (await api("POST", "/api/bets", { token, body: betBody })).status === 400);
+  const [betAttemptA, betAttemptB] = await Promise.all([
+    api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } }),
+    api("POST", "/api/bets", { token, body: betBody, headers: { "Idempotency-Key": betKey } }),
+  ]);
+  const bet = [betAttemptA, betAttemptB].find(result => result.status === 201) ?? betAttemptA;
+  const betReplay = [betAttemptA, betAttemptB].find(result => result.status === 200) ?? betAttemptB;
+  check("dos apuestas simultáneas con la misma clave crean una sola operación", bet.status === 201 && betReplay.status === 200 && betReplay.data?.id === bet.data?.id, { first: betAttemptA, second: betAttemptB });
+  const betConflict = await api("POST", "/api/bets", { token, body: { ...betBody, amount: stake + 1 }, headers: { "Idempotency-Key": betKey } });
+  check("reutilizar clave de apuesta con otro contenido se rechaza (409)", betConflict.status === 409 && betConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", betConflict.data);
   const betId: number = bet.data?.id;
   check("ganancia potencial = monto × cuota (redondeo exacto)", bet.data?.potentialWin === expectedPayout(stake, picked.odds), { esperado: expectedPayout(stake, picked.odds), recibido: bet.data?.potentialWin });
   wallet = (await api("GET", "/api/wallet", { token })).data;
@@ -195,8 +209,18 @@ async function main() {
     const balanceBefore = wallet.balance;
     check("retiro con monto cero se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 0, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
     check("retiro mayor al saldo se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 999999, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
-    const withdrawal = await api("POST", "/api/withdrawals", { token, body: { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } });
-    check("retiro válido responde 201", withdrawal.status === 201, withdrawal.data);
+    const withdrawalBody = { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test", notes: "smoke idempotency" };
+    const withdrawalKey = randomUUID();
+    check("retiro válido sin clave idempotente se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: withdrawalBody })).status === 400);
+    const [withdrawalAttemptA, withdrawalAttemptB] = await Promise.all([
+      api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } }),
+      api("POST", "/api/withdrawals", { token, body: withdrawalBody, headers: { "Idempotency-Key": withdrawalKey } }),
+    ]);
+    const withdrawal = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 201) ?? withdrawalAttemptA;
+    const withdrawalReplay = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 200) ?? withdrawalAttemptB;
+    check("dos retiros simultáneos con la misma clave crean una sola reserva", withdrawal.status === 201 && withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, { first: withdrawalAttemptA, second: withdrawalAttemptB });
+    const withdrawalConflict = await api("POST", "/api/withdrawals", { token, body: { ...withdrawalBody, notes: "contenido diferente" }, headers: { "Idempotency-Key": withdrawalKey } });
+    check("reutilizar clave de retiro con otro contenido se rechaza (409)", withdrawalConflict.status === 409 && withdrawalConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", withdrawalConflict.data);
     wallet = (await api("GET", "/api/wallet", { token })).data;
     check("el monto se reserva (saldo baja, retenido sube)", Math.abs(wallet.balance - (balanceBefore - withdrawAmount)) < 0.005 && Math.abs(wallet.retainedBalance - withdrawAmount) < 0.005, wallet);
     const completed = await api("POST", `/api/withdrawals/${withdrawal.data?.id}/review`, { token: admin, body: { action: "completed" } });
@@ -208,6 +232,52 @@ async function main() {
   }
 
   log("\n8. Conciliación");
+  const reconciliation = await api("GET", "/api/admin/reconciliation", { token: admin });
+  check("informe financiero de conciliación responde y es de solo lectura", reconciliation.status === 200 && reconciliation.data?.readOnly === true && typeof reconciliation.data?.usersChecked === "number", reconciliation.data);
+  check("el flujo registra operaciones financieras idempotentes", Array.isArray(reconciliation.data?.financialOperations) && reconciliation.data.financialOperations.length > 0, reconciliation.data?.financialOperations);
+
+  log("\n8a. Inmutabilidad del registro financiero");
+  const auditKey = `smoke-immutable:${randomUUID()}`;
+  await db.execute(sql`INSERT INTO financial_operations (idempotency_key, operation_type, user_id, reference_type, reference_id, amount, metadata)
+    VALUES (${auditKey}, 'admin_adjustment', ${userId}, 'smoke_test', ${userId}, 0.01, '{"smoke":true}'::jsonb)`);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE financial_operations SET amount = 0.02 WHERE idempotency_key = ${auditKey}`],
+    ["DELETE", sql`DELETE FROM financial_operations WHERE idempotency_key = ${auditKey}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE financial_operations`],
+  ] as const) {
+    let sqlState: string | undefined;
+    try {
+      await db.transaction(async tx => { await tx.execute(statement); });
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`el trigger bloquea ${label} con SQLSTATE 55000`, sqlState === "55000", { sqlState });
+  }
+  const immutableRow = await db.execute(sql`SELECT id FROM financial_operations WHERE idempotency_key = ${auditKey}`);
+  check("el registro permanece intacto tras los intentos de mutación", immutableRow.rows.length === 1, immutableRow.rows.length);
+
+  log("\\n8a. Inmutabilidad de claves de idempotencia");
+  const requestKey = `smoke-request:${randomUUID()}`;
+  await db.execute(sql`INSERT INTO financial_request_idempotency (idempotency_key, user_id, request_type, fingerprint, resource_id)
+    VALUES (${requestKey}, ${userId}, 'bet', ${"a".repeat(64)}, ${userId})`);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE financial_request_idempotency SET fingerprint = ${"b".repeat(64)} WHERE idempotency_key = ${requestKey}`],
+    ["DELETE", sql`DELETE FROM financial_request_idempotency WHERE idempotency_key = ${requestKey}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE financial_request_idempotency`],
+  ] as const) {
+    let sqlState: string | undefined;
+    try {
+      await db.transaction(async tx => { await tx.execute(statement); });
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`la tabla de idempotencia bloquea ${label} con SQLSTATE 55000`, sqlState === "55000", { sqlState });
+  }
+  const requestRow = await db.execute(sql`SELECT idempotency_key FROM financial_request_idempotency WHERE idempotency_key = ${requestKey}`);
+  check("la clave de idempotencia permanece intacta", requestRow.rows.length === 1, requestRow.rows.length);
+
   const byMethodAvailable = sum((wallet?.paymentBalances ?? []).map((b: any) => b.availableBalance));
   const byMethodRetained = sum((wallet?.paymentBalances ?? []).map((b: any) => b.retainedBalance));
   check("saldo total = suma de saldos por método", Math.abs(wallet.balance - byMethodAvailable) < 0.005, { balance: wallet.balance, porMetodo: byMethodAvailable });
@@ -215,11 +285,17 @@ async function main() {
 
   log("\n8b. Administración de usuarios");
   const balanceBefore = wallet.balance;
-  const adjust = (body: unknown) => api("POST", `/api/admin/users/${userId}/balance`, { token: admin, body });
+  const adjust = (body: unknown, key = randomUUID()) => api("POST", `/api/admin/users/${userId}/balance`, { token: admin, body, headers: { "Idempotency-Key": key } });
   check("ajuste con 3 decimales se rechaza (400)", (await adjust({ amount: 1.005, type: "add", reason: "smoke test", method: "transfermovil" })).status === 400);
   check("ajuste sin motivo se rechaza (400)", (await adjust({ amount: 5, type: "add", method: "transfermovil" })).status === 400);
-  const added = await adjust({ amount: 5, type: "add", reason: "smoke test", method: "transfermovil" });
+  const adjustmentKey = randomUUID();
+  const adjustmentBody = { amount: 5, type: "add", reason: "smoke test idempotencia", method: "transfermovil" };
+  const added = await adjust(adjustmentBody, adjustmentKey);
   check("admin suma 5 al saldo", added.status === 200 && Math.abs(added.data?.balance - (balanceBefore + 5)) < 0.005, added.data);
+  const replayedAdjustment = await adjust(adjustmentBody, adjustmentKey);
+  check("reintentar el mismo ajuste no duplica el saldo", replayedAdjustment.status === 200 && Math.abs(replayedAdjustment.data?.balance - (balanceBefore + 5)) < 0.005, replayedAdjustment.data);
+  const conflictingAdjustment = await adjust({ ...adjustmentBody, amount: 6 }, adjustmentKey);
+  check("reutilizar la clave con otro contenido se rechaza (409)", conflictingAdjustment.status === 409, conflictingAdjustment.data);
   const subtracted = await adjust({ amount: 5, type: "subtract", reason: "smoke test (revierte)", method: "transfermovil" });
   check("admin resta 5 y el saldo vuelve al original", subtracted.status === 200 && Math.abs(subtracted.data?.balance - balanceBefore) < 0.005, subtracted.data);
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });

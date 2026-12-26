@@ -129,6 +129,10 @@ jobs:
           node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
           curl -fsS http://localhost:3000/api/readyz
+          for i in $(seq 1 15); do
+            grep -q "Migraciones al día" api.log && break
+            sleep 1
+          done
           grep -q "Migraciones al día" api.log
       - name: Log de la API
         if: always()

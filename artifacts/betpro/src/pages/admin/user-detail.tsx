@@ -1,6 +1,6 @@
 import { useParams } from "wouter";
-import { useGetAdminUser, useUpdateAdminUser, useAdjustUserBalance } from "@workspace/api-client-react";
-import { useState } from "react";
+import { useGetAdminUser, useUpdateAdminUser, adjustUserBalance } from "@workspace/api-client-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,11 +27,12 @@ export default function AdminUserDetail() {
   const userId = parseInt(params.id);
   const { data: user, isLoading, refetch } = useGetAdminUser(userId);
   const updateUser = useUpdateAdminUser();
-  const adjustBalance = useAdjustUserBalance();
+  const adjustmentKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [adjustment, setAdjustment] = useState({ amount: "", reason: "", method: "transfermovil" });
   const [status, setStatus] = useState("");
+  const [adjusting, setAdjusting] = useState(false);
 
   const u = user as any;
 
@@ -61,12 +62,21 @@ export default function AdminUserDetail() {
     }
     if (!window.confirm(`${amount > 0 ? "Sumar" : "Restar"} $${Math.abs(amount).toFixed(2)} al saldo de ${u?.name ?? "este usuario"} (${adjustment.method}).\n\nMotivo: ${adjustment.reason.trim()}\n\nQuedará registrado en la auditoría.`)) return;
     try {
-      await adjustBalance.mutateAsync({ id: userId, data: { amount: Math.abs(parseFloat(adjustment.amount)), type: parseFloat(adjustment.amount) >= 0 ? "add" : "subtract", reason: adjustment.reason, method: adjustment.method as any } });
+      setAdjusting(true);
+      const payload = { amount: Math.abs(amount), type: amount >= 0 ? "add" as const : "subtract" as const, reason: adjustment.reason.trim(), method: adjustment.method as any };
+      const fingerprint = JSON.stringify(payload);
+      if (!adjustmentKey.current || adjustmentKey.current.fingerprint !== fingerprint) {
+        adjustmentKey.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      await adjustUserBalance(userId, payload, { headers: { "Idempotency-Key": adjustmentKey.current.key } });
+      adjustmentKey.current = null;
       refetch();
       setAdjustment({ amount: "", reason: "", method: "transfermovil" });
       toast({ title: "Saldo ajustado" });
     } catch (err: any) {
-      toast({ title: "Error", description: err?.data?.error, variant: "destructive" });
+      toast({ title: "Error", description: err?.data?.error ?? err?.message, variant: "destructive" });
+    } finally {
+      setAdjusting(false);
     }
   };
 
@@ -130,8 +140,8 @@ export default function AdminUserDetail() {
               </select>
               <p className="text-xs text-muted-foreground">El saldo ajustado solo podrá retirarse mediante este método.</p>
             </div>
-            <Button type="submit" size="sm" variant="outline" disabled={adjustBalance.isPending}>
-              {adjustBalance.isPending ? "Ajustando..." : "Ajustar saldo"}
+            <Button type="submit" size="sm" variant="outline" disabled={adjusting}>
+              {adjusting ? "Ajustando..." : "Ajustar saldo"}
             </Button>
           </form>
         </div>

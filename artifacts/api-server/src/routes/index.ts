@@ -16,6 +16,7 @@ import reportsRouter from "./reports";
 import favoritesRouter from "./favorites";
 import supportRouter from "./support";
 import healthRouter from "./health";
+import adminFinanceRouter from "./admin-finance";
 
 const router: IRouter = Router();
 
@@ -34,6 +35,7 @@ router.use("/deposits", depositsRouter);
 router.use("/withdrawals", withdrawalsRouter);
 router.use("/notifications", notificationsRouter);
 router.use("/admin", adminRouter);
+router.use("/admin", adminFinanceRouter);
 router.use("/reports", reportsRouter);
 router.use("/favorites", favoritesRouter);
 router.use("/support", supportRouter);
