@@ -14,6 +14,7 @@ export function createRateLimiter() {
       )
       DELETE FROM rate_limit_buckets AS buckets USING expired
       WHERE buckets.key_hash = expired.key_hash
+        AND buckets.reset_at <= now()
     `);
   }
 
