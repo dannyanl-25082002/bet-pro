@@ -204,6 +204,8 @@ async function main() {
   check("dos liquidaciones simultáneas con marcadores distintos: solo una gana el bloqueo", settle.status === 200 && !!rejectedConcurrent, { first: settleA, second: settleB });
   const again = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
   check("liquidar otra vez se rechaza (409)", again.status === 409, again.data);
+  const scoreEditAfterSettlement = await api("PATCH", `/api/events/${picked.eventId}`, { token: admin, body: { homeScore: 9, awayScore: 9 } });
+  check("no permite modificar el marcador por edición general tras iniciar liquidación (409)", scoreEditAfterSettlement.status === 409, scoreEditAfterSettlement.data);
   let betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
   if (betAfter?.status === "pending") {
     log("  · la selección quedó pendiente (mercado no automático): se resuelve a mano como 'anulada'");
