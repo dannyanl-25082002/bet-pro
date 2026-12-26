@@ -247,7 +247,7 @@ async function main() {
   check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminLogin.data?.user?.id}/block`, { token: admin })).status === 400);
   check("admin bloquea al usuario de prueba", (await api("POST", `/api/admin/users/${userId}/block`, { token: admin })).status === 200);
   check("el usuario bloqueado pierde acceso al instante (403)", (await api("GET", "/api/users/me", { token })).status === 403);
-  check("tampoco puede renovar la sesión (403)", (await api("POST", "/api/auth/refresh", { body: { refreshToken: changed.data?.refreshToken } })).status === 403);
+  check("tampoco puede renovar la sesión por cookie (403)", (await api("POST", "/api/auth/refresh")).status === 403);
   check("un usuario con historial no se puede eliminar (409)", (await api("DELETE", `/api/admin/users/${userId}`, { token: admin })).status === 409);
 
   log(`\n${failures === 0 ? "✔ TODO BIEN" : `✘ ${failures} comprobación(es) fallaron`} (${checks} comprobaciones)`);
