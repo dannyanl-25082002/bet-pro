@@ -112,11 +112,12 @@ async function main() {
   const sweepRaceKey = `smoke-rate-limit-sweep:${randomUUID()}`;
   const sweepRaceHash = hashRateLimitKey(sweepRaceKey);
   await db.execute(sql`INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
-    VALUES (${sweepRaceHash}, 4, now() - interval '1 minute')`);
+    VALUES (${sweepRaceHash}, 4, now() - interval '100 years')`);
   let sweepPromise: Promise<unknown> | undefined;
   await db.transaction(async tx => {
     await tx.execute(sql`SELECT key_hash FROM rate_limit_buckets WHERE key_hash = ${sweepRaceHash} FOR UPDATE`);
     sweepPromise = db.execute(sql`
+      /* smoke_rate_limit_sweep_race */
       WITH expired AS (
         SELECT key_hash FROM rate_limit_buckets WHERE reset_at <= now()
         ORDER BY reset_at LIMIT 500
@@ -134,6 +135,7 @@ async function main() {
         WHERE activity.pid <> pg_backend_pid()
           AND activity.datname = current_database()
           AND activity.wait_event_type = 'Lock'
+          AND activity.query LIKE '%smoke_rate_limit_sweep_race%'
           AND pg_blocking_pids(activity.pid) @> ARRAY[pg_backend_pid()]
         LIMIT 1
       `);
