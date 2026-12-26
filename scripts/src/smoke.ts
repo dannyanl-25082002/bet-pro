@@ -1,0 +1,241 @@
+/**
+ * Recorrido de punta a punta contra una API en marcha:
+ * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
+ *
+ * Uso (SOLO contra desarrollo o staging: liquida un evento real de la base):
+ *   API_URL=http://localhost:3000 ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm --filter @workspace/scripts run smoke
+ *
+ * El admin debe ser una cuenta SIN 2FA. Sale con código 1 si alguna comprobación falla.
+ */
+const BASE = (process.env.API_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
+
+// JPEG mínimo en data URL: el servidor solo exige que sea una imagen jpeg/png/webp en base64.
+const PROOF = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+let failures = 0;
+let checks = 0;
+const log = (message: string) => console.log(message);
+
+function check(label: string, condition: boolean, detail?: unknown) {
+  checks++;
+  if (condition) {
+    log(`  ✔ ${label}`);
+  } else {
+    failures++;
+    log(`  ✘ ${label}${detail !== undefined ? `  → ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}`);
+  }
+}
+
+interface ApiResult<T = any> {
+  status: number;
+  data: T;
+}
+
+async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await response.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  return { status: response.status, data };
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const cents = (value: number) => Math.round(value * 100);
+// Misma regla que el servidor: cuota total y pago redondeados a 2 decimales, mitad hacia arriba.
+const expectedPayout = (stake: number, odds: number) => Math.floor((cents(stake) * cents(odds) + 50) / 100) / 100;
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+async function main() {
+  if (!ADMIN_EMAIL || !ADMIN_PASSWORD) throw new Error("Define ADMIN_EMAIL y ADMIN_PASSWORD (cuenta admin sin 2FA)");
+  const stamp = Date.now();
+  const email = `smoke+${stamp}@example.com`;
+  const password = "Smoke1234x";
+
+  log("\n1. Salud");
+  check("GET /api/healthz responde 200", (await api("GET", "/api/healthz")).status === 200);
+  check("GET /api/readyz responde 200 (base conectada)", (await api("GET", "/api/readyz")).status === 200);
+
+  log("\n2. Registro y sesión");
+  const base = { name: "Smoke Test", username: `smoke${stamp}`.slice(0, 30), email, phone: "5355550000", password };
+  check("registro sin aceptar términos se rechaza (400)", (await api("POST", "/api/auth/register", { body: { ...base, acceptTerms: false } })).status === 400);
+  check("contraseña débil se rechaza (400)", (await api("POST", "/api/auth/register", { body: { ...base, password: "corta", acceptTerms: true } })).status === 400);
+  const registered = await api("POST", "/api/auth/register", { body: { ...base, acceptTerms: true } });
+  check("registro válido responde 201 con tokens", registered.status === 201 && !!registered.data?.accessToken && !!registered.data?.refreshToken, registered.data);
+  const userId: number = registered.data?.user?.id;
+  let token: string = registered.data?.accessToken;
+  const refresh: string = registered.data?.refreshToken;
+  const duplicate = await api("POST", "/api/auth/register", { body: { ...base, email: email.toUpperCase(), username: `${base.username}x`.slice(0, 30), acceptTerms: true } });
+  check("email repetido con otras mayúsculas se rechaza", duplicate.status === 400, duplicate.data);
+  const me = await api("GET", "/api/users/me", { token });
+  check("GET /api/users/me devuelve el usuario", me.status === 200 && me.data?.email === email, me.data);
+  const refreshed = await api("POST", "/api/auth/refresh", { body: { refreshToken: refresh } });
+  check("refresh devuelve tokens nuevos", refreshed.status === 200 && !!refreshed.data?.accessToken, refreshed.data);
+  check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
+
+  log("\n3. Administrador");
+  const adminLogin = await api("POST", "/api/auth/login", { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  if (adminLogin.data?.twoFactorRequired) throw new Error("La cuenta admin tiene 2FA: usa una sin 2FA para el smoke test");
+  const admin: string = adminLogin.data?.accessToken;
+  check("login de admin", adminLogin.status === 200 && !!admin, adminLogin.data);
+  if (!admin) throw new Error("Sin sesión de admin no se puede continuar");
+
+  log("\n4. Depósito");
+  const reference = `SMK${stamp}`;
+  const depositBody = { amount: 100, method: "transfermovil", fromPhone: "5355550000", reference, proofImageUrl: PROOF };
+  check("monto negativo se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, amount: -5, reference: `${reference}N` } })).status === 400);
+  check("método inexistente se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, method: "paypal", reference: `${reference}M` } })).status === 400);
+  const deposit = await api("POST", "/api/deposits", { token, body: depositBody });
+  check("depósito válido responde 201", deposit.status === 201, deposit.data);
+  const duplicateDeposit = await api("POST", "/api/deposits", { token, body: { ...depositBody, reference: reference.toLowerCase() } });
+  check("misma referencia (otras mayúsculas) se rechaza (409)", duplicateDeposit.status === 409, duplicateDeposit.data);
+  const pending = await api("GET", "/api/admin/deposits?status=pending&limit=100", { token: admin });
+  const adminDeposit = (pending.data?.data ?? []).find((d: any) => d.reference === reference);
+  check("el depósito aparece en el listado de admin sin la imagen (hasProof)", !!adminDeposit && adminDeposit.hasProof === true && adminDeposit.proofImageUrl === undefined, adminDeposit ? Object.keys(adminDeposit) : pending.data);
+  const detail = await api("GET", `/api/deposits/${adminDeposit?.id}`, { token: admin });
+  check("el detalle sí trae el comprobante", detail.status === 200 && typeof detail.data?.proofImageUrl === "string", detail.status);
+  const approved = await api("POST", `/api/deposits/${adminDeposit?.id}/review`, { token: admin, body: { action: "approved" } });
+  check("admin aprueba el depósito", approved.status === 200, approved.data);
+  const secondApproval = await api("POST", `/api/deposits/${adminDeposit?.id}/review`, { token: admin, body: { action: "approved" } });
+  check("aprobar dos veces se rechaza (400)", secondApproval.status === 400, secondApproval.data);
+  let wallet = (await api("GET", "/api/wallet", { token })).data;
+  check("saldo = 100 tras aprobar", wallet?.balance === 100, wallet);
+
+  log("\n5. Apuesta");
+  const events = await api("GET", "/api/events?status=upcoming&limit=50");
+  let picked: { eventId: number; marketId: number; oddsId: number; odds: number; second?: { oddsId: number } } | null = null;
+  for (const event of events.data?.data ?? []) {
+    if (new Date(event.startTime).getTime() <= Date.now()) continue;
+    const detailEvent = await api("GET", `/api/events/${event.id}`);
+    const market = (detailEvent.data?.markets ?? []).find((m: any) => m.isActive && !m.isLocked && (m.odds ?? []).filter((o: any) => o.isActive).length >= 2);
+    if (market) {
+      const [first, second] = market.odds.filter((o: any) => o.isActive);
+      picked = { eventId: event.id, marketId: market.id, oddsId: first.id, odds: first.value, second: { oddsId: second.id } };
+      break;
+    }
+  }
+  check("hay un evento próximo con mercado abierto", !!picked);
+  if (!picked) throw new Error("No hay eventos próximos con cuotas: ejecuta el seed de desarrollo");
+  const stake = 10;
+  const selection = { oddsId: picked.oddsId, eventId: picked.eventId, marketId: picked.marketId, oddsValue: picked.odds };
+  check("apuesta simple con 2 selecciones se rechaza (400)", (await api("POST", "/api/bets", { token, body: { type: "single", amount: stake, selections: [selection, { ...selection, oddsId: picked.second!.oddsId }] } })).status === 400);
+  check("combinada con dos selecciones del mismo evento se rechaza (400)", (await api("POST", "/api/bets", { token, body: { type: "combined", amount: stake, selections: [selection, { ...selection, oddsId: picked.second!.oddsId }] } })).status === 400);
+  check("monto con 3 decimales se rechaza (400)", (await api("POST", "/api/bets", { token, body: { type: "single", amount: 10.005, selections: [selection] } })).status === 400);
+  const settings = await api("GET", "/api/admin/betting-settings", { token: admin });
+  if (settings.data?.acceptOddsChanges === false) {
+    const changed = await api("POST", "/api/bets", { token, body: { type: "single", amount: stake, selections: [{ ...selection, oddsValue: picked.odds + 1 }] } });
+    check("cuota distinta a la vigente se rechaza (409 ODDS_CHANGED)", changed.status === 409 && changed.data?.code === "ODDS_CHANGED", changed.data);
+  } else {
+    log("  · (se omite la prueba de cuota cambiada: 'Aceptar cambios de cuota' está activado)");
+  }
+  const bet = await api("POST", "/api/bets", { token, body: { type: "single", amount: stake, selections: [selection] } });
+  check("apuesta simple responde 201", bet.status === 201, bet.data);
+  const betId: number = bet.data?.id;
+  check("ganancia potencial = monto × cuota (redondeo exacto)", bet.data?.potentialWin === expectedPayout(stake, picked.odds), { esperado: expectedPayout(stake, picked.odds), recibido: bet.data?.potentialWin });
+  wallet = (await api("GET", "/api/wallet", { token })).data;
+  check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
+
+  log("\n6. Liquidación");
+  const settle = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
+  check("admin liquida el evento", settle.status === 200, settle.data);
+  const again = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
+  check("liquidar otra vez se rechaza (400)", again.status === 400, again.data);
+  let betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
+  if (betAfter?.status === "pending") {
+    log("  · la selección quedó pendiente (mercado no automático): se resuelve a mano como 'anulada'");
+    const manual = await api("GET", "/api/admin/pending-selections?limit=100", { token: admin });
+    const item = (manual.data?.data ?? []).find((s: any) => s.betId === betId);
+    check("aparece en 'Resolución manual'", !!item, manual.data);
+    if (item) check("admin resuelve la selección", (await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled" } })).status === 200);
+    betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
+  }
+  check("la apuesta ya no está pendiente", betAfter?.status !== "pending", betAfter?.status);
+  wallet = (await api("GET", "/api/wallet", { token })).data;
+  const expectedBalance = betAfter?.status === "won" ? 90 + betAfter.actualWin : betAfter?.status === "cancelled" ? 100 : 90;
+  check(`saldo final correcto para apuesta '${betAfter?.status}'`, Math.abs(wallet?.balance - expectedBalance) < 0.005 && wallet?.retainedBalance === 0, { esperado: expectedBalance, wallet });
+  if (betAfter?.status === "won") check("el pago es exactamente la ganancia potencial mostrada", betAfter.actualWin === bet.data?.potentialWin, { pagado: betAfter.actualWin, potencial: bet.data?.potentialWin });
+
+  log("\n7. Retiro");
+  const available = wallet?.paymentBalances?.find((b: any) => b.method === "transfermovil")?.availableBalance ?? 0;
+  const withdrawAmount = Math.min(20, Math.floor(available));
+  if (withdrawAmount >= 1) {
+    const balanceBefore = wallet.balance;
+    check("retiro con monto cero se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 0, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
+    check("retiro mayor al saldo se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 999999, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
+    const withdrawal = await api("POST", "/api/withdrawals", { token, body: { amount: withdrawAmount, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } });
+    check("retiro válido responde 201", withdrawal.status === 201, withdrawal.data);
+    wallet = (await api("GET", "/api/wallet", { token })).data;
+    check("el monto se reserva (saldo baja, retenido sube)", Math.abs(wallet.balance - (balanceBefore - withdrawAmount)) < 0.005 && Math.abs(wallet.retainedBalance - withdrawAmount) < 0.005, wallet);
+    const completed = await api("POST", `/api/withdrawals/${withdrawal.data?.id}/review`, { token: admin, body: { action: "completed" } });
+    check("admin completa el retiro", completed.status === 200, completed.data);
+    wallet = (await api("GET", "/api/wallet", { token })).data;
+    check("tras completar, lo retenido vuelve a 0", wallet?.retainedBalance === 0, wallet);
+  } else {
+    log("  · (se omite: no queda saldo retirable)");
+  }
+
+  log("\n8. Conciliación");
+  const byMethodAvailable = sum((wallet?.paymentBalances ?? []).map((b: any) => b.availableBalance));
+  const byMethodRetained = sum((wallet?.paymentBalances ?? []).map((b: any) => b.retainedBalance));
+  check("saldo total = suma de saldos por método", Math.abs(wallet.balance - byMethodAvailable) < 0.005, { balance: wallet.balance, porMetodo: byMethodAvailable });
+  check("retenido total = suma de retenidos por método", Math.abs(wallet.retainedBalance - byMethodRetained) < 0.005, { retenido: wallet.retainedBalance, porMetodo: byMethodRetained });
+
+  log("\n8b. Administración de usuarios");
+  const balanceBefore = wallet.balance;
+  const adjust = (body: unknown) => api("POST", `/api/admin/users/${userId}/balance`, { token: admin, body });
+  check("ajuste con 3 decimales se rechaza (400)", (await adjust({ amount: 1.005, type: "add", reason: "smoke test", method: "transfermovil" })).status === 400);
+  check("ajuste sin motivo se rechaza (400)", (await adjust({ amount: 5, type: "add", method: "transfermovil" })).status === 400);
+  const added = await adjust({ amount: 5, type: "add", reason: "smoke test", method: "transfermovil" });
+  check("admin suma 5 al saldo", added.status === 200 && Math.abs(added.data?.balance - (balanceBefore + 5)) < 0.005, added.data);
+  const subtracted = await adjust({ amount: 5, type: "subtract", reason: "smoke test (revierte)", method: "transfermovil" });
+  check("admin resta 5 y el saldo vuelve al original", subtracted.status === 200 && Math.abs(subtracted.data?.balance - balanceBefore) < 0.005, subtracted.data);
+  const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
+  check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
+  check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 400);
+  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminLogin.data?.user?.id}`, { token: admin, body: { role: "user" } })).status === 400);
+  const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
+  check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
+  const dashboard = await api("GET", "/api/admin/dashboard", { token: admin });
+  check("el dashboard responde con totales", dashboard.status === 200 && typeof dashboard.data?.totalUsers === "number", dashboard.data);
+  const finances = await api("GET", "/api/reports/finances?period=monthly", { token: admin });
+  check("el reporte financiero devuelve 12 meses", finances.status === 200 && Array.isArray(finances.data) && finances.data.length === 12, finances.data);
+
+  log("\n9. Seguridad de la sesión");
+  const unblockedList = await api("GET", "/api/bets?limit=1000000", { token });
+  check("el límite de página se acota a 100", unblockedList.status === 200 && unblockedList.data?.limit === 100, unblockedList.data?.limit);
+  await sleep(1100); // los tokens tienen resolución de segundos
+  const oldToken = token;
+  const changed = await api("POST", "/api/auth/change-password", { token, body: { currentPassword: password, newPassword: "Smoke5678y" } });
+  check("cambio de contraseña responde 200 con tokens nuevos", changed.status === 200 && !!changed.data?.accessToken, changed.data);
+  check("el token anterior queda revocado (401)", (await api("GET", "/api/users/me", { token: oldToken })).status === 401);
+  token = changed.data?.accessToken;
+  check("el token nuevo funciona", (await api("GET", "/api/users/me", { token })).status === 200);
+  check("la contraseña anterior ya no sirve (401)", (await api("POST", "/api/auth/login", { body: { email, password } })).status === 401);
+  check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminLogin.data?.user?.id}/block`, { token: admin })).status === 400);
+  check("admin bloquea al usuario de prueba", (await api("POST", `/api/admin/users/${userId}/block`, { token: admin })).status === 200);
+  check("el usuario bloqueado pierde acceso al instante (403)", (await api("GET", "/api/users/me", { token })).status === 403);
+  check("tampoco puede renovar la sesión (403)", (await api("POST", "/api/auth/refresh", { body: { refreshToken: changed.data?.refreshToken } })).status === 403);
+  check("un usuario con historial no se puede eliminar (409)", (await api("DELETE", `/api/admin/users/${userId}`, { token: admin })).status === 409);
+
+  log(`\n${failures === 0 ? "✔ TODO BIEN" : `✘ ${failures} comprobación(es) fallaron`} (${checks} comprobaciones)`);
+  log(`Usuario de prueba: ${email} (queda bloqueado; puedes borrarlo de la base si quieres).`);
+}
+
+main()
+  .catch(err => {
+    failures++;
+    console.error(`\nError inesperado: ${err instanceof Error ? err.message : err}`);
+  })
+  .finally(() => process.exit(failures === 0 ? 0 : 1));

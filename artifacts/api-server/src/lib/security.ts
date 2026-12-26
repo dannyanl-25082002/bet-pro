@@ -1,0 +1,49 @@
+/**
+ * Utilidades de seguridad sin dependencias externas (se pueden probar sin base de datos).
+ */
+
+/**
+ * Devuelve el secreto configurado. En producción es obligatorio y debe tener al menos 32 caracteres:
+ * si falta, el servidor no arranca en vez de firmar tokens con un valor por defecto conocido.
+ * Fuera de producción se permite un valor de desarrollo.
+ */
+export function resolveSecret(name: string, value: string | undefined, devFallback: string, nodeEnv: string | undefined): string {
+  if (nodeEnv === "production") {
+    if (!value || value.length < 32) {
+      throw new Error(`La variable de entorno ${name} es obligatoria en producción y debe tener al menos 32 caracteres.`);
+    }
+    return value;
+  }
+  return value || devFallback;
+}
+
+export interface AccessPayload {
+  userId: number;
+  role: string;
+}
+
+/**
+ * Un token de acceso válido lleva userId y role, y NO lleva `purpose`.
+ * Los tokens temporales de 2FA se firman con el mismo secreto y llevan `purpose: "2fa"`:
+ * sin esta comprobación servirían como token de sesión y saltarían el segundo factor.
+ */
+export function isAccessPayload(payload: unknown): payload is AccessPayload {
+  if (!payload || typeof payload !== "object") return false;
+  const candidate = payload as Record<string, unknown>;
+  return Number.isInteger(candidate.userId) && typeof candidate.role === "string" && candidate.purpose === undefined;
+}
+
+/**
+ * Un token (access o refresh) queda revocado si se emitió antes de `tokensValidAfter`
+ * (cambio o restablecimiento de contraseña). Se compara en segundos porque `iat` no tiene milisegundos.
+ */
+export function isTokenRevoked(iat: number | undefined, validAfter: Date | null | undefined): boolean {
+  if (!validAfter) return false;
+  if (typeof iat !== "number") return true;
+  return iat < Math.floor(validAfter.getTime() / 1000);
+}
+
+/** Orígenes permitidos para CORS a partir de una lista separada por comas. */
+export function parseAllowedOrigins(value: string | undefined): string[] {
+  return (value ?? "").split(",").map(origin => origin.trim().replace(/\/+$/, "")).filter(Boolean);
+}

@@ -1,0 +1,118 @@
+import { useState } from "react";
+import Layout from "@/components/layout";
+import { useGetBets, useGetBetStats } from "@workspace/api-client-react";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import ErrorState from "@/components/error-state";
+import { TrendingUp, TrendingDown, Clock, CheckCircle, XCircle } from "lucide-react";
+
+const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
+  pending: { label: "Pendiente", color: "text-yellow-400", icon: Clock },
+  won: { label: "Ganada", color: "text-primary", icon: CheckCircle },
+  lost: { label: "Perdida", color: "text-destructive", icon: XCircle },
+  cancelled: { label: "Cancelada", color: "text-muted-foreground", icon: XCircle },
+  cashed_out: { label: "Cobrada", color: "text-blue-400", icon: CheckCircle },
+};
+
+export default function BetsPage() {
+  const [filter, setFilter] = useState("");
+  const { data: betsData, isLoading, isError, refetch } = useGetBets({ status: (filter || undefined) as any });
+  const { data: stats } = useGetBetStats();
+
+  const bets = (betsData as any)?.data ?? [];
+  const betStats = stats as any;
+
+  const formatDate = (d: string) => new Date(d).toLocaleDateString("es-CU", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+  return (
+    <Layout>
+      <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+        <h1 className="text-2xl font-black">Mis Apuestas</h1>
+        {isError && !betsData && <ErrorState message="No se pudieron cargar tus apuestas." onRetry={() => refetch()} />}
+
+        {/* Stats */}
+        {betStats && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { label: "Total", value: betStats.totalBets, color: "text-foreground" },
+              { label: "Ganadas", value: betStats.totalWon, color: "text-primary" },
+              { label: "Perdidas", value: betStats.totalLost, color: "text-destructive" },
+              { label: "Win rate", value: `${Number(betStats.winRate ?? 0).toFixed(1)}%`, color: "text-primary" },
+            ].map(stat => (
+              <div key={stat.label} className="bg-card border border-border rounded-lg p-3 text-center">
+                <p className={cn("text-2xl font-black", stat.color)}>{stat.value}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{stat.label}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Filter */}
+        <div className="flex gap-2 flex-wrap">
+          {[{ value: "", label: "Todas" }, { value: "pending", label: "Pendientes" }, { value: "won", label: "Ganadas" }, { value: "lost", label: "Perdidas" }].map(f => (
+            <button
+              key={f.value}
+              onClick={() => setFilter(f.value)}
+              className={cn("px-3 py-1 rounded-full text-xs font-medium transition-colors", filter === f.value ? "bg-primary text-primary-foreground" : "bg-card border border-border text-muted-foreground hover:text-foreground")}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Bets list */}
+        {isLoading && <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <div key={i} className="bg-card border border-border rounded-lg h-20 animate-pulse" />)}</div>}
+
+        <div className="space-y-3">
+          {bets.map((bet: any) => {
+            const status = STATUS_CONFIG[bet.status] ?? STATUS_CONFIG.pending;
+            const StatusIcon = status.icon;
+            return (
+              <div key={bet.id} className="bg-card border border-border rounded-lg p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <StatusIcon className={cn("w-4 h-4", status.color)} />
+                    <span className={cn("text-xs font-semibold", status.color)}>{status.label}</span>
+                    <span className="text-xs text-muted-foreground">#{bet.id}</span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{formatDate(bet.createdAt)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Monto apostado</p>
+                    <p className="font-bold">${Number(bet.amount).toFixed(2)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm text-muted-foreground">Cuota total</p>
+                    <p className="font-bold text-primary">{Number(bet.totalOdds).toFixed(2)}x</p>
+                  </div>
+                  <div className="text-right">
+                    {bet.status === "won" ? (
+                      <>
+                        <p className="text-sm text-muted-foreground">Ganado</p>
+                        <p className="font-bold text-primary">${Number(bet.actualWin).toFixed(2)}</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-sm text-muted-foreground">Potencial</p>
+                        <p className="font-bold">${Number(bet.potentialWin).toFixed(2)}</p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {!isLoading && bets.length === 0 && (
+          <div className="text-center py-16 text-muted-foreground">
+            <TrendingUp className="w-12 h-12 mx-auto mb-3 opacity-30" />
+            <p className="font-semibold">No tienes apuestas aun</p>
+            <p className="text-sm mt-1">Haz tu primera apuesta desde cualquier evento</p>
+          </div>
+        )}
+      </div>
+    </Layout>
+  );
+}

@@ -1,0 +1,589 @@
+import { Router } from "express";
+import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable } from "@workspace/db";
+import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
+import { requireAdmin } from "../middlewares/auth.middleware";
+import { hashPassword } from "../lib/auth";
+import { logAudit } from "../lib/audit";
+import { createNotification } from "../lib/notifications";
+import { parsePaging, escapeLike } from "../lib/paging";
+import { parseRegistration, validatePassword } from "../lib/auth-validation";
+import { DEFAULT_BETTING_SETTINGS, parseBettingSettings, parseStake } from "../lib/bet-rules";
+import { getTransactionTotals, getPaymentBalances, settleBetFunding, type PaymentMethod, PAYMENT_METHODS } from "../lib/funds";
+import { validateIdParam, cleanString } from "../lib/input";
+
+const router = Router();
+router.param("id", validateIdParam);
+
+function formatUser(u: typeof usersTable.$inferSelect) {
+  return { id: u.id, name: u.name, username: u.username, email: u.email, phone: u.phone, role: u.role, status: u.status, balance: parseFloat(u.balance), retainedBalance: parseFloat(u.retainedBalance), emailVerified: Boolean(u.emailVerifiedAt), createdAt: u.createdAt };
+}
+
+
+/** Usuarios de una página de resultados (solo los necesarios, no toda la tabla). */
+async function usersById(ids: number[]) {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map<number, ReturnType<typeof formatUser>>();
+  const rows = await db.select().from(usersTable).where(inArray(usersTable.id, unique));
+  return new Map(rows.map(u => [u.id, formatUser(u)] as const));
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+/** ¿Queda otro administrador activo además de este? Evita dejar la plataforma sin admins. */
+async function otherActiveAdminExists(excludeUserId: number): Promise<boolean> {
+  const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(usersTable)
+    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"), sql`${usersTable.id} <> ${excludeUserId}`));
+  return row.count > 0;
+}
+
+const defaultBettingSettings = DEFAULT_BETTING_SETTINGS;
+
+// GET /api/admin/dashboard
+router.get("/dashboard", requireAdmin, async (req, res) => {
+  try {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const todayStart = sql`${today.toISOString()}::timestamp`;
+    // Todo se calcula en la base de datos: antes se cargaban todas las tablas en memoria.
+    const result = await db.execute(sql`SELECT
+      (SELECT count(*)::int FROM users) AS total_users,
+      (SELECT count(*)::int FROM users WHERE status = 'active') AS active_users,
+      (SELECT count(*)::int FROM users WHERE status = 'blocked') AS blocked_users,
+      (SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE status = 'approved') AS total_deposits,
+      (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed') AS total_withdrawals,
+      (SELECT count(*)::int FROM deposits WHERE status = 'pending') AS pending_deposits,
+      (SELECT count(*)::int FROM withdrawals WHERE status = 'pending') AS pending_withdrawals,
+      (SELECT count(*)::int FROM bets) AS total_bets,
+      (SELECT count(*)::int FROM bets WHERE status = 'pending') AS pending_bets,
+      (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status <> 'cancelled') AS total_bet_amount,
+      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won') AS total_win_paid,
+      (SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE status = 'approved' AND created_at >= ${todayStart}) AS today_deposits,
+      (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed' AND created_at >= ${todayStart}) AS today_withdrawals`);
+    const row = result.rows[0] as Record<string, unknown>;
+    const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100;
+    const recentAudit = await db.select().from(auditLogTable).orderBy(desc(auditLogTable.createdAt)).limit(10);
+
+    return res.json({
+      totalUsers: Number(row.total_users),
+      activeUsers: Number(row.active_users),
+      blockedUsers: Number(row.blocked_users),
+      totalDeposits: money(row.total_deposits),
+      totalWithdrawals: money(row.total_withdrawals),
+      pendingDeposits: Number(row.pending_deposits),
+      pendingWithdrawals: Number(row.pending_withdrawals),
+      totalBets: Number(row.total_bets),
+      pendingBets: Number(row.pending_bets),
+      platformProfit: money(Number(row.total_bet_amount) - Number(row.total_win_paid)),
+      todayDeposits: money(row.today_deposits),
+      todayWithdrawals: money(row.today_withdrawals),
+      recentActivity: recentAudit,
+    });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/users
+router.get("/users", requireAdmin, async (req, res) => {
+  try {
+    const { search, status } = req.query;
+    const { page, limit, offset } = parsePaging(req.query);
+    const filters: SQL[] = [];
+    if (typeof search === "string" && search.trim()) {
+      const pattern = `%${escapeLike(search.trim())}%`;
+      filters.push(or(ilike(usersTable.name, pattern), ilike(usersTable.email, pattern), ilike(usersTable.username, pattern))!);
+    }
+    if (typeof status === "string" && status) {
+      if (!["active", "blocked"].includes(status)) return res.status(400).json({ error: "Estado no válido" });
+      filters.push(eq(usersTable.status, status as "active" | "blocked"));
+    }
+    const where = filters.length > 0 ? and(...filters) : undefined;
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(usersTable).where(where);
+    const rows = await db.select().from(usersTable).where(where).orderBy(desc(usersTable.createdAt)).limit(limit).offset(offset);
+    return res.json({ data: rows.map(formatUser), total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/users
+router.post("/users", requireAdmin, async (req, res) => {
+  try {
+    const role = req.body?.role ?? "user";
+    if (role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    const parsed = parseRegistration({ ...req.body, acceptTerms: true });
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const { name, username, email, phone, password } = parsed.value;
+    const duplicate = await db.select({ id: usersTable.id }).from(usersTable)
+      .where(or(sql`lower(${usersTable.email}) = ${email}`, sql`lower(${usersTable.username}) = ${username.toLowerCase()}`)).limit(1);
+    if (duplicate.length > 0) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
+    const passwordHash = await hashPassword(password);
+    const [user] = await db.insert(usersTable).values({ name, username, email, phone, passwordHash, role, emailVerifiedAt: new Date() }).returning();
+    await logAudit({ action: "create_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: `Usuario creado: ${email} (${role})` });
+    return res.status(201).json(formatUser(user));
+  } catch (err) {
+    if (isUniqueViolation(err)) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/users/:id
+router.get("/users/:id", requireAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id as string);
+    const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+
+    const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
+
+    const recentBets = await db.select().from(betsTable).where(eq(betsTable.userId, userId)).orderBy(desc(betsTable.createdAt)).limit(5);
+    const recentDeposits = await db.select().from(depositsTable).where(eq(depositsTable.userId, userId)).orderBy(desc(depositsTable.createdAt)).limit(5);
+    const recentWithdrawals = await db.select().from(withdrawalsTable).where(eq(withdrawalsTable.userId, userId)).orderBy(desc(withdrawalsTable.createdAt)).limit(5);
+
+    return res.json({
+      ...formatUser(user),
+      wallet: { userId: user.id, balance: parseFloat(user.balance), retainedBalance: parseFloat(user.retainedBalance), totalDeposited, totalWithdrawn, totalWon, totalLost },
+      recentBets: recentBets.map(b => ({ ...b, amount: parseFloat(b.amount), potentialWin: parseFloat(b.potentialWin), totalOdds: parseFloat(b.totalOdds), actualWin: b.actualWin ? parseFloat(b.actualWin) : null })),
+      recentDeposits: recentDeposits.map(d => ({ ...d, amount: parseFloat(d.amount), user: null })),
+      recentWithdrawals: recentWithdrawals.map(w => ({ ...w, amount: parseFloat(w.amount), user: null })),
+    });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// PATCH /api/admin/users/:id
+router.patch("/users/:id", requireAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id as string);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const { name, phone, role, status } = req.body ?? {};
+    if (role !== undefined && role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    if (status !== undefined && status !== "active" && status !== "blocked") return res.status(400).json({ error: "Estado no válido" });
+    if (name !== undefined && (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 80)) return res.status(400).json({ error: "El nombre debe tener entre 2 y 80 caracteres" });
+    if (phone !== undefined && (typeof phone !== "string" || !/^[+\d][\d\s-]{5,19}$/.test(phone.trim()))) return res.status(400).json({ error: "El teléfono no es válido" });
+
+    const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    // Un admin no puede quitarse el rol ni bloquearse a sí mismo, ni dejar la plataforma sin administradores activos.
+    const losesAdmin = target.role === "admin" && ((role !== undefined && role !== "admin") || status === "blocked");
+    if (losesAdmin) {
+      if (userId === req.userId) return res.status(400).json({ error: "No puedes quitarte el rol de admin ni bloquear tu propia cuenta" });
+      if (!(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
+    }
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (name !== undefined) updates.name = name.trim();
+    if (phone !== undefined) updates.phone = phone.trim();
+    if (role !== undefined) updates.role = role;
+    if (status !== undefined) updates.status = status;
+    const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+    await logAudit({ action: "update_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+    return res.json(formatUser(user));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// DELETE /api/admin/users/:id
+router.delete("/users/:id", requireAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id as string);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    if (userId === req.userId) return res.status(400).json({ error: "No puedes eliminar tu propia cuenta" });
+    const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
+
+    // Un usuario con historial (apuestas, dinero, soporte o auditoría) no se borra: se bloquea. Así no se pierde el rastro contable.
+    const history = await db.execute(sql`SELECT
+      (SELECT count(*) FROM bets WHERE user_id = ${userId}) +
+      (SELECT count(*) FROM deposits WHERE user_id = ${userId}) +
+      (SELECT count(*) FROM withdrawals WHERE user_id = ${userId}) +
+      (SELECT count(*) FROM transactions WHERE user_id = ${userId}) +
+      (SELECT count(*) FROM support_tickets WHERE user_id = ${userId}) +
+      (SELECT count(*) FROM support_messages WHERE sender_id = ${userId}) +
+      (SELECT count(*) FROM audit_log WHERE performed_by = ${userId}) AS n`);
+    if (Number((history.rows[0] as { n: string }).n) > 0) {
+      return res.status(409).json({ error: "El usuario tiene historial y no se puede eliminar. Bloquéalo en su lugar." });
+    }
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`DELETE FROM notifications WHERE user_id = ${userId}`);
+      await tx.execute(sql`DELETE FROM favorites WHERE user_id = ${userId}`);
+      await tx.execute(sql`DELETE FROM user_payment_balances WHERE user_id = ${userId}`);
+      await tx.execute(sql`DELETE FROM user_two_factor WHERE user_id = ${userId}`);
+      await tx.execute(sql`DELETE FROM users WHERE id = ${userId}`);
+    });
+    await logAudit({ action: "delete_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: `Usuario eliminado: ${target.email}` });
+    return res.json({ message: "Usuario eliminado" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/users/:id/balance
+router.post("/users/:id/balance", requireAdmin, async (req, res) => {
+  try {
+    const { amount, type, method } = req.body ?? {};
+    const userId = parseInt(req.params.id as string);
+    const reason = cleanString(req.body?.reason, 3, 300);
+    if (amount === undefined || !type || !reason) return res.status(400).json({ error: "Monto, tipo y razón (3 a 300 caracteres) son requeridos" });
+    const adjustmentAmount = parseStake(amount);
+    if (adjustmentAmount === null) return res.status(400).json({ error: "El monto debe ser mayor que cero y tener como máximo 2 decimales" });
+    if (type !== "add" && type !== "subtract") return res.status(400).json({ error: "Tipo de ajuste inválido" });
+    if (!PAYMENT_METHODS.includes(method as PaymentMethod)) return res.status(400).json({ error: "El método de origen es requerido para mantener el saldo separado" });
+
+    const [targetUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!targetUser) return res.status(404).json({ error: "Usuario no encontrado" });
+    await getPaymentBalances(userId);
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(userPaymentBalancesTable).values({ userId, method: method as PaymentMethod }).onConflictDoNothing();
+        if (type === "add") {
+          await tx.execute(sql`UPDATE user_payment_balances
+            SET available_balance = available_balance + ${adjustmentAmount.toFixed(2)}, updated_at = NOW()
+            WHERE user_id = ${userId} AND method = ${method}`);
+          await tx.execute(sql`UPDATE users SET balance = balance + ${adjustmentAmount.toFixed(2)} WHERE id = ${userId}`);
+          await tx.insert(transactionsTable).values({
+            userId,
+            type: "adjustment",
+            amount: adjustmentAmount.toFixed(2),
+            description: `Ajuste manual +$${adjustmentAmount}: ${reason}`,
+          });
+        } else {
+          const balanceResult = await tx.execute(sql`UPDATE user_payment_balances
+            SET available_balance = available_balance - ${adjustmentAmount.toFixed(2)}, updated_at = NOW()
+            WHERE user_id = ${userId} AND method = ${method} AND available_balance >= ${adjustmentAmount.toFixed(2)}
+            RETURNING id`);
+          if (balanceResult.rows.length === 0) throw new Error("Saldo insuficiente para el método seleccionado");
+          const userResult = await tx.execute(sql`UPDATE users
+            SET balance = balance - ${adjustmentAmount.toFixed(2)}
+            WHERE id = ${userId} AND balance >= ${adjustmentAmount.toFixed(2)}
+            RETURNING id`);
+          if (userResult.rows.length === 0) throw new Error("Saldo total insuficiente");
+          await tx.insert(transactionsTable).values({
+            userId,
+            type: "adjustment",
+            amount: (-adjustmentAmount).toFixed(2),
+            description: `Ajuste manual -$${adjustmentAmount}: ${reason}`,
+          });
+        }
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("Saldo")) {
+        return res.status(400).json({ error: error.message });
+      }
+      throw error;
+    }
+
+    const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    await logAudit({ action: "adjust_balance", entityType: "user", entityId: userId, performedBy: req.userId!, details: `${type} $${amount}: ${reason}` });
+    await createNotification({ userId, type: "system", title: "Saldo ajustado", message: `Tu saldo fue ajustado por el administrador. Razón: ${reason}`, email: true });
+
+    const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
+    return res.json({ userId, balance: parseFloat(user!.balance), retainedBalance: parseFloat(user!.retainedBalance), totalDeposited, totalWithdrawn, totalWon, totalLost });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/users/:id/block
+router.post("/users/:id/block", requireAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id as string);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    if (userId === req.userId) return res.status(400).json({ error: "No puedes bloquear tu propia cuenta" });
+    const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
+    await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
+    return res.json({ message: "Usuario bloqueado correctamente" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/users/:id/unblock
+router.post("/users/:id/unblock", requireAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id as string);
+    await db.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    await logAudit({ action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
+    return res.json({ message: "Usuario desbloqueado correctamente" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/users/:id/reset-password
+router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
+  try {
+    const { newPassword } = req.body ?? {};
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) return res.status(400).json({ error: passwordError });
+    const userId = parseInt(req.params.id as string);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const passwordHash = await hashPassword(newPassword);
+    // Se cierran las sesiones abiertas de esa cuenta.
+    const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+    if (!updated) return res.status(404).json({ error: "Usuario no encontrado" });
+    await logAudit({ action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
+    return res.json({ message: "Contraseña restablecida correctamente" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/pending-selections
+// Selecciones de eventos ya liquidados que el sistema no pudo resolver solo y esperan decisión de un admin.
+router.get("/pending-selections", requireAdmin, async (req, res) => {
+  try {
+    const { page, limit, offset } = parsePaging(req.query);
+    const where = and(eq(betSelectionsTable.status, "pending"), eq(eventsTable.status, "finished"));
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(betSelectionsTable)
+      .innerJoin(eventsTable, eq(betSelectionsTable.eventId, eventsTable.id)).where(where);
+    const rows = await db.select({
+      id: betSelectionsTable.id,
+      betId: betSelectionsTable.betId,
+      eventName: betSelectionsTable.eventName,
+      marketName: betSelectionsTable.marketName,
+      oddsLabel: betSelectionsTable.oddsLabel,
+      oddsValue: betSelectionsTable.oddsValue,
+      homeScore: eventsTable.homeScore,
+      awayScore: eventsTable.awayScore,
+      stake: betsTable.amount,
+      betType: betsTable.type,
+    }).from(betSelectionsTable)
+      .innerJoin(eventsTable, eq(betSelectionsTable.eventId, eventsTable.id))
+      .innerJoin(betsTable, eq(betSelectionsTable.betId, betsTable.id))
+      .where(where).orderBy(desc(eventsTable.updatedAt)).limit(limit).offset(offset);
+    return res.json({ data: rows.map(r => ({ ...r, oddsValue: parseFloat(r.oddsValue), stake: parseFloat(r.stake) })), total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/deposits
+router.get("/deposits", requireAdmin, async (req, res) => {
+  try {
+    const { status } = req.query;
+    const { page, limit, offset } = parsePaging(req.query);
+    const filters: SQL[] = [];
+    if (typeof status === "string" && status) {
+      if (!["pending", "approved", "rejected", "more_info"].includes(status)) return res.status(400).json({ error: "Estado no válido" });
+      filters.push(eq(depositsTable.status, status as typeof depositsTable.$inferSelect.status));
+    }
+    const where = filters.length > 0 ? and(...filters) : undefined;
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(depositsTable).where(where);
+    // El comprobante se carga bajo demanda con GET /deposits/:id: así la lista no arrastra megas de base64.
+    const { proofImageUrl: _proof, ...listColumns } = getTableColumns(depositsTable);
+    const rows = await db.select({ ...listColumns, hasProof: sql<boolean>`${depositsTable.proofImageUrl} IS NOT NULL` }).from(depositsTable)
+      .where(where).orderBy(desc(depositsTable.createdAt)).limit(limit).offset(offset);
+    const userMap = await usersById(rows.map(d => d.userId));
+    const data = rows.map(d => ({ ...d, amount: parseFloat(d.amount), user: userMap.get(d.userId) || null }));
+    return res.json({ data, total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/withdrawals
+router.get("/withdrawals", requireAdmin, async (req, res) => {
+  try {
+    const { status } = req.query;
+    const { page, limit, offset } = parsePaging(req.query);
+    const filters: SQL[] = [];
+    if (typeof status === "string" && status) {
+      if (!["pending", "completed", "rejected"].includes(status)) return res.status(400).json({ error: "Estado no válido" });
+      filters.push(eq(withdrawalsTable.status, status as typeof withdrawalsTable.$inferSelect.status));
+    }
+    const where = filters.length > 0 ? and(...filters) : undefined;
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(withdrawalsTable).where(where);
+    const rows = await db.select().from(withdrawalsTable).where(where).orderBy(desc(withdrawalsTable.createdAt)).limit(limit).offset(offset);
+    const userMap = await usersById(rows.map(w => w.userId));
+    const data = rows.map(w => ({ ...w, amount: parseFloat(w.amount), user: userMap.get(w.userId) || null }));
+    return res.json({ data, total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/bets
+router.get("/bets", requireAdmin, async (req, res) => {
+  try {
+    const { userId, status } = req.query;
+    const { page, limit, offset } = parsePaging(req.query);
+    const filters: SQL[] = [];
+    if (typeof userId === "string" && userId) {
+      const id = parseInt(userId);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: "userId no válido" });
+      filters.push(eq(betsTable.userId, id));
+    }
+    if (typeof status === "string" && status) {
+      if (!["pending", "won", "lost", "cancelled", "cashed_out"].includes(status)) return res.status(400).json({ error: "Estado no válido" });
+      filters.push(eq(betsTable.status, status as typeof betsTable.$inferSelect.status));
+    }
+    const where = filters.length > 0 ? and(...filters) : undefined;
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(betsTable).where(where);
+    const rows = await db.select().from(betsTable).where(where).orderBy(desc(betsTable.createdAt)).limit(limit).offset(offset);
+    const data = rows.map(b => ({ ...b, amount: parseFloat(b.amount), potentialWin: parseFloat(b.potentialWin), totalOdds: parseFloat(b.totalOdds), actualWin: b.actualWin ? parseFloat(b.actualWin) : null }));
+    return res.json({ data, total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/admin/bets/:id/settle
+router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
+  try {
+    const betId = parseInt(req.params.id as string);
+    const { status, notes } = req.body;
+    if (!["won", "lost", "cancelled"].includes(status)) return res.status(400).json({ error: "Estado inválido" });
+
+    const [bet] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
+    if (!bet) return res.status(404).json({ error: "Apuesta no encontrada" });
+    if (bet.status !== "pending") return res.status(400).json({ error: "Apuesta ya fue liquidada" });
+
+    const amount = parseFloat(bet.amount);
+    const potentialWin = parseFloat(bet.potentialWin);
+
+    if (status === "won" && req.body.force !== true) {
+      const [lostSelection] = await db.select().from(betSelectionsTable)
+        .where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "lost"))).limit(1);
+      if (lostSelection) return res.status(400).json({ error: "La apuesta tiene selecciones perdidas. Envía force: true si de verdad debe pagarse." });
+    }
+
+    const settlement = await settleBetFunding(
+      betId,
+      bet.userId,
+      amount,
+      status as "won" | "lost" | "cancelled",
+      status === "won" ? potentialWin : 0,
+      notes,
+    );
+    if (settlement === "already") return res.status(400).json({ error: "Apuesta ya fue liquidada" });
+
+    if (status === "won") {
+      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${potentialWin.toFixed(2)} en tu apuesta #${betId}.` });
+      await db.update(betSelectionsTable).set({ status: "won" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
+    } else if (status === "lost") {
+      await db.update(betSelectionsTable).set({ status: "lost" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
+    } else {
+      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta cancelada", message: `Tu apuesta #${betId} fue cancelada y el monto reembolsado.` });
+      await db.update(betSelectionsTable).set({ status: "cancelled" }).where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
+    }
+
+    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: notes || "" });
+    const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
+    return res.json({ ...updated!, amount: parseFloat(updated!.amount), potentialWin: parseFloat(updated!.potentialWin), totalOdds: parseFloat(updated!.totalOdds), actualWin: updated!.actualWin ? parseFloat(updated!.actualWin) : null });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+function defaultPaymentInfo() {
+  return {
+    transfermovil: { enabled: false, cardNumber: "", holderName: "", bank: "", instructions: "Realiza la transferencia al número de tarjeta indicado y guarda el comprobante." },
+    enzona: { enabled: false, accountNumber: "", holderName: "", instructions: "Paga desde tu app EnZona al número de cuenta indicado." },
+    saldoMovil: { enabled: false, phone: "", holderName: "", carrier: "ETECSA", instructions: "Envía el saldo al número de teléfono indicado." },
+    crypto: { enabled: false, btcAddress: "", usdtTrc20: "", usdtErc20: "", instructions: "Envía la cantidad exacta a la dirección indicada y proporciona el hash de la transacción." },
+  };
+}
+
+// GET /api/admin/payment-info
+router.get("/payment-info", requireAdmin, async (req, res) => {
+  try {
+    const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
+    if (!setting) return res.json(defaultPaymentInfo());
+    return res.json(JSON.parse(setting.value));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// PUT /api/admin/payment-info
+router.put("/payment-info", requireAdmin, async (req, res) => {
+  try {
+    const { transfermovil, enzona, saldoMovil, crypto } = req.body;
+    const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
+    const existing = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
+    if (existing.length > 0) {
+      await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "payment_info"));
+    } else {
+      await db.insert(settingsTable).values({ key: "payment_info", value });
+    }
+    await logAudit({ action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+    return res.json({ transfermovil, enzona, saldoMovil, crypto });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+router.get("/betting-settings", requireAdmin, async (req, res) => {
+  try {
+    const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
+    return res.json(parseBettingSettings(setting?.value));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+router.put("/betting-settings", requireAdmin, async (req, res) => {
+  try {
+    const next = {
+      minStake: Number(req.body.minStake),
+      maxStake: Number(req.body.maxStake),
+      maxPayout: Number(req.body.maxPayout),
+      acceptOddsChanges: Boolean(req.body.acceptOddsChanges),
+      maxEventExposure: req.body.maxEventExposure === undefined || req.body.maxEventExposure === "" ? 0 : Number(req.body.maxEventExposure),
+    };
+    if (![next.minStake, next.maxStake, next.maxPayout, next.maxEventExposure].every(Number.isFinite) || next.maxEventExposure < 0 || next.minStake < 0 || next.maxStake < next.minStake || next.maxPayout < 0) {
+      return res.status(400).json({ error: "Los límites configurados no son válidos" });
+    }
+    const value = JSON.stringify(next);
+    const [existing] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
+    if (existing) await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "betting_settings"));
+    else await db.insert(settingsTable).values({ key: "betting_settings", value });
+    await logAudit({ action: "update_betting_settings", entityType: "settings", performedBy: req.userId!, details: value });
+    return res.json(next);
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/admin/audit-log
+router.get("/audit-log", requireAdmin, async (req, res) => {
+  try {
+    const { page, limit, offset } = parsePaging(req.query, { defaultLimit: 50, maxLimit: 200 });
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(auditLogTable);
+    const rows = await db.select().from(auditLogTable).orderBy(desc(auditLogTable.createdAt)).limit(limit).offset(offset);
+    return res.json({ data: rows, total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+export default router;

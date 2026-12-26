@@ -1,0 +1,2798 @@
+openapi: 3.1.0
+info:
+  title: Api
+  version: 0.1.0
+  description: BetPro - Plataforma de Apuestas Deportivas
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+  - name: auth
+  - name: users
+  - name: wallet
+  - name: sports
+  - name: events
+  - name: markets
+  - name: bets
+  - name: deposits
+  - name: withdrawals
+  - name: admin
+  - name: reports
+  - name: notifications
+  - name: favorites
+  - name: support
+  - name: responsible-gaming
+
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  # ─── AUTH ───────────────────────────────────────────────
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Validation error
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResult"
+        "401":
+          description: Invalid credentials
+
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      tags: [auth]
+      summary: Refresh JWT token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+
+  /auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      tags: [auth]
+      summary: Request password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /auth/reset-password:
+    post:
+      operationId: resetPassword
+      tags: [auth]
+      summary: Reset password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /auth/verify-email:
+    post:
+      operationId: verifyEmail
+      tags: [auth]
+      summary: Confirm the email address with the token sent by email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyEmailInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /auth/resend-verification:
+    post:
+      operationId: resendVerification
+      tags: [auth]
+      summary: Send a new verification link to the signed-in user
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /auth/change-email:
+    post:
+      operationId: changeEmail
+      tags: [auth]
+      summary: Change the account email (asks for the password; the new address must be verified)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeEmailInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /auth/change-password:
+    post:
+      operationId: changePassword
+      tags: [auth]
+      summary: Change password (authenticated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangePasswordResponse"
+
+  /auth/2fa/status:
+    get:
+      operationId: getTwoFactorStatus
+      tags: [auth]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorStatus"
+
+  /auth/2fa/setup:
+    post:
+      operationId: setupTwoFactor
+      tags: [auth]
+      responses:
+        "200":
+          description: Setup data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorSetupResponse"
+
+  /auth/2fa/verify-setup:
+    post:
+      operationId: verifyTwoFactorSetup
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorCodeInput"
+      responses:
+        "200":
+          description: Enabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorRecoveryResponse"
+
+  /auth/2fa/verify:
+    post:
+      operationId: verifyTwoFactor
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorVerifyInput"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+
+  /auth/2fa/disable:
+    post:
+      operationId: disableTwoFactor
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TwoFactorDisableInput"
+      responses:
+        "200":
+          description: Disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  # ─── USERS ─────────────────────────────────────────────
+  /users/me:
+    get:
+      operationId: getMe
+      tags: [users]
+      summary: Get current user profile
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+    patch:
+      operationId: updateMe
+      tags: [users]
+      summary: Update current user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /users/responsible-settings:
+    get:
+      operationId: getResponsibleSettings
+      tags: [responsible-gaming]
+      summary: Get responsible gaming settings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponsibleSettings"
+    patch:
+      operationId: updateResponsibleSettings
+      tags: [responsible-gaming]
+      summary: Update betting limits or self-exclusion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResponsibleSettingsInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponsibleSettings"
+
+  # ─── WALLET ────────────────────────────────────────────
+  /wallet:
+    get:
+      operationId: getWallet
+      tags: [wallet]
+      summary: Get user wallet
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+
+  /wallet/history:
+    get:
+      operationId: getWalletHistory
+      tags: [wallet]
+      summary: Get wallet transaction history
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionList"
+
+  # ─── SPORTS ────────────────────────────────────────────
+  /sports:
+    get:
+      operationId: getSports
+      tags: [sports]
+      summary: List sports
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Sport"
+    post:
+      operationId: createSport
+      tags: [sports]
+      summary: Create sport (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SportInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sport"
+
+  /sports/{id}:
+    get:
+      operationId: getSport
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sport"
+    patch:
+      operationId: updateSport
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SportUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sport"
+    delete:
+      operationId: deleteSport
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /leagues:
+    get:
+      operationId: getLeagues
+      tags: [sports]
+      summary: List leagues
+      parameters:
+        - name: sportId
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/League"
+    post:
+      operationId: createLeague
+      tags: [sports]
+      summary: Create league (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeagueInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/League"
+
+  /leagues/{id}:
+    patch:
+      operationId: updateLeague
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeagueUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/League"
+    delete:
+      operationId: deleteLeague
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /teams:
+    get:
+      operationId: getTeams
+      tags: [sports]
+      parameters:
+        - name: leagueId
+          in: query
+          schema: { type: integer }
+        - name: sportId
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Team"
+    post:
+      operationId: createTeam
+      tags: [sports]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+
+  /teams/{id}:
+    patch:
+      operationId: updateTeam
+      tags: [sports]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+
+  # ─── EVENTS ────────────────────────────────────────────
+  /events:
+    get:
+      operationId: getEvents
+      tags: [events]
+      summary: List events
+      parameters:
+        - name: sportId
+          in: query
+          schema: { type: integer }
+        - name: leagueId
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [upcoming, live, finished, cancelled, suspended] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventList"
+    post:
+      operationId: createEvent
+      tags: [events]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+
+  /events/featured:
+    get:
+      operationId: getFeaturedEvents
+      tags: [events]
+      summary: Get featured/highlighted events
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+
+  /events/live:
+    get:
+      operationId: getLiveEvents
+      tags: [events]
+      summary: Get live events
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+
+  /events/{id}:
+    get:
+      operationId: getEvent
+      tags: [events]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventDetail"
+    patch:
+      operationId: updateEvent
+      tags: [events]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+    delete:
+      operationId: deleteEvent
+      tags: [events]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /events/{id}/settle:
+    post:
+      operationId: settleEvent
+      tags: [events]
+      summary: Settle event and resolve bets (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettleEventInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettleEventResponse"
+
+  /events/{id}/cancel:
+    post:
+      operationId: cancelEvent
+      tags: [events]
+      summary: Cancel event and refund pending bets (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /events/selections/{selectionId}/resolve:
+    post:
+      operationId: resolveSelection
+      tags: [events]
+      summary: Manually resolve a pending selection (admin)
+      parameters:
+        - name: selectionId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveSelectionInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  # ─── MARKETS & ODDS ────────────────────────────────────
+  /markets:
+    get:
+      operationId: getMarkets
+      tags: [markets]
+      parameters:
+        - name: eventId
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Market"
+    post:
+      operationId: createMarket
+      tags: [markets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarketInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Market"
+
+  /markets/{id}:
+    patch:
+      operationId: updateMarket
+      tags: [markets]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarketUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Market"
+
+  /odds/{id}:
+    patch:
+      operationId: updateOdds
+      tags: [markets]
+      summary: Update specific odds (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OddsUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Odds"
+
+  # ─── BETS ──────────────────────────────────────────────
+  /bets:
+    get:
+      operationId: getBets
+      tags: [bets]
+      summary: Get user bets
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, won, lost, cancelled, cashed_out] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BetList"
+    post:
+      operationId: placeBet
+      tags: [bets]
+      summary: Place a bet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BetInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Bet"
+        "409":
+          description: Odds changed since the user saw them
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OddsChangedError"
+
+  /bets/{id}:
+    get:
+      operationId: getBet
+      tags: [bets]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BetDetail"
+
+  /bets/stats:
+    get:
+      operationId: getBetStats
+      tags: [bets]
+      summary: Get user bet statistics
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BetStats"
+
+  /favorites:
+    get:
+      operationId: getFavorites
+      tags: [favorites]
+      summary: Get favorite events
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+    post:
+      operationId: addFavorite
+      tags: [favorites]
+      summary: Add an event to favorites
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FavoriteInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Favorite"
+
+  /favorites/{eventId}:
+    delete:
+      operationId: removeFavorite
+      tags: [favorites]
+      summary: Remove an event from favorites
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  # ─── DEPOSITS ──────────────────────────────────────────
+  /deposits:
+    get:
+      operationId: getDeposits
+      tags: [deposits]
+      summary: Get user deposits
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, approved, rejected, more_info] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositList"
+    post:
+      operationId: createDeposit
+      tags: [deposits]
+      summary: Submit deposit request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DepositInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Deposit"
+
+  /deposits/{id}:
+    get:
+      operationId: getDeposit
+      tags: [deposits]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Deposit"
+
+  /deposits/{id}/review:
+    post:
+      operationId: reviewDeposit
+      tags: [deposits]
+      summary: Approve/reject deposit (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DepositReview"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Deposit"
+
+  /payment-info:
+    get:
+      operationId: getPaymentInfo
+      tags: [deposits]
+      summary: Get admin payment info for deposits
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentInfo"
+
+  # ─── WITHDRAWALS ───────────────────────────────────────
+  /withdrawals:
+    get:
+      operationId: getWithdrawals
+      tags: [withdrawals]
+      summary: Get user withdrawals
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, completed, rejected] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+    post:
+      operationId: createWithdrawal
+      tags: [withdrawals]
+      summary: Request a withdrawal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WithdrawalInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Withdrawal"
+
+  /withdrawals/{id}:
+    get:
+      operationId: getWithdrawal
+      tags: [withdrawals]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Withdrawal"
+
+  /withdrawals/{id}/review:
+    post:
+      operationId: reviewWithdrawal
+      tags: [withdrawals]
+      summary: Approve/reject withdrawal (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WithdrawalReview"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Withdrawal"
+
+  # ─── NOTIFICATIONS ─────────────────────────────────────
+  /notifications:
+    get:
+      operationId: getNotifications
+      tags: [notifications]
+      parameters:
+        - name: unreadOnly
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Notification"
+
+  /notifications/mark-read:
+    post:
+      operationId: markNotificationsRead
+      tags: [notifications]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkReadInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /support/tickets:
+    get:
+      operationId: getSupportTickets
+      tags: [support]
+      summary: Get support tickets
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SupportTicket"
+    post:
+      operationId: createSupportTicket
+      tags: [support]
+      summary: Create a support ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportTicketInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketDetail"
+
+  /support/tickets/{id}:
+    get:
+      operationId: getSupportTicket
+      tags: [support]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicketDetail"
+
+  /support/tickets/{id}/messages:
+    post:
+      operationId: addSupportMessage
+      tags: [support]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportMessageInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportMessage"
+
+  # ─── ADMIN ─────────────────────────────────────────────
+  /admin/dashboard:
+    get:
+      operationId: getAdminDashboard
+      tags: [admin]
+      summary: Admin dashboard summary
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDashboard"
+
+  /admin/users:
+    get:
+      operationId: getAdminUsers
+      tags: [admin]
+      summary: List all users (admin)
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, blocked] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserList"
+    post:
+      operationId: createAdminUser
+      tags: [admin]
+      summary: Create user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserCreate"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /admin/users/{id}:
+    get:
+      operationId: getAdminUser
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserDetail"
+    patch:
+      operationId: updateAdminUser
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+    delete:
+      operationId: deleteAdminUser
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /admin/users/{id}/balance:
+    post:
+      operationId: adjustUserBalance
+      tags: [admin]
+      summary: Manually adjust user balance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BalanceAdjustInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+
+  /admin/users/{id}/block:
+    post:
+      operationId: blockUser
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /admin/users/{id}/unblock:
+    post:
+      operationId: unblockUser
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /admin/users/{id}/reset-password:
+    post:
+      operationId: adminResetPassword
+      tags: [admin]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminPasswordReset"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+
+  /admin/deposits:
+    get:
+      operationId: getAdminDeposits
+      tags: [admin]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositList"
+
+  /admin/withdrawals:
+    get:
+      operationId: getAdminWithdrawals
+      tags: [admin]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WithdrawalList"
+
+  /admin/bets:
+    get:
+      operationId: getAdminBets
+      tags: [admin]
+      parameters:
+        - name: userId
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BetList"
+
+  /admin/bets/{id}/settle:
+    post:
+      operationId: adminSettleBet
+      tags: [admin]
+      summary: Manually settle a single bet (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualSettleInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Bet"
+
+  /admin/payment-info:
+    get:
+      operationId: getAdminPaymentInfo
+      tags: [admin]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentInfo"
+    put:
+      operationId: updateAdminPaymentInfo
+      tags: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentInfoInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentInfo"
+
+  /admin/betting-settings:
+    get:
+      operationId: getAdminBettingSettings
+      tags: [admin]
+      summary: Get betting risk settings
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BettingSettings"
+    put:
+      operationId: updateAdminBettingSettings
+      tags: [admin]
+      summary: Update betting risk settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BettingSettingsInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BettingSettings"
+
+  /support/admin/tickets:
+    get:
+      operationId: getAdminSupportTickets
+      tags: [admin, support]
+      summary: List support tickets
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SupportTicket"
+
+  /support/admin/tickets/{id}:
+    patch:
+      operationId: updateAdminSupportTicket
+      tags: [admin, support]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSupportTicketUpdate"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportTicket"
+
+  /admin/pending-selections:
+    get:
+      operationId: getAdminPendingSelections
+      tags: [admin]
+      summary: Selections of settled events waiting for a manual decision
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingSelectionList"
+
+  /admin/audit-log:
+    get:
+      operationId: getAuditLog
+      tags: [admin]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+
+  # ─── REPORTS ───────────────────────────────────────────
+  /reports/summary:
+    get:
+      operationId: getReportSummary
+      tags: [reports]
+      parameters:
+        - name: period
+          in: query
+          schema: { type: string, enum: [daily, monthly, yearly], default: daily }
+        - name: date
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportSummary"
+
+  /reports/users:
+    get:
+      operationId: getReportUsers
+      tags: [reports]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserReport"
+
+  /reports/finances:
+    get:
+      operationId: getReportFinances
+      tags: [reports]
+      parameters:
+        - name: period
+          in: query
+          schema: { type: string, enum: [daily, monthly, yearly], default: monthly }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FinancePeriod"
+
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status: { type: string }
+      required: [status]
+
+    MessageResponse:
+      type: object
+      properties:
+        message: { type: string }
+      required: [message]
+
+    # ─── AUTH ───────────────────────────────────────────
+    RegisterInput:
+      type: object
+      required: [name, username, email, phone, password, acceptTerms]
+      properties:
+        name: { type: string, minLength: 2 }
+        username: { type: string, minLength: 3 }
+        email: { type: string, format: email }
+        phone: { type: string }
+        password: { type: string, minLength: 8 }
+        acceptTerms: { type: boolean, description: "Confirma mayoría de edad y aceptación de términos y privacidad. Debe ser true." }
+
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string }
+        password: { type: string }
+
+    RefreshInput:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+
+    ForgotPasswordInput:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+
+    ResetPasswordInput:
+      type: object
+      required: [token, password]
+      properties:
+        token: { type: string }
+        password: { type: string, minLength: 6 }
+
+    ChangePasswordInput:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, minLength: 6 }
+
+    AuthResponse:
+      type: object
+      required: [accessToken, refreshToken, user]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        user:
+          $ref: "#/components/schemas/User"
+
+    LoginResult:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        user:
+          $ref: "#/components/schemas/User"
+        twoFactorRequired: { type: boolean }
+        tempToken: { type: string }
+
+    TwoFactorStatus:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+
+    TwoFactorSetupResponse:
+      type: object
+      required: [secret, otpauthUrl]
+      properties:
+        secret: { type: string }
+        otpauthUrl: { type: string }
+
+    TwoFactorCodeInput:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, minLength: 6, maxLength: 6 }
+
+    TwoFactorVerifyInput:
+      type: object
+      required: [tempToken, code]
+      properties:
+        tempToken: { type: string }
+        code: { type: string, minLength: 6 }
+
+    TwoFactorDisableInput:
+      type: object
+      required: [password, code]
+      properties:
+        password: { type: string }
+        code: { type: string, minLength: 6 }
+
+    TwoFactorRecoveryResponse:
+      type: object
+      required: [enabled, recoveryCodes]
+      properties:
+        enabled: { type: boolean }
+        recoveryCodes:
+          type: array
+          items: { type: string }
+
+    # ─── USERS ──────────────────────────────────────────
+    User:
+      type: object
+      required: [id, name, username, email, phone, role, status, balance, retainedBalance, createdAt]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        username: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        role: { type: string, enum: [user, admin] }
+        status: { type: string, enum: [active, blocked] }
+        balance: { type: number }
+        retainedBalance: { type: number }
+        emailVerified: { type: boolean, description: "false hasta que el usuario confirma su correo." }
+        createdAt: { type: string }
+
+    VerifyEmailInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+
+    ChangeEmailInput:
+      type: object
+      required: [newEmail, password]
+      properties:
+        newEmail: { type: string, format: email }
+        password: { type: string }
+
+    UserUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        phone: { type: string }
+
+    # ─── WALLET ─────────────────────────────────────────
+    Wallet:
+      type: object
+      required: [userId, balance, retainedBalance, totalDeposited, totalWithdrawn, totalWon, totalLost, paymentBalances]
+      properties:
+        userId: { type: integer }
+        balance: { type: number }
+        retainedBalance: { type: number }
+        totalDeposited: { type: number }
+        totalWithdrawn: { type: number }
+        totalWon: { type: number }
+        totalLost: { type: number }
+        paymentBalances:
+          type: array
+          items:
+            $ref: "#/components/schemas/PaymentBalance"
+
+    PaymentBalance:
+      type: object
+      required: [method, availableBalance, retainedBalance]
+      properties:
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+        availableBalance: { type: number }
+        retainedBalance: { type: number }
+
+    Transaction:
+      type: object
+      required: [id, userId, type, amount, description, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        type: { type: string, enum: [deposit, withdrawal, bet, win, refund, adjustment] }
+        amount: { type: number }
+        description: { type: string }
+        createdAt: { type: string }
+
+    TransactionList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Transaction"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    # ─── SPORTS ─────────────────────────────────────────
+    Sport:
+      type: object
+      required: [id, name, slug, icon, isActive]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        slug: { type: string }
+        icon: { type: string }
+        isActive: { type: boolean }
+
+    SportInput:
+      type: object
+      required: [name, slug, icon]
+      properties:
+        name: { type: string }
+        slug: { type: string }
+        icon: { type: string }
+        isActive: { type: boolean }
+
+    SportUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        icon: { type: string }
+        isActive: { type: boolean }
+
+    League:
+      type: object
+      required: [id, name, sportId, country, isActive]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        sportId: { type: integer }
+        country: { type: string }
+        logoUrl: { type: ["string", "null"] }
+        isActive: { type: boolean }
+        sport:
+          $ref: "#/components/schemas/Sport"
+
+    LeagueInput:
+      type: object
+      required: [name, sportId, country]
+      properties:
+        name: { type: string }
+        sportId: { type: integer }
+        country: { type: string }
+        logoUrl: { type: string }
+
+    LeagueUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        country: { type: string }
+        logoUrl: { type: string }
+        isActive: { type: boolean }
+
+    Team:
+      type: object
+      required: [id, name, sportId, country, isActive]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        sportId: { type: integer }
+        leagueId: { type: ["integer", "null"] }
+        country: { type: string }
+        logoUrl: { type: ["string", "null"] }
+        isActive: { type: boolean }
+
+    TeamInput:
+      type: object
+      required: [name, sportId, country]
+      properties:
+        name: { type: string }
+        sportId: { type: integer }
+        leagueId: { type: integer }
+        country: { type: string }
+        logoUrl: { type: string }
+
+    TeamUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        leagueId: { type: integer }
+        logoUrl: { type: string }
+        isActive: { type: boolean }
+
+    # ─── EVENTS ─────────────────────────────────────────
+    Event:
+      type: object
+      required: [id, sportId, leagueId, homeTeamId, awayTeamId, startTime, status, isFeatured]
+      properties:
+        id: { type: integer }
+        sportId: { type: integer }
+        leagueId: { type: integer }
+        homeTeamId: { type: integer }
+        awayTeamId: { type: integer }
+        startTime: { type: string }
+        status: { type: string, enum: [upcoming, live, finished, cancelled, suspended] }
+        homeScore: { type: ["integer", "null"] }
+        awayScore: { type: ["integer", "null"] }
+        isFeatured: { type: boolean }
+        sport:
+          $ref: "#/components/schemas/Sport"
+        league:
+          $ref: "#/components/schemas/League"
+        homeTeam:
+          $ref: "#/components/schemas/Team"
+        awayTeam:
+          $ref: "#/components/schemas/Team"
+
+    EventDetail:
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            markets:
+              type: array
+              items:
+                $ref: "#/components/schemas/Market"
+
+    EventList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    EventInput:
+      type: object
+      required: [sportId, leagueId, homeTeamId, awayTeamId, startTime]
+      properties:
+        sportId: { type: integer }
+        leagueId: { type: integer }
+        homeTeamId: { type: integer }
+        awayTeamId: { type: integer }
+        startTime: { type: string }
+        isFeatured: { type: boolean }
+
+    EventUpdate:
+      type: object
+      properties:
+        startTime: { type: string }
+        status: { type: string, enum: [upcoming, live, finished, cancelled, suspended] }
+        homeScore: { type: integer }
+        awayScore: { type: integer }
+        isFeatured: { type: boolean }
+
+    SettleEventInput:
+      type: object
+      required: [homeScore, awayScore]
+      properties:
+        homeScore: { type: integer }
+        awayScore: { type: integer }
+        notes: { type: string }
+
+    # ─── MARKETS & ODDS ─────────────────────────────────
+    Odds:
+      type: object
+      required: [id, marketId, label, value, isActive]
+      properties:
+        id: { type: integer }
+        marketId: { type: integer }
+        label: { type: string }
+        value: { type: number }
+        isActive: { type: boolean }
+
+    Market:
+      type: object
+      required: [id, eventId, type, name, isActive]
+      properties:
+        id: { type: integer }
+        eventId: { type: integer }
+        type: { type: string }
+        name: { type: string }
+        isActive: { type: boolean }
+        isLocked: { type: boolean }
+        odds:
+          type: array
+          items:
+            $ref: "#/components/schemas/Odds"
+
+    MarketInput:
+      type: object
+      required: [eventId, type, name, odds]
+      properties:
+        eventId: { type: integer }
+        type: { type: string }
+        name: { type: string }
+        odds:
+          type: array
+          items:
+            type: object
+            required: [label, value]
+            properties:
+              label: { type: string }
+              value: { type: number }
+
+    MarketUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        isActive: { type: boolean }
+        isLocked: { type: boolean }
+
+    OddsUpdate:
+      type: object
+      required: [value]
+      properties:
+        value: { type: number }
+        isActive: { type: boolean }
+
+    # ─── BETS ───────────────────────────────────────────
+    BetSelection:
+      type: object
+      required: [oddsId, eventId, marketId, oddsValue]
+      properties:
+        oddsId: { type: integer }
+        eventId: { type: integer }
+        marketId: { type: integer }
+        oddsValue: { type: number }
+
+    BetSelectionDetail:
+      type: object
+      required: [id, oddsId, oddsLabel, oddsValue, marketName, eventName, status]
+      properties:
+        id: { type: integer }
+        oddsId: { type: integer }
+        oddsLabel: { type: string }
+        oddsValue: { type: number }
+        marketName: { type: string }
+        eventName: { type: string }
+        status: { type: string, enum: [pending, won, lost, cancelled] }
+
+    BetInput:
+      type: object
+      required: [type, amount, selections]
+      properties:
+        type: { type: string, enum: [single, combined, multiple, system] }
+        amount: { type: number, minimum: 1 }
+        selections:
+          type: array
+          items:
+            $ref: "#/components/schemas/BetSelection"
+
+    Bet:
+      type: object
+      required: [id, userId, type, amount, potentialWin, totalOdds, status, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        type: { type: string, enum: [single, combined, multiple, system] }
+        amount: { type: number }
+        potentialWin: { type: number }
+        totalOdds: { type: number }
+        status: { type: string, enum: [pending, won, lost, cancelled, cashed_out] }
+        actualWin: { type: ["number", "null"] }
+        createdAt: { type: string }
+        settledAt: { type: ["string", "null"] }
+
+    BetDetail:
+      allOf:
+        - $ref: "#/components/schemas/Bet"
+        - type: object
+          properties:
+            selections:
+              type: array
+              items:
+                $ref: "#/components/schemas/BetSelectionDetail"
+
+    BetList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Bet"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    BetStats:
+      type: object
+      required: [totalBets, totalWon, totalLost, totalPending, totalAmountBet, totalAmountWon]
+      properties:
+        totalBets: { type: integer }
+        totalWon: { type: integer }
+        totalLost: { type: integer }
+        totalPending: { type: integer }
+        totalAmountBet: { type: number }
+        totalAmountWon: { type: number }
+        winRate: { type: number }
+
+    Favorite:
+      type: object
+      required: [id, userId, eventId, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        eventId: { type: integer }
+        createdAt: { type: string }
+
+    FavoriteInput:
+      type: object
+      required: [eventId]
+      properties:
+        eventId: { type: integer }
+
+    ResponsibleSettings:
+      type: object
+      required: [dailyBetLimit, weeklyBetLimit, monthlyBetLimit, selfExcludedUntil]
+      properties:
+        dailyBetLimit: { type: ["number", "null"] }
+        weeklyBetLimit: { type: ["number", "null"] }
+        monthlyBetLimit: { type: ["number", "null"] }
+        selfExcludedUntil: { type: ["string", "null"] }
+
+    ResponsibleSettingsInput:
+      type: object
+      properties:
+        dailyBetLimit: { type: ["number", "null"], minimum: 1 }
+        weeklyBetLimit: { type: ["number", "null"], minimum: 1 }
+        monthlyBetLimit: { type: ["number", "null"], minimum: 1 }
+        selfExcludedUntil: { type: ["string", "null"] }
+
+    ManualSettleInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [won, lost, cancelled] }
+        notes: { type: string }
+
+    # ─── DEPOSITS ───────────────────────────────────────
+    DepositInput:
+      type: object
+      required: [amount, method]
+      properties:
+        amount: { type: number, minimum: 1 }
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+        fromPhone: { type: string }
+        reference: { type: string }
+        txHash: { type: string }
+        proofImageUrl: { type: string }
+        notes: { type: string }
+
+    DepositReview:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [approved, rejected, more_info] }
+        adminNotes: { type: string }
+
+    Deposit:
+      type: object
+      required: [id, userId, amount, method, status, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        amount: { type: number }
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+        fromPhone: { type: ["string", "null"] }
+        reference: { type: ["string", "null"] }
+        txHash: { type: ["string", "null"] }
+        proofImageUrl: { type: ["string", "null"] }
+        hasProof: { type: boolean, description: "Los listados no incluyen la imagen; se pide con GET /deposits/{id}." }
+        notes: { type: ["string", "null"] }
+        status: { type: string, enum: [pending, approved, rejected, more_info] }
+        adminNotes: { type: ["string", "null"] }
+        reviewedAt: { type: ["string", "null"] }
+        createdAt: { type: string }
+        user:
+          $ref: "#/components/schemas/User"
+
+    DepositList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Deposit"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    PaymentInfo:
+      type: object
+      properties:
+        transfermovil:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            cardNumber: { type: string }
+            holderName: { type: string }
+            bank: { type: string }
+            instructions: { type: string }
+        enzona:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            accountNumber: { type: string }
+            holderName: { type: string }
+            instructions: { type: string }
+        saldoMovil:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            phone: { type: string }
+            holderName: { type: string }
+            carrier: { type: string }
+            instructions: { type: string }
+        crypto:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            btcAddress: { type: string }
+            usdtTrc20: { type: string }
+            usdtErc20: { type: string }
+            instructions: { type: string }
+
+    PaymentInfoInput:
+      type: object
+      properties:
+        transfermovil:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            cardNumber: { type: string }
+            holderName: { type: string }
+            bank: { type: string }
+            instructions: { type: string }
+        enzona:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            accountNumber: { type: string }
+            holderName: { type: string }
+            instructions: { type: string }
+        saldoMovil:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            phone: { type: string }
+            holderName: { type: string }
+            carrier: { type: string }
+            instructions: { type: string }
+        crypto:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            btcAddress: { type: string }
+            usdtTrc20: { type: string }
+            usdtErc20: { type: string }
+            instructions: { type: string }
+
+    # ─── WITHDRAWALS ────────────────────────────────────
+    WithdrawalInput:
+      type: object
+      required: [amount, method, toPhone, holderName]
+      properties:
+        amount: { type: number, minimum: 1 }
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+        toPhone: { type: string }
+        holderName: { type: string }
+        notes: { type: string }
+
+    WithdrawalReview:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [completed, rejected] }
+        adminNotes: { type: string }
+
+    Withdrawal:
+      type: object
+      required: [id, userId, amount, method, toPhone, holderName, status, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        amount: { type: number }
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+        toPhone: { type: string }
+        holderName: { type: string }
+        notes: { type: ["string", "null"] }
+        status: { type: string, enum: [pending, completed, rejected] }
+        adminNotes: { type: ["string", "null"] }
+        reviewedAt: { type: ["string", "null"] }
+        createdAt: { type: string }
+        user:
+          $ref: "#/components/schemas/User"
+
+    WithdrawalList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Withdrawal"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    # ─── NOTIFICATIONS ──────────────────────────────────
+    Notification:
+      type: object
+      required: [id, userId, type, title, message, isRead, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        type: { type: string, enum: [deposit, withdrawal, bet, system] }
+        title: { type: string }
+        message: { type: string }
+        isRead: { type: boolean }
+        createdAt: { type: string }
+
+    SupportTicket:
+      type: object
+      required: [id, userId, subject, category, status, priority, createdAt, updatedAt]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        subject: { type: string }
+        category: { type: string }
+        status: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        assignedTo: { type: ["integer", "null"] }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        user:
+          $ref: "#/components/schemas/User"
+
+    SupportMessage:
+      type: object
+      required: [id, ticketId, senderId, message, createdAt]
+      properties:
+        id: { type: integer }
+        ticketId: { type: integer }
+        senderId: { type: integer }
+        message: { type: string }
+        createdAt: { type: string }
+
+    SupportTicketDetail:
+      allOf:
+        - $ref: "#/components/schemas/SupportTicket"
+        - type: object
+          required: [messages]
+          properties:
+            messages:
+              type: array
+              items:
+                $ref: "#/components/schemas/SupportMessage"
+
+    SupportTicketInput:
+      type: object
+      required: [subject, category, message]
+      properties:
+        subject: { type: string, minLength: 4 }
+        category: { type: string }
+        message: { type: string, minLength: 5 }
+
+    SupportMessageInput:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string, minLength: 1 }
+
+    AdminSupportTicketUpdate:
+      type: object
+      properties:
+        status: { type: string, enum: [open, in_progress, waiting_user, resolved, closed] }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        assignedTo: { type: ["integer", "null"] }
+        message: { type: string }
+
+    BettingSettings:
+      type: object
+      required: [minStake, maxStake, maxPayout, acceptOddsChanges]
+      properties:
+        minStake: { type: number }
+        maxStake: { type: number }
+        maxPayout: { type: number }
+        acceptOddsChanges: { type: boolean }
+        maxEventExposure: { type: number, description: "Ganancia potencial pendiente máxima por evento. 0 = sin límite." }
+
+    BettingSettingsInput:
+      type: object
+      properties:
+        minStake: { type: number, minimum: 0 }
+        maxStake: { type: number, minimum: 0 }
+        maxPayout: { type: number, minimum: 0 }
+        acceptOddsChanges: { type: boolean }
+        maxEventExposure: { type: number, minimum: 0 }
+
+    ChangePasswordResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        accessToken: { type: string }
+        refreshToken: { type: string }
+
+    PendingSelection:
+      type: object
+      required: [id, betId, eventName, marketName, oddsLabel, oddsValue, stake, betType]
+      properties:
+        id: { type: integer }
+        betId: { type: integer }
+        eventName: { type: string }
+        marketName: { type: string }
+        oddsLabel: { type: string }
+        oddsValue: { type: number }
+        homeScore: { type: [integer, "null"] }
+        awayScore: { type: [integer, "null"] }
+        stake: { type: number }
+        betType: { type: string }
+
+    PendingSelectionList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PendingSelection"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    SettleEventResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        pendingManualSelections:
+          type: array
+          items:
+            type: object
+            required: [selectionId, betId, marketName, label]
+            properties:
+              selectionId: { type: integer }
+              betId: { type: integer }
+              marketName: { type: string }
+              label: { type: string }
+
+    ResolveSelectionInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [won, lost, cancelled] }
+        notes: { type: string }
+
+    OddsChangedError:
+      type: object
+      required: [error, code, changes]
+      properties:
+        error: { type: string }
+        code: { type: string, enum: [ODDS_CHANGED] }
+        changes:
+          type: array
+          items:
+            type: object
+            required: [oddsId, previous, current]
+            properties:
+              oddsId: { type: integer }
+              previous: { type: number }
+              current: { type: number }
+
+    MarkReadInput:
+      type: object
+      properties:
+        ids:
+          type: array
+          items: { type: integer }
+        all: { type: boolean }
+
+    # ─── ADMIN ──────────────────────────────────────────
+    AdminDashboard:
+      type: object
+      required: [totalUsers, activeUsers, blockedUsers, totalDeposits, totalWithdrawals, pendingDeposits, pendingWithdrawals, totalBets, pendingBets, platformProfit, todayDeposits, todayWithdrawals, recentActivity]
+      properties:
+        totalUsers: { type: integer }
+        activeUsers: { type: integer }
+        blockedUsers: { type: integer }
+        totalDeposits: { type: number }
+        totalWithdrawals: { type: number }
+        pendingDeposits: { type: integer }
+        pendingWithdrawals: { type: integer }
+        totalBets: { type: integer }
+        pendingBets: { type: integer }
+        platformProfit: { type: number }
+        todayDeposits: { type: number }
+        todayWithdrawals: { type: number }
+        recentActivity:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+
+    AdminUserList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    AdminUserDetail:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          properties:
+            wallet:
+              $ref: "#/components/schemas/Wallet"
+            recentBets:
+              type: array
+              items:
+                $ref: "#/components/schemas/Bet"
+            recentDeposits:
+              type: array
+              items:
+                $ref: "#/components/schemas/Deposit"
+            recentWithdrawals:
+              type: array
+              items:
+                $ref: "#/components/schemas/Withdrawal"
+
+    AdminUserCreate:
+      type: object
+      required: [name, username, email, phone, password, role]
+      properties:
+        name: { type: string }
+        username: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        password: { type: string }
+        role: { type: string, enum: [user, admin] }
+
+    AdminUserUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        phone: { type: string }
+        role: { type: string, enum: [user, admin] }
+        status: { type: string, enum: [active, blocked] }
+
+    AdminPasswordReset:
+      type: object
+      required: [newPassword]
+      properties:
+        newPassword: { type: string, minLength: 6 }
+
+    BalanceAdjustInput:
+      type: object
+      required: [amount, type, reason, method]
+      properties:
+        amount: { type: number }
+        type: { type: string, enum: [add, subtract] }
+        reason: { type: string }
+        method: { type: string, enum: [transfermovil, enzona, saldo_movil, crypto] }
+
+    AuditEntry:
+      type: object
+      required: [id, action, entityType, performedBy, createdAt]
+      properties:
+        id: { type: integer }
+        action: { type: string }
+        entityType: { type: string }
+        entityId: { type: ["integer", "null"] }
+        performedBy: { type: integer }
+        details: { type: string }
+        createdAt: { type: string }
+
+    AuditLogList:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    # ─── REPORTS ────────────────────────────────────────
+    ReportSummary:
+      type: object
+      required: [period, date, totalDeposits, totalWithdrawals, totalBets, totalBetAmount, platformProfit, newUsers]
+      properties:
+        period: { type: string }
+        date: { type: string }
+        totalDeposits: { type: number }
+        totalWithdrawals: { type: number }
+        totalBets: { type: integer }
+        totalBetAmount: { type: number }
+        totalWinPaid: { type: number }
+        platformProfit: { type: number }
+        newUsers: { type: integer }
+
+    UserReport:
+      type: object
+      required: [totalRegistered, activeToday, activeThisWeek, activeThisMonth, blocked]
+      properties:
+        totalRegistered: { type: integer }
+        activeToday: { type: integer }
+        activeThisWeek: { type: integer }
+        activeThisMonth: { type: integer }
+        blocked: { type: integer }
+
+    FinancePeriod:
+      type: object
+      required: [label, deposits, withdrawals, bets, profit]
+      properties:
+        label: { type: string }
+        deposits: { type: number }
+        withdrawals: { type: number }
+        bets: { type: number }
+        profit: { type: number }

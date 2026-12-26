@@ -1,0 +1,71 @@
+import { Link, useLocation } from "wouter";
+import Navbar from "@/components/navbar";
+import BetSlip from "@/components/betslip";
+import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+const NAV = [
+  { label: "Dashboard", href: "/admin", icon: Home },
+  { label: "Usuarios", href: "/admin/users", icon: Users },
+  { label: "Eventos", href: "/admin/events", icon: Activity },
+  { label: "Deportes", href: "/admin/sports", icon: Activity },
+  { label: "Apuestas", href: "/admin/bets", icon: TrendingUp },
+  { label: "Resolver", href: "/admin/manual-resolution", icon: ClipboardCheck },
+  { label: "Depositos", href: "/admin/deposits", icon: ArrowDownLeft },
+  { label: "Retiros", href: "/admin/withdrawals", icon: ArrowUpRight },
+  { label: "Reportes", href: "/admin/reports", icon: BarChart2 },
+  { label: "Pagos", href: "/admin/payment-settings", icon: Settings },
+  { label: "Auditoria", href: "/admin/audit", icon: FileText },
+  { label: "Controles", href: "/admin/betting-settings", icon: SlidersHorizontal },
+  { label: "Soporte", href: "/admin/support", icon: Headset },
+  { label: "Seguridad", href: "/admin/security", icon: LockKeyhole },
+];
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const [location] = useLocation();
+
+  return (
+    <div className="min-h-screen bg-background">
+      <Navbar />
+      <div className="flex">
+        {/* Sidebar */}
+        <aside className="hidden lg:flex w-52 flex-shrink-0 flex-col border-r border-border min-h-[calc(100vh-56px)] p-3 sticky top-14">
+          <div className="flex items-center gap-2 mb-4 px-2">
+            <Shield className="w-4 h-4 text-primary" />
+            <span className="text-xs font-bold text-primary uppercase tracking-wider">Administracion</span>
+          </div>
+          <nav className="space-y-0.5">
+            {NAV.map(item => {
+              const Icon = item.icon;
+              const isActive = location === item.href;
+              return (
+                <Link key={item.href} href={item.href}>
+                  <span className={cn("flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors", isActive ? "bg-primary/10 text-primary font-semibold" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}>
+                    <Icon className="w-4 h-4 flex-shrink-0" />
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Main content */}
+        <main className="flex-1 p-4 lg:p-6 min-w-0">
+          {/* Mobile nav */}
+          <div className="lg:hidden overflow-x-auto pb-3 mb-4 flex gap-2">
+            {NAV.map(item => (
+              <Link key={item.href} href={item.href}>
+                <span className={cn("flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap", location === item.href ? "bg-primary text-primary-foreground" : "bg-card border border-border text-muted-foreground")}>
+                  {item.label}
+                </span>
+              </Link>
+            ))}
+          </div>
+          {children}
+        </main>
+      </div>
+      <BetSlip />
+    </div>
+  );
+}

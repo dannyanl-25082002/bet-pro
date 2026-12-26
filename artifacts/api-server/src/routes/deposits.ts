@@ -1,0 +1,159 @@
+import { Router } from "express";
+import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable } from "@workspace/db";
+import { and, eq, ne, desc, sql, inArray, getTableColumns } from "drizzle-orm";
+import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { createNotification } from "../lib/notifications";
+import { logAudit } from "../lib/audit";
+import { getPaymentBalances } from "../lib/funds";
+import { parseDepositInput } from "../lib/deposit-validation";
+import { validateIdParam } from "../lib/input";
+
+const router = Router();
+router.param("id", validateIdParam);
+
+function envNumber(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+const DEPOSIT_LIMITS = { min: envNumber("MIN_DEPOSIT", 1), max: envNumber("MAX_DEPOSIT", 1_000_000) };
+const MAX_PENDING_DEPOSITS = 5;
+
+function isUniqueViolation(err: unknown): boolean {
+  const code = (err as { code?: string; cause?: { code?: string } } | null);
+  return code?.code === "23505" || code?.cause?.code === "23505";
+}
+
+async function getUserDeposit(deposit: typeof depositsTable.$inferSelect) {
+  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, deposit.userId)).limit(1);
+  return {
+    ...deposit,
+    amount: parseFloat(deposit.amount),
+    user: user ? { id: user.id, name: user.name, username: user.username, email: user.email, phone: user.phone, role: user.role, status: user.status, balance: parseFloat(user.balance), retainedBalance: parseFloat(user.retainedBalance), createdAt: user.createdAt } : null,
+  };
+}
+
+// GET /api/deposits
+router.get("/", requireAuth, async (req, res) => {
+  try {
+    const { status } = req.query;
+    const pageNum = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
+    const filters = [eq(depositsTable.userId, req.userId!)];
+    if (typeof status === "string" && status) {
+      if (!["pending", "approved", "rejected", "more_info"].includes(status)) return res.status(400).json({ error: "Estado no válido" });
+      filters.push(eq(depositsTable.status, status as typeof depositsTable.$inferSelect.status));
+    }
+    const where = and(...filters);
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(depositsTable).where(where);
+    // El comprobante (imagen en base64) no viaja en los listados: se pide con GET /deposits/:id.
+    const { proofImageUrl: _proof, ...listColumns } = getTableColumns(depositsTable);
+    const rows = await db.select({ ...listColumns, hasProof: sql<boolean>`${depositsTable.proofImageUrl} IS NOT NULL` }).from(depositsTable).where(where)
+      .orderBy(desc(depositsTable.createdAt)).limit(limitNum).offset((pageNum - 1) * limitNum);
+    return res.json({ data: rows.map(d => ({ ...d, amount: parseFloat(d.amount) })), total: count, page: pageNum, limit: limitNum });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/deposits
+router.post("/", requireAuth, async (req, res) => {
+  try {
+    const parsed = parseDepositInput(req.body, DEPOSIT_LIMITS);
+    if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+    const { amount, method, fromPhone, reference, txHash, proofImageUrl, notes } = parsed.value;
+
+    const [{ count: pendingCount }] = await db.select({ count: sql<number>`count(*)::int` }).from(depositsTable)
+      .where(and(eq(depositsTable.userId, req.userId!), eq(depositsTable.status, "pending")));
+    if (pendingCount >= MAX_PENDING_DEPOSITS) {
+      return res.status(429).json({ error: "Tienes demasiados depósitos pendientes. Espera a que se revisen antes de enviar otro." });
+    }
+
+    // Una misma referencia (por método) o hash solo puede usarse en un depósito que no haya sido rechazado.
+    const duplicateFilter = reference
+      ? and(eq(depositsTable.method, method), eq(depositsTable.reference, reference), ne(depositsTable.status, "rejected"))
+      : and(eq(depositsTable.txHash, txHash!), ne(depositsTable.status, "rejected"));
+    const [duplicate] = await db.select({ id: depositsTable.id }).from(depositsTable).where(duplicateFilter).limit(1);
+    if (duplicate) return res.status(409).json({ error: "Esta referencia o transacción ya fue registrada en otro depósito" });
+
+    const [deposit] = await db.insert(depositsTable).values({
+      userId: req.userId!,
+      amount: amount.toFixed(2),
+      method,
+      fromPhone,
+      reference,
+      txHash,
+      proofImageUrl,
+      notes,
+    }).returning();
+    await createNotification({ userId: req.userId!, type: "deposit", title: "Depósito enviado", message: `Tu solicitud de depósito de $${amount} está siendo revisada.` });
+    return res.status(201).json({ ...deposit, amount: parseFloat(deposit.amount), user: null });
+  } catch (err) {
+    if (isUniqueViolation(err)) return res.status(409).json({ error: "Esta referencia o transacción ya fue registrada en otro depósito" });
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// GET /api/deposits/:id
+router.get("/:id", requireAuth, async (req, res) => {
+  try {
+    const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, parseInt(req.params.id as string))).limit(1);
+    if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
+    if (deposit.userId !== req.userId && req.userRole !== "admin") return res.status(403).json({ error: "Acceso denegado" });
+    return res.json(await getUserDeposit(deposit));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/deposits/:id/review
+router.post("/:id/review", requireAdmin, async (req, res) => {
+  try {
+    const { action, adminNotes } = req.body;
+    if (!["approved", "rejected", "more_info"].includes(action)) return res.status(400).json({ error: "Acción inválida" });
+    const depositId = parseInt(req.params.id as string);
+    if (!Number.isInteger(depositId)) return res.status(400).json({ error: "ID de depósito no válido" });
+    const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, depositId)).limit(1);
+    if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
+    // "more_info" sigue abierto: tras pedir información el admin debe poder aprobar o rechazar.
+    if (deposit.status !== "pending" && deposit.status !== "more_info") return res.status(400).json({ error: "Depósito ya fue procesado" });
+    if (action === "approved") await getPaymentBalances(deposit.userId);
+
+    const reviewResult = await db.transaction(async (tx) => {
+      const [updatedDeposit] = await tx.update(depositsTable)
+        .set({ status: action, adminNotes, reviewedAt: new Date() })
+        .where(and(eq(depositsTable.id, deposit.id), inArray(depositsTable.status, ["pending", "more_info"])))
+        .returning();
+      if (!updatedDeposit) return null;
+      if (action === "approved") {
+        await tx.insert(userPaymentBalancesTable).values({ userId: deposit.userId, method: deposit.method }).onConflictDoNothing();
+        await tx.execute(sql`UPDATE user_payment_balances
+          SET available_balance = available_balance + ${deposit.amount}, updated_at = NOW()
+          WHERE user_id = ${deposit.userId} AND method = ${deposit.method}`);
+        await tx.execute(sql`UPDATE users SET balance = balance + ${deposit.amount} WHERE id = ${deposit.userId}`);
+        await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.amount, description: `Depósito #${deposit.id} aprobado` });
+      }
+      return updatedDeposit;
+    });
+    if (!reviewResult) return res.status(400).json({ error: "Depósito ya fue procesado" });
+    const updated = reviewResult;
+
+    if (action === "approved") {
+      await createNotification({ userId: deposit.userId, type: "deposit", title: "Depósito aprobado", message: `Tu depósito de $${parseFloat(deposit.amount)} ha sido acreditado a tu saldo.`, email: true });
+    } else if (action === "rejected") {
+      await createNotification({ userId: deposit.userId, type: "deposit", title: "Depósito rechazado", message: `Tu depósito de $${parseFloat(deposit.amount)} fue rechazado. ${adminNotes || ""}`, email: true });
+    } else {
+      await createNotification({ userId: deposit.userId, type: "deposit", title: "Información requerida", message: `Se necesita más información sobre tu depósito. ${adminNotes || ""}`, email: true });
+    }
+
+    await logAudit({ action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id, performedBy: req.userId!, details: adminNotes || "" });
+    return res.json(await getUserDeposit(updated));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+export default router;

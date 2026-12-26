@@ -1,0 +1,152 @@
+import { Router } from "express";
+import { db, marketsTable, oddsTable, eventsTable } from "@workspace/db";
+import { eq, inArray } from "drizzle-orm";
+import { requireAdmin } from "../middlewares/auth.middleware";
+import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
+import { describeDbError } from "../lib/db-errors";
+import type { Response } from "express";
+import { logAudit } from "../lib/audit";
+
+const router = Router();
+router.param("id", validateIdParam);
+
+const MARKET_TYPES = ["winner", "double_chance", "over_under", "handicap", "both_score", "exact_score", "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom"];
+
+function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
+  const described = describeDbError(err, operation);
+  if (!described) return false;
+  res.status(described.status).json({ error: described.error });
+  return true;
+}
+
+function formatMarket(market: typeof marketsTable.$inferSelect, odds: typeof oddsTable.$inferSelect[]) {
+  return { ...market, odds: odds.filter(o => o.marketId === market.id).map(o => ({ ...o, value: parseFloat(o.value) })) };
+}
+
+// GET /api/markets
+router.get("/", async (req, res) => {
+  try {
+    // Sin filtros se devuelven solo los mercados de los eventos abiertos (próximos y en vivo, hasta 200):
+    // antes se leían todos los mercados y todas las cuotas de la base en cada visita a la portada.
+    let eventIds: number[] | null = null;
+    if (req.query.eventId !== undefined) {
+      const id = parseId(req.query.eventId);
+      if (id === null) return res.status(400).json({ error: "eventId no válido" });
+      eventIds = [id];
+    } else if (typeof req.query.eventIds === "string" && req.query.eventIds) {
+      eventIds = req.query.eventIds.split(",").slice(0, 100).map(parseId).filter((id): id is number => id !== null);
+      if (eventIds.length === 0) return res.json([]);
+    }
+    const openEvents = db.select({ id: eventsTable.id }).from(eventsTable)
+      .where(inArray(eventsTable.status, ["upcoming", "live"])).orderBy(eventsTable.startTime).limit(200);
+    const markets = await db.select().from(marketsTable)
+      .where(eventIds ? inArray(marketsTable.eventId, eventIds) : inArray(marketsTable.eventId, openEvents));
+    const odds = markets.length > 0 ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id))) : [];
+    const oddsByMarket = new Map<number, typeof odds>();
+    for (const odd of odds) {
+      const list = oddsByMarket.get(odd.marketId);
+      if (list) list.push(odd); else oddsByMarket.set(odd.marketId, [odd]);
+    }
+    return res.json(markets.map(m => formatMarket(m, oddsByMarket.get(m.id) ?? [])));
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// POST /api/markets
+router.post("/", requireAdmin, async (req, res) => {
+  try {
+    const eventId = parseId(req.body?.eventId);
+    const name = cleanString(req.body?.name, 1, 100);
+    const type = req.body?.type;
+    if (!eventId || !name || typeof type !== "string" || !MARKET_TYPES.includes(type)) {
+      return res.status(400).json({ error: "eventId, type (válido) y name son requeridos" });
+    }
+    const oddsInput = req.body?.odds;
+    const parsedOdds: Array<{ label: string; value: number }> = [];
+    if (oddsInput !== undefined) {
+      if (!Array.isArray(oddsInput) || oddsInput.length > 50) return res.status(400).json({ error: "Las cuotas deben ser una lista de hasta 50 elementos" });
+      for (const item of oddsInput) {
+        const label = cleanString(item?.label, 1, 100);
+        const value = parseOdds(item?.value);
+        if (!label || value === null) return res.status(400).json({ error: "Cada cuota necesita una etiqueta y un valor entre 1.01 y 1000 (máximo 2 decimales)" });
+        parsedOdds.push({ label, value });
+      }
+    }
+    const result = await db.transaction(async (tx) => {
+      const [market] = await tx.insert(marketsTable).values({ eventId, type: type as typeof marketsTable.$inferInsert.type, name }).returning();
+      const oddsRows = [];
+      for (const odd of parsedOdds) {
+        const [row] = await tx.insert(oddsTable).values({ marketId: market.id, label: odd.label, value: odd.value.toFixed(2) }).returning();
+        oddsRows.push({ ...row, value: parseFloat(row.value) });
+      }
+      return { ...market, odds: oddsRows };
+    });
+    await logAudit({ action: "create_market", entityType: "market", entityId: result.id, performedBy: req.userId!, details: `Evento ${eventId}: ${name} (${result.odds.length} cuotas)` });
+    return res.status(201).json(result);
+  } catch (err) {
+    if (handleDbError(err, res)) return;
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// PATCH /api/markets/:id
+router.patch("/:id", requireAdmin, async (req, res) => {
+  try {
+    const marketId = parseId(req.params.id)!;
+    const { name, isActive, isLocked } = req.body ?? {};
+    const updates: Record<string, unknown> = {};
+    if (name !== undefined) {
+      const clean = cleanString(name, 1, 100);
+      if (!clean) return res.status(400).json({ error: "El nombre debe tener entre 1 y 100 caracteres" });
+      updates.name = clean;
+    }
+    for (const [key, value] of [["isActive", isActive], ["isLocked", isLocked]] as const) {
+      if (value === undefined) continue;
+      if (typeof value !== "boolean") return res.status(400).json({ error: `${key} debe ser verdadero o falso` });
+      updates[key] = value;
+    }
+    if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No hay cambios que aplicar" });
+    const [market] = await db.update(marketsTable).set(updates).where(eq(marketsTable.id, marketId)).returning();
+    if (!market) return res.status(404).json({ error: "Mercado no encontrado" });
+    await logAudit({ action: "update_market", entityType: "market", entityId: market.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+    const odds = await db.select().from(oddsTable).where(eq(oddsTable.marketId, market.id));
+    return res.json(formatMarket(market, odds));
+  } catch (err) {
+    if (handleDbError(err, res)) return;
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// PATCH /api/odds/:id
+router.patch("/odds/:id", requireAdmin, async (req, res) => {
+  try {
+    const oddsId = parseId(req.params.id)!;
+    const { value, isActive } = req.body ?? {};
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (value !== undefined) {
+      const parsed = parseOdds(value);
+      if (parsed === null) return res.status(400).json({ error: "La cuota debe estar entre 1.01 y 1000 (máximo 2 decimales)" });
+      updates.value = parsed.toFixed(2);
+    }
+    if (isActive !== undefined) {
+      if (typeof isActive !== "boolean") return res.status(400).json({ error: "isActive debe ser verdadero o falso" });
+      updates.isActive = isActive;
+    }
+    if (Object.keys(updates).length === 1) return res.status(400).json({ error: "No hay cambios que aplicar" });
+    const [before] = await db.select().from(oddsTable).where(eq(oddsTable.id, oddsId)).limit(1);
+    if (!before) return res.status(404).json({ error: "Cuota no encontrada" });
+    const [odd] = await db.update(oddsTable).set(updates).where(eq(oddsTable.id, oddsId)).returning();
+    await logAudit({ action: "update_odds", entityType: "odd", entityId: odd.id, performedBy: req.userId!, details: `${before.label}: ${before.value} → ${odd.value}${isActive !== undefined ? `, activa=${isActive}` : ""}` });
+    return res.json({ ...odd, value: parseFloat(odd.value) });
+  } catch (err) {
+    if (handleDbError(err, res)) return;
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+export default router;

@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "BetPro - Plataforma de Apuestas"
+version = "1.0.0"
+id = "artifacts/betpro"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 20799
+
+[services.development]
+run = "pnpm --filter @workspace/betpro run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/betpro", "run", "build" ]
+publicDir = "artifacts/betpro/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20799"
+BASE_PATH = "/"

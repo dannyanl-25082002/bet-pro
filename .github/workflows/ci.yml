@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Tipos, tests y compilación
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+      - name: Verificación estática (imports, nombres sin declarar y rutas)
+        run: node tools/check-static.cjs
+      - name: Tipos (TypeScript)
+        run: pnpm run typecheck
+      - name: Tests unitarios de la API
+        run: pnpm --filter @workspace/api-server run test
+      - name: Compilar API
+        run: pnpm --filter @workspace/api-server run build
+      - name: Compilar frontend
+        run: pnpm --filter @workspace/betpro run build
+        env:
+          PORT: "5173"
+          BASE_PATH: /
+
+  integration:
+    name: Flujo completo con Postgres real
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: betpro
+          POSTGRES_PASSWORD: betpro
+          POSTGRES_DB: betpro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U betpro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://betpro:betpro@localhost:5432/betpro
+      PORT: "3000"
+      NODE_ENV: test
+      CI_ADMIN_PASSWORD: CiAdmin12345x
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compilar API
+        run: pnpm --filter @workspace/api-server run build
+      - name: Arrancar la API (aplica las migraciones sobre una base vacía)
+        run: |
+          node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
+          curl -fsS http://localhost:3000/api/readyz
+      - name: Datos de ejemplo y administrador
+        run: pnpm --filter @workspace/scripts run seed
+        env:
+          SEED_ADMIN_EMAIL: admin@betpro.cu
+          SEED_ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
+      - name: Recorrido de punta a punta (registro, depósito, apuesta, liquidación, retiro)
+        run: pnpm --filter @workspace/scripts run smoke
+        env:
+          API_URL: http://localhost:3000
+          ADMIN_EMAIL: admin@betpro.cu
+          ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
+      - name: Log de la API
+        if: always()
+        run: cat api.log
+
+  init-sql:
+    name: Base creada con database_init.sql (reconocimiento de línea base)
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: betpro
+          POSTGRES_PASSWORD: betpro
+          POSTGRES_DB: betpro
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U betpro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://betpro:betpro@localhost:5432/betpro
+      PORT: "3000"
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @workspace/api-server run build
+      - name: Crear la base con el SQL de inicio
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database_init.sql
+      - name: Arrancar la API (debe reconocer la base y aplicar solo lo nuevo)
+        run: |
+          node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
+          curl -fsS http://localhost:3000/api/readyz
+          grep -q "Migraciones al día" api.log
+      - name: Log de la API
+        if: always()
+        run: cat api.log

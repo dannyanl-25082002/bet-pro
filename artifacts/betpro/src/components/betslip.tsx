@@ -1,0 +1,137 @@
+import { payoutFor } from "@/lib/odds";
+import { useState } from "react";
+import { useBetSlip } from "@/lib/betslip";
+import { useAuth } from "@/lib/auth";
+import { usePlaceBet } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getGetWalletQueryKey, getGetBetsQueryKey } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { X, Trash2, ChevronDown, ChevronUp, TrendingUp } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import { useLocation } from "wouter";
+
+export default function BetSlip() {
+  const { selections, removeSelection, updateOdds, clearSlip, isOpen, setIsOpen, totalOdds } = useBetSlip();
+  const { isAuthenticated } = useAuth();
+  const [stake, setStake] = useState("");
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const placeBet = usePlaceBet();
+
+  if (!isOpen || selections.length === 0) {
+    if (!isOpen) return null;
+    return (
+      <div className="fixed bottom-4 right-4 z-50 bg-card border border-border rounded-xl shadow-2xl p-4 w-72">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-semibold">Boleto de Apuesta</span>
+          <button onClick={() => setIsOpen(false)}><X className="w-4 h-4" /></button>
+        </div>
+        <p className="text-muted-foreground text-sm text-center py-4">Sin selecciones. Haz clic en una cuota para añadirla.</p>
+      </div>
+    );
+  }
+
+  const stakeNum = parseFloat(stake) || 0;
+  const potentialWin = payoutFor(stakeNum, totalOdds || 1);
+
+  const handlePlaceBet = async () => {
+    if (!isAuthenticated) {
+      navigate("/login");
+      return;
+    }
+    if (stakeNum <= 0) {
+      toast({ title: "Monto requerido", description: "Ingresa un monto para apostar", variant: "destructive" });
+      return;
+    }
+    try {
+      await placeBet.mutateAsync({
+        data: {
+          type: selections.length === 1 ? "single" : "combined",
+          amount: stakeNum,
+          selections: selections.map(s => ({
+            oddsId: s.oddsId,
+            eventId: s.eventId,
+            marketId: s.marketId,
+            oddsValue: s.oddsValue,
+          })),
+        },
+      });
+      queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetBetsQueryKey() });
+      clearSlip();
+      setIsOpen(false);
+      setStake("");
+      toast({ title: "Apuesta realizada", description: `Ganancia potencial: $${potentialWin.toFixed(2)}` });
+    } catch (err: any) {
+      // El servidor rechazó la apuesta porque las cuotas cambiaron: se actualiza el cupón y el usuario decide.
+      if (err?.status === 409 && err?.data?.code === "ODDS_CHANGED" && Array.isArray(err.data.changes)) {
+        updateOdds(err.data.changes);
+        toast({ title: "Las cuotas cambiaron", description: "Revisamos tu cupón con las cuotas actuales. Confirma de nuevo si sigues de acuerdo.", variant: "destructive" });
+        return;
+      }
+      toast({ title: "Error", description: err?.data?.error || "No se pudo realizar la apuesta", variant: "destructive" });
+    }
+  };
+
+  return (
+    <div className="fixed bottom-4 right-4 z-50 bg-card border border-border rounded-xl shadow-2xl w-80">
+      {/* Header */}
+      <div className="flex items-center justify-between p-3 border-b border-border">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="w-4 h-4 text-primary" />
+          <span className="text-sm font-semibold">Boleto ({selections.length})</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button onClick={clearSlip} title="Limpiar"><Trash2 className="w-4 h-4 text-muted-foreground hover:text-destructive" /></button>
+          <button onClick={() => setIsOpen(false)}><X className="w-4 h-4 text-muted-foreground hover:text-foreground" /></button>
+        </div>
+      </div>
+
+      {/* Selections */}
+      <div className="max-h-64 overflow-y-auto">
+        {selections.map((sel: any) => (
+          <div key={sel.oddsId} className="p-3 border-b border-border/50 flex items-start gap-2">
+            <div className="flex-1 min-w-0">
+              <p className="text-xs text-muted-foreground truncate">{sel.eventName}</p>
+              <p className="text-xs font-medium truncate">{sel.marketName}</p>
+              <p className="text-xs text-primary font-semibold">{sel.oddsLabel}</p>
+            </div>
+            <div className="text-right flex-shrink-0">
+              <p className="text-sm font-bold text-primary">{Number(sel.oddsValue).toFixed(2)}</p>
+              <button onClick={() => removeSelection(sel.oddsId)}><X className="w-3 h-3 text-muted-foreground hover:text-destructive mt-0.5" /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Footer */}
+      <div className="p-3 space-y-3">
+        {selections.length > 1 && (
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">Cuota total</span>
+            <span className="font-bold text-primary">{totalOdds.toFixed(2)}</span>
+          </div>
+        )}
+        <Input
+          type="number"
+          placeholder="Monto a apostar (CUP)"
+          value={stake}
+          onChange={e => setStake(e.target.value)}
+          className="h-8 text-sm"
+          min="1"
+        />
+        {stakeNum > 0 && (
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">Ganancia potencial</span>
+            <span className="font-bold text-primary">${potentialWin.toFixed(2)}</span>
+          </div>
+        )}
+        <Button className="w-full h-8 text-sm" onClick={handlePlaceBet} disabled={placeBet.isPending}>
+          {placeBet.isPending ? "Procesando..." : "Apostar"}
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,63 @@
+import express, { type Express, type ErrorRequestHandler } from "express";
+import cors from "cors";
+import pinoHttp from "pino-http";
+import router from "./routes";
+import { logger } from "./lib/logger";
+import { parseAllowedOrigins } from "./lib/security";
+
+const app: Express = express();
+
+// Detrás del proxy de Render, req.ip debe ser la IP real del cliente; si no, el límite de intentos
+// sería uno solo compartido por todos los usuarios. TRUST_PROXY = número de proxies de confianza (0 = ninguno).
+const trustProxyHops = Number.parseInt(process.env.TRUST_PROXY ?? "1", 10);
+if (Number.isFinite(trustProxyHops) && trustProxyHops > 0) app.set("trust proxy", trustProxyHops);
+
+app.use(
+  pinoHttp({
+    logger,
+    serializers: {
+      req(req) {
+        return {
+          id: req.id,
+          method: req.method,
+          url: req.url?.split("?")[0],
+        };
+      },
+      res(res) {
+        return {
+          statusCode: res.statusCode,
+        };
+      },
+    },
+  }),
+);
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (process.env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+  next();
+});
+
+// En producción el navegador llega por el mismo origen (rewrite del frontend); solo se permiten los orígenes de CORS_ORIGINS.
+const allowedOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
+app.use(cors(process.env.NODE_ENV === "production" ? { origin: allowedOrigins.length > 0 ? allowedOrigins : false } : undefined));
+// Los comprobantes de depósito llegan como data URL (imagen comprimida en el cliente): este es el único
+// endpoint con un límite mayor. El resto de la API conserva el límite por defecto (100 kb).
+app.use("/api/deposits", express.json({ limit: "1.5mb" }));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+app.use("/api", router);
+
+// Errores de parseo y de tamaño del cuerpo en JSON (por defecto Express respondería con HTML).
+const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+  if (err?.type === "entity.too.large") return res.status(413).json({ error: "La solicitud es demasiado grande" });
+  if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "JSON no válido" });
+  req.log?.error(err);
+  return res.status(500).json({ error: "Error interno" });
+};
+app.use(errorHandler);
+
+export default app;
