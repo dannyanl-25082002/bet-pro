@@ -5,9 +5,10 @@ CREATE TABLE auth_sessions (
   created_at timestamptz NOT NULL DEFAULT now(),
   last_used_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
+  absolute_expires_at timestamptz NOT NULL,
   revoked_at timestamptz,
   revocation_reason text,
-  CONSTRAINT auth_sessions_expiry_after_creation CHECK (expires_at > created_at)
+  CONSTRAINT auth_sessions_expiry_after_creation CHECK (expires_at > created_at AND absolute_expires_at >= expires_at)
 );
 CREATE INDEX auth_sessions_user_id_idx ON auth_sessions(user_id);
 CREATE INDEX auth_sessions_expires_at_idx ON auth_sessions(expires_at);
