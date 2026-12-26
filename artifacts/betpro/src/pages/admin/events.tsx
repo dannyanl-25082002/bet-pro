@@ -64,7 +64,7 @@ function CreateEventForm({ onCreated }: { onCreated: (eventId: number) => void }
     onError: (err) => toast({ title: "No se pudo crear", description: errorText(err, "Revisa los datos"), variant: "destructive" }),
   });
 
-  const submit = () => {
+  const submit = (): void => {
     if (!sportId || !leagueId || !homeId || !awayId || !start) return toast({ title: "Faltan datos", description: "Completa todos los campos", variant: "destructive" });
     if (homeId === awayId) return toast({ title: "Equipos repetidos", description: "El local y el visitante deben ser distintos", variant: "destructive" });
     if (Number.isNaN(new Date(start).getTime())) return toast({ title: "Fecha no válida", variant: "destructive" });
@@ -168,7 +168,7 @@ function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => v
     onError: (err) => toast({ title: "No se pudo crear el mercado", description: errorText(err, "Revisa nombre, etiquetas y cuotas"), variant: "destructive" }),
   });
 
-  const submit = () => {
+  const submit = (): void => {
     if (!built) return toast({ title: "Completa el mercado", description: "Revisa la línea, el nombre y las etiquetas", variant: "destructive" });
     const invalid = built.labels.some((_, i) => !(Number(values[i]) >= 1.01));
     if (invalid) return toast({ title: "Cuotas no válidas", description: "Cada cuota debe ser 1.01 o más", variant: "destructive" });
@@ -279,7 +279,7 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
     onError: (err) => toast({ title: "No se pudo liquidar", description: errorText(err, "Inténtalo de nuevo; si el evento quedó suspendido, puedes reintentar."), variant: "destructive" }),
   });
 
-  const submit = () => {
+  const submit = (): void => {
     const h = Number(home), a = Number(away);
     if (!Number.isInteger(h) || !Number.isInteger(a) || h < 0 || a < 0) return toast({ title: "Marcador no válido", variant: "destructive" });
     if (window.confirm(`Liquidar ${name} con resultado ${h} - ${a}.\n\nSe pagarán o cerrarán TODAS las apuestas de este evento. No se puede deshacer.`)) settle.mutate();
