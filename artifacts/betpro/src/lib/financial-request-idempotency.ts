@@ -1,5 +1,21 @@
 const fallbackKeys = new Map<string, string>();
 
+/**
+ * Produces a stable opaque fingerprint. Never persist raw financial form data
+ * (phone, account holder, destination, notes, etc.) in browser storage.
+ */
+export async function fingerprintFinancialRequest(value: unknown): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("El navegador no permite proteger la huella de la solicitud");
+  }
+  const serialized = JSON.stringify(value);
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(serialized),
+  );
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function readKeys(scope: string): Record<string, string> {
   try {
     const raw = window.sessionStorage.getItem(`betpro:idempotency:${scope}`);
