@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { db } from "@workspace/db";
+import { sql } from "drizzle-orm";
 /**
  * Recorrido de punta a punta contra una API en marcha:
  * registro → depósito → aprobación → apuesta → liquidación → retiro → conciliación → seguridad de sesión.
@@ -36,10 +39,11 @@ interface ApiResult<T = any> {
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
 
-async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
     ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+    ...(options.headers ?? {}),
     ...(path.startsWith("/api/auth/") && refreshCookie ? { Cookie: refreshCookie } : {}),
   };
   const response = await fetch(`${BASE}${path}`, {
@@ -212,6 +216,22 @@ async function main() {
   check("informe financiero de conciliación responde y es de solo lectura", reconciliation.status === 200 && reconciliation.data?.readOnly === true && typeof reconciliation.data?.usersChecked === "number", reconciliation.data);
   check("el flujo registra operaciones financieras idempotentes", Array.isArray(reconciliation.data?.financialOperations) && reconciliation.data.financialOperations.length > 0, reconciliation.data?.financialOperations);
 
+  log("\\n8a. Inmutabilidad del registro financiero");
+  const auditKey = `smoke-immutable:${randomUUID()}`;
+  await db.execute(sql`INSERT INTO financial_operations (idempotency_key, operation_type, user_id, reference_type, reference_id, amount, metadata)
+    VALUES (${auditKey}, 'admin_adjustment', ${userId}, 'smoke_test', ${userId}, 0.01, '{"smoke":true}'::jsonb)`);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE financial_operations SET amount = 0.02 WHERE idempotency_key = ${auditKey}`],
+    ["DELETE", sql`DELETE FROM financial_operations WHERE idempotency_key = ${auditKey}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE financial_operations`],
+  ] as const) {
+    let blocked = false;
+    try { await db.transaction(async tx => { await tx.execute(statement); }); } catch { blocked = true; }
+    check(`el trigger bloquea ${label} en financial_operations`, blocked);
+  }
+  const immutableRow = await db.execute(sql`SELECT id FROM financial_operations WHERE idempotency_key = ${auditKey}`);
+  check("el registro permanece intacto tras los intentos de mutación", immutableRow.rows.length === 1, immutableRow.rows.length);
+
   const byMethodAvailable = sum((wallet?.paymentBalances ?? []).map((b: any) => b.availableBalance));
   const byMethodRetained = sum((wallet?.paymentBalances ?? []).map((b: any) => b.retainedBalance));
   check("saldo total = suma de saldos por método", Math.abs(wallet.balance - byMethodAvailable) < 0.005, { balance: wallet.balance, porMetodo: byMethodAvailable });
@@ -219,11 +239,17 @@ async function main() {
 
   log("\n8b. Administración de usuarios");
   const balanceBefore = wallet.balance;
-  const adjust = (body: unknown) => api("POST", `/api/admin/users/${userId}/balance`, { token: admin, body });
+  const adjust = (body: unknown, key = randomUUID()) => api("POST", `/api/admin/users/${userId}/balance`, { token: admin, body, headers: { "Idempotency-Key": key } });
   check("ajuste con 3 decimales se rechaza (400)", (await adjust({ amount: 1.005, type: "add", reason: "smoke test", method: "transfermovil" })).status === 400);
   check("ajuste sin motivo se rechaza (400)", (await adjust({ amount: 5, type: "add", method: "transfermovil" })).status === 400);
-  const added = await adjust({ amount: 5, type: "add", reason: "smoke test", method: "transfermovil" });
+  const adjustmentKey = randomUUID();
+  const adjustmentBody = { amount: 5, type: "add", reason: "smoke test idempotencia", method: "transfermovil" };
+  const added = await adjust(adjustmentBody, adjustmentKey);
   check("admin suma 5 al saldo", added.status === 200 && Math.abs(added.data?.balance - (balanceBefore + 5)) < 0.005, added.data);
+  const replayedAdjustment = await adjust(adjustmentBody, adjustmentKey);
+  check("reintentar el mismo ajuste no duplica el saldo", replayedAdjustment.status === 200 && Math.abs(replayedAdjustment.data?.balance - (balanceBefore + 5)) < 0.005, replayedAdjustment.data);
+  const conflictingAdjustment = await adjust({ ...adjustmentBody, amount: 6 }, adjustmentKey);
+  check("reutilizar la clave con otro contenido se rechaza (409)", conflictingAdjustment.status === 409, conflictingAdjustment.data);
   const subtracted = await adjust({ amount: 5, type: "subtract", reason: "smoke test (revierte)", method: "transfermovil" });
   check("admin resta 5 y el saldo vuelve al original", subtracted.status === 200 && Math.abs(subtracted.data?.balance - balanceBefore) < 0.005, subtracted.data);
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
