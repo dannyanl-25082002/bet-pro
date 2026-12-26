@@ -2,7 +2,8 @@ import { payoutFor } from "@/lib/odds";
 import { useState } from "react";
 import { useBetSlip } from "@/lib/betslip";
 import { useAuth } from "@/lib/auth";
-import { usePlaceBet } from "@workspace/api-client-react";
+import { placeBet as submitBet } from "@workspace/api-client-react";
+import { getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetWalletQueryKey, getGetBetsQueryKey } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,7 @@ export default function BetSlip() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const placeBet = usePlaceBet();
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen || selections.length === 0) {
     if (!isOpen) return null;
@@ -45,19 +46,22 @@ export default function BetSlip() {
       toast({ title: "Monto requerido", description: "Ingresa un monto para apostar", variant: "destructive" });
       return;
     }
+    const payload = {
+      type: selections.length === 1 ? "single" as const : "combined" as const,
+      amount: stakeNum,
+      selections: selections.map(s => ({
+        oddsId: s.oddsId,
+        eventId: s.eventId,
+        marketId: s.marketId,
+        oddsValue: s.oddsValue,
+      })),
+    };
+    const fingerprint = JSON.stringify(payload);
+    const idempotencyKey = getFinancialRequestKey("bet", fingerprint);
+    setIsSubmitting(true);
     try {
-      await placeBet.mutateAsync({
-        data: {
-          type: selections.length === 1 ? "single" : "combined",
-          amount: stakeNum,
-          selections: selections.map(s => ({
-            oddsId: s.oddsId,
-            eventId: s.eventId,
-            marketId: s.marketId,
-            oddsValue: s.oddsValue,
-          })),
-        },
-      });
+      await submitBet(payload, { headers: { "Idempotency-Key": idempotencyKey } });
+      clearFinancialRequestKey("bet", fingerprint);
       queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
       queryClient.invalidateQueries({ queryKey: getGetBetsQueryKey() });
       clearSlip();
@@ -72,6 +76,8 @@ export default function BetSlip() {
         return;
       }
       toast({ title: "Error", description: err?.data?.error || "No se pudo realizar la apuesta", variant: "destructive" });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -128,8 +134,8 @@ export default function BetSlip() {
             <span className="font-bold text-primary">${potentialWin.toFixed(2)}</span>
           </div>
         )}
-        <Button className="w-full h-8 text-sm" onClick={handlePlaceBet} disabled={placeBet.isPending}>
-          {placeBet.isPending ? "Procesando..." : "Apostar"}
+        <Button className="w-full h-8 text-sm" onClick={handlePlaceBet} disabled={isSubmitting}>
+          {isSubmitting ? "Procesando..." : "Apostar"}
         </Button>
       </div>
     </div>
