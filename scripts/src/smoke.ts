@@ -183,6 +183,14 @@ async function main() {
   check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
 
   log("\n6. Liquidación");
+  const pendingBetDetails = await api("GET", `/api/bets/${betId}`, { token });
+  const firstSelectionId = pendingBetDetails.data?.selections?.[0]?.id;
+  if (firstSelectionId) {
+    const premature = await api("POST", `/api/events/selections/${firstSelectionId}/resolve`, {
+      token: admin, body: { status: "cancelled", notes: "Prueba de bloqueo previo al cierre" },
+    });
+    check("no permite resolver manualmente antes de finalizar el evento (409)", premature.status === 409, premature.data);
+  }
   const settle = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
   check("admin liquida el evento", settle.status === 200, settle.data);
   const again = await api("POST", `/api/events/${picked.eventId}/settle`, { token: admin, body: { homeScore: 2, awayScore: 1 } });
@@ -193,7 +201,12 @@ async function main() {
     const manual = await api("GET", "/api/admin/pending-selections?limit=100", { token: admin });
     const item = (manual.data?.data ?? []).find((s: any) => s.betId === betId);
     check("aparece en 'Resolución manual'", !!item, manual.data);
-    if (item) check("admin resuelve la selección", (await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled", notes: "Smoke test: resolución manual controlada" } })).status === 200);
+    if (item) {
+      const missingReason = await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled" } });
+      check("exige motivo para una resolución manual (400)", missingReason.status === 400, missingReason.data);
+      const resolved = await api("POST", `/api/events/selections/${item.id}/resolve`, { token: admin, body: { status: "cancelled", notes: "Smoke test: resolución manual controlada" } });
+      check("admin resuelve la selección con motivo", resolved.status === 200, resolved.data);
+    }
     betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
   }
   check("la apuesta ya no está pendiente", betAfter?.status !== "pending", betAfter?.status);
