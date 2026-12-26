@@ -7,7 +7,7 @@ import { hashPassword, comparePassword, signAccessToken, signRefreshToken, verif
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
 import { normalizeEmail, parseRegistration, validatePassword } from "../lib/auth-validation";
 import { createRateLimiter } from "../lib/rate-limit";
-import { isTokenRevoked, parseAllowedOrigins } from "../lib/security";
+import { isTokenRevoked, parseAllowedOrigins, isTrustedRequestOrigin } from "../lib/security";
 import { buildPasswordResetEmail, buildVerifyEmail, buildEmailChangedNotice, sendEmail } from "../lib/mailer";
 import { logger } from "../lib/logger";
 
@@ -56,16 +56,13 @@ function clientIp(req: Request): string {
   return req.ip || "unknown";
 }
 
-/** Evita CSRF en endpoints que dependen de la cookie HttpOnly. */
+/** Evita CSRF en endpoints que crean o renuevan la cookie HttpOnly. */
 function hasTrustedOrigin(req: Request): boolean {
-  if (process.env.NODE_ENV !== "production") return true;
-  const origin = req.get("origin");
-  if (!origin) return true; // Clientes no-browser; los navegadores envían Origin en POST.
   const allowed = [
     ...parseAllowedOrigins(process.env.CORS_ORIGINS),
     ...parseAllowedOrigins(process.env.APP_URL),
-  ].filter(value => value.startsWith("https://"));
-  return allowed.includes(origin);
+  ].filter(value => process.env.NODE_ENV !== "production" || value.startsWith("https://"));
+  return isTrustedRequestOrigin(req.get("origin"), process.env.NODE_ENV, allowed);
 }
 
 // Búsqueda de email sin distinguir mayúsculas (también encuentra cuentas antiguas guardadas con mayúsculas).
@@ -165,6 +162,7 @@ async function consumeTotpCode(userId: number, code: string): Promise<number | n
 // POST /api/auth/register
 router.post("/register", async (req, res) => {
   try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     if (rateLimited(res, `register:${clientIp(req)}`, 10, HOUR)) return;
     const parsed = parseRegistration(req.body);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
@@ -191,6 +189,7 @@ router.post("/register", async (req, res) => {
 // Límite por IP (alto, porque muchos usuarios comparten IP en redes móviles) y límite por cuenta (bajo).
 router.post("/login", async (req, res) => {
   try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     if (rateLimited(res, `login-ip:${clientIp(req)}`, 100, 15 * MINUTE)) return;
     const email = normalizeEmail(req.body?.email);
     const password = req.body?.password;
@@ -234,8 +233,7 @@ router.post("/refresh", async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     if (rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
-    // Compatibilidad temporal con clientes antiguos; las nuevas sesiones usan cookie HttpOnly.
-    const refreshToken = req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE];
     if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
     const payload = verifyRefreshToken(refreshToken);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
@@ -380,6 +378,7 @@ router.post("/2fa/verify-setup", requireAdmin, async (req, res) => {
 router.post("/2fa/verify", async (req, res) => {
   try {
     if (rateLimited(res, `2fa-ip:${clientIp(req)}`, 60, 15 * MINUTE)) return;
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
     const { tempToken, code } = req.body ?? {};
     const normalizedCode = typeof code === "string" ? code.replace(/[-\s]/g, "") : "";
     if (typeof tempToken !== "string" || !tempToken || !/^(?:\d{6}|[a-fA-F0-9]{10})$/.test(normalizedCode)) {
