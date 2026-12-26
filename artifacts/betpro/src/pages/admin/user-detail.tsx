@@ -27,7 +27,7 @@ export default function AdminUserDetail() {
   const userId = parseInt(params.id);
   const { data: user, isLoading, refetch } = useGetAdminUser(userId);
   const updateUser = useUpdateAdminUser();
-  const adjustmentKey = useRef<string | null>(null);
+  const adjustmentKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [adjustment, setAdjustment] = useState({ amount: "", reason: "", method: "transfermovil" });
@@ -63,8 +63,12 @@ export default function AdminUserDetail() {
     if (!window.confirm(`${amount > 0 ? "Sumar" : "Restar"} $${Math.abs(amount).toFixed(2)} al saldo de ${u?.name ?? "este usuario"} (${adjustment.method}).\n\nMotivo: ${adjustment.reason.trim()}\n\nQuedará registrado en la auditoría.`)) return;
     try {
       setAdjusting(true);
-      adjustmentKey.current ??= crypto.randomUUID();
-      await adjustUserBalance(userId, { amount: Math.abs(amount), type: amount >= 0 ? "add" : "subtract", reason: adjustment.reason.trim(), method: adjustment.method as any }, { headers: { "Idempotency-Key": adjustmentKey.current } });
+      const payload = { amount: Math.abs(amount), type: amount >= 0 ? "add" as const : "subtract" as const, reason: adjustment.reason.trim(), method: adjustment.method as any };
+      const fingerprint = JSON.stringify(payload);
+      if (!adjustmentKey.current || adjustmentKey.current.fingerprint !== fingerprint) {
+        adjustmentKey.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      await adjustUserBalance(userId, payload, { headers: { "Idempotency-Key": adjustmentKey.current.key } });
       adjustmentKey.current = null;
       refetch();
       setAdjustment({ amount: "", reason: "", method: "transfermovil" });
