@@ -213,7 +213,8 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
       (SELECT count(*) FROM transactions WHERE user_id = ${userId}) +
       (SELECT count(*) FROM support_tickets WHERE user_id = ${userId}) +
       (SELECT count(*) FROM support_messages WHERE sender_id = ${userId}) +
-      (SELECT count(*) FROM audit_log WHERE performed_by = ${userId}) AS n`);
+      (SELECT count(*) FROM audit_log WHERE performed_by = ${userId}) +
+      (SELECT count(*) FROM auth_session_audit WHERE user_id = ${userId}) AS n`);
     if (Number((history.rows[0] as { n: string }).n) > 0) {
       return res.status(409).json({ error: "El usuario tiene historial y no se puede eliminar. Bloquéalo en su lugar." });
     }
