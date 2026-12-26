@@ -390,9 +390,11 @@ router.post("/selections/:selectionId/resolve", requireAdmin, async (req, res) =
     if ("error" in resolution) {
       if (resolution.error === "NOT_FOUND") return res.status(404).json({ error: "Selección no encontrada" });
       if (resolution.error === "EVENT_NOT_FINISHED") return res.status(409).json({ error: "La resolución manual solo está permitida después de finalizar el evento." });
-      // Reintentar también puede completar una liquidación de apuesta interrumpida tras guardar la selección.
-      await resolveBetIfComplete(resolution.betId);
-      return res.status(409).json({ error: "La selección ya fue resuelta; se comprobó la liquidación de la apuesta." });
+      if (resolution.error === "ALREADY_RESOLVED") {
+        // Reintentar también puede completar una liquidación de apuesta interrumpida tras guardar la selección.
+        await resolveBetIfComplete(resolution.betId);
+        return res.status(409).json({ error: "La selección ya fue resuelta; se comprobó la liquidación de la apuesta." });
+      }
     }
     const updated = resolution.updated;
     await resolveBetIfComplete(updated.betId);
