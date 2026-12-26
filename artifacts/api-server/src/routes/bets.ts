@@ -122,16 +122,6 @@ router.post("/", requireAuth, async (req, res) => {
     // Check the key before mutable odds/event validation so a retry returns the original result.
     const previousBet = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
-
-      const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
-        FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
-      if (prior.rows.length > 0) {
-        const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
-        if (row.request_type !== "bet" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
-        const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, Number(row.resource_id)), eq(betsTable.userId, req.userId!))).limit(1);
-        if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
-        return { bet: existing, replayed: true };
-      }
       const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
         FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
       if (prior.rows.length === 0) return null;
@@ -200,6 +190,15 @@ router.post("/", requireAuth, async (req, res) => {
     const betResult = await db.transaction(async (tx) => {
       // Serializa las apuestas de una misma cuenta para que los límites diarios/semanales/mensuales no se puedan superar por concurrencia.
       await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const prior = await tx.execute(sql`SELECT request_type, fingerprint, resource_id
+        FROM financial_request_idempotency WHERE idempotency_key = ${requestKey} LIMIT 1`);
+      if (prior.rows.length > 0) {
+        const row = prior.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+        if (row.request_type !== "bet" || row.fingerprint !== requestFingerprint) throw new Error("IDEMPOTENCY_KEY_REUSED");
+        const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, Number(row.resource_id)), eq(betsTable.userId, req.userId!))).limit(1);
+        if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
+        return { bet: existing, replayed: true };
+      }
       const lockedUserBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfDay}`);
       const lockedDayTotal = Number((lockedUserBets.rows[0] as { total: string }).total);
       if (user.dailyBetLimit && lockedDayTotal + stakeAmount > Number(user.dailyBetLimit)) throw new Error("DAILY_LIMIT");
