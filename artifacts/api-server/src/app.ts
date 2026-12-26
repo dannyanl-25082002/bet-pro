@@ -1,5 +1,6 @@
 import express, { type Express, type ErrorRequestHandler } from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
@@ -46,12 +47,13 @@ app.use((_req, res, next) => {
 
 // En producción el navegador llega por el mismo origen (rewrite del frontend); solo se permiten los orígenes de CORS_ORIGINS.
 const allowedOrigins = parseAllowedOrigins(process.env.CORS_ORIGINS);
-app.use(cors(process.env.NODE_ENV === "production" ? { origin: allowedOrigins.length > 0 ? allowedOrigins : false } : undefined));
+app.use(cors(process.env.NODE_ENV === "production" ? { origin: allowedOrigins.length > 0 ? allowedOrigins : false, credentials: true } : undefined));
 // Los comprobantes de depósito llegan como data URL (imagen comprimida en el cliente): este es el único
 // endpoint con un límite mayor. El resto de la API conserva el límite por defecto (100 kb).
 app.use("/api/deposits", express.json({ limit: "1.5mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 
 app.use("/api", router);
 
