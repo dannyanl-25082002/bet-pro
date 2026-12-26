@@ -138,12 +138,27 @@ async function consumeRecoveryCode(record: typeof userTwoFactorTable.$inferSelec
       if (await comparePassword(code.replace(/[-\s]/g, "").toUpperCase(), hashes[index])) {
         hashes.splice(index, 1);
         await tx.update(userTwoFactorTable)
-          .set({ recoveryCodesHash: JSON.stringify(hashes), updatedAt: new Date() })
+          .set({ recoveryCodesHash: JSON.stringify(hashes), lastUsedCounter: getTotpCounter(), updatedAt: new Date() })
           .where(eq(userTwoFactorTable.id, current.id));
         return true;
       }
     }
     return false;
+  });
+}
+
+/** Verifica y marca un TOTP dentro del mismo bloqueo para impedir su reutilización concurrente. */
+async function consumeTotpCode(userId: number, code: string): Promise<number | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(userTwoFactorTable)
+      .where(eq(userTwoFactorTable.userId, userId)).for("update");
+    if (!current?.enabled || !current.secretEncrypted) return null;
+    const counter = verifyTotp(decryptTwoFactorSecret(current.secretEncrypted), code, current.lastUsedCounter);
+    if (counter === null) return null;
+    await tx.update(userTwoFactorTable)
+      .set({ lastUsedCounter: counter, updatedAt: new Date() })
+      .where(eq(userTwoFactorTable.id, current.id));
+    return counter;
   });
 }
 
@@ -369,13 +384,11 @@ router.post("/2fa/verify", async (req, res) => {
     if (payload.role !== "admin") return res.status(403).json({ error: "La doble verificación solo aplica a administradores" });
     const [record] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, payload.userId)).limit(1);
     if (!record?.enabled || !record.secretEncrypted) return res.status(400).json({ error: "La doble verificación no está activa" });
-    let counter = verifyTotp(decryptTwoFactorSecret(record.secretEncrypted), normalizedCode, record.lastUsedCounter);
+    const counter = await consumeTotpCode(payload.userId, normalizedCode);
     if (counter === null) {
       const consumed = await consumeRecoveryCode(record, normalizedCode);
       if (!consumed) return res.status(401).json({ error: "Código inválido o ya utilizado" });
-      counter = getTotpCounter();
     }
-    await db.update(userTwoFactorTable).set({ lastUsedCounter: counter, updatedAt: new Date() }).where(eq(userTwoFactorTable.id, record.id));
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
     // El rol y el estado actuales prevalecen sobre los claims emitidos al iniciar el desafío 2FA.
     if (!user || user.status !== "active" || user.role !== "admin") {
