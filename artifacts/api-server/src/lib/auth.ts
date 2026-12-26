@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
-import { resolveSecret, isAccessPayload } from "./security";
+import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload } from "./security";
 
 // En producción faltan secretos => el servidor no arranca (ver resolveSecret).
 const NODE_ENV = process.env.NODE_ENV;
@@ -38,16 +38,18 @@ export function verifyAccessToken(token: string): { userId: number; role: string
 }
 
 export function verifyRefreshToken(token: string): { userId: number; iat?: number } {
-  return jwt.verify(token, JWT_REFRESH_SECRET) as { userId: number; iat?: number };
+  const payload = jwt.verify(token, JWT_REFRESH_SECRET);
+  if (!isRefreshPayload(payload)) throw new Error("Invalid refresh token");
+  return { userId: payload.userId, iat: (payload as { iat?: number }).iat };
 }
 
 export function signTwoFactorToken(payload: { userId: number; role: string }) {
   return jwt.sign({ ...payload, purpose: "2fa" }, JWT_SECRET, { expiresIn: TWO_FACTOR_EXPIRES });
 }
 
-export function verifyTwoFactorToken(token: string): { userId: number; role: string; purpose: string } {
-  const payload = jwt.verify(token, JWT_SECRET) as { userId: number; role: string; purpose: string };
-  if (payload.purpose !== "2fa") throw new Error("Invalid token purpose");
+export function verifyTwoFactorToken(token: string): { userId: number; role: "admin"; purpose: "2fa" } {
+  const payload = jwt.verify(token, JWT_SECRET);
+  if (!isTwoFactorPayload(payload)) throw new Error("Invalid two-factor token");
   return payload;
 }
 
