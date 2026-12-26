@@ -10,7 +10,6 @@ import { parseRegistration, validatePassword } from "../lib/auth-validation";
 import { DEFAULT_BETTING_SETTINGS, parseBettingSettings, parseStake } from "../lib/bet-rules";
 import { getTransactionTotals, getPaymentBalances, settleBetFunding, type PaymentMethod, PAYMENT_METHODS } from "../lib/funds";
 import { validateIdParam, cleanString } from "../lib/input";
-import { randomUUID } from "node:crypto";
 import { recordFinancialOperation } from "../lib/financial-operations";
 
 const router = Router();
@@ -235,6 +234,10 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
 router.post("/users/:id/balance", requireAdmin, async (req, res) => {
   try {
     const { amount, type, method } = req.body ?? {};
+    const idempotencyKey = req.get("Idempotency-Key")?.trim();
+    if (!idempotencyKey || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) {
+      return res.status(400).json({ error: "Se requiere un encabezado Idempotency-Key UUID v4" });
+    }
     const userId = parseInt(req.params.id as string);
     const reason = cleanString(req.body?.reason, 3, 300);
     if (amount === undefined || !type || !reason) return res.status(400).json({ error: "Monto, tipo y razón (3 a 300 caracteres) son requeridos" });
@@ -246,21 +249,31 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
     const [targetUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!targetUser) return res.status(404).json({ error: "Usuario no encontrado" });
     await getPaymentBalances(userId);
+    const signedAmount = (type === "add" ? adjustmentAmount : -adjustmentAmount).toFixed(2);
+    const operationKey = `admin-adjustment:${req.userId}:${idempotencyKey}`;
+    let replayed = false;
     try {
-      await db.transaction(async (tx) => {
+      replayed = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`);
+        const existing = await tx.execute(sql`SELECT user_id, amount, metadata
+          FROM financial_operations WHERE idempotency_key = ${operationKey} LIMIT 1`);
+        if (existing.rows.length > 0) {
+          const previous = existing.rows[0] as { user_id: number; amount: string; metadata: { direction?: string; reason?: string; method?: string } };
+          const sameRequest = Number(previous.user_id) === userId &&
+            Number(previous.amount) === Number(signedAmount) &&
+            previous.metadata?.direction === type &&
+            previous.metadata?.reason === reason &&
+            previous.metadata?.method === method;
+          if (!sameRequest) throw new Error("IDEMPOTENCY_KEY_REUSED");
+          return true;
+        }
+
         await tx.insert(userPaymentBalancesTable).values({ userId, method: method as PaymentMethod }).onConflictDoNothing();
         if (type === "add") {
           await tx.execute(sql`UPDATE user_payment_balances
             SET available_balance = available_balance + ${adjustmentAmount.toFixed(2)}, updated_at = NOW()
             WHERE user_id = ${userId} AND method = ${method}`);
           await tx.execute(sql`UPDATE users SET balance = balance + ${adjustmentAmount.toFixed(2)} WHERE id = ${userId}`);
-          await tx.insert(transactionsTable).values({
-            userId,
-            type: "adjustment",
-            amount: adjustmentAmount.toFixed(2),
-            description: `Ajuste manual +${adjustmentAmount}: ${reason}`,
-          });
-          await recordFinancialOperation(tx, { idempotencyKey: `admin-adjustment:${randomUUID()}`, operationType: "admin_adjustment", userId, referenceType: "admin_adjustment", referenceId: userId, amount: adjustmentAmount.toFixed(2), metadata: { direction: "add", reason, method } });
         } else {
           const balanceResult = await tx.execute(sql`UPDATE user_payment_balances
             SET available_balance = available_balance - ${adjustmentAmount.toFixed(2)}, updated_at = NOW()
@@ -272,16 +285,26 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
             WHERE id = ${userId} AND balance >= ${adjustmentAmount.toFixed(2)}
             RETURNING id`);
           if (userResult.rows.length === 0) throw new Error("Saldo total insuficiente");
-          await tx.insert(transactionsTable).values({
-            userId,
-            type: "adjustment",
-            amount: (-adjustmentAmount).toFixed(2),
-            description: `Ajuste manual -${adjustmentAmount}: ${reason}`,
-          });
-          await recordFinancialOperation(tx, { idempotencyKey: `admin-adjustment:${randomUUID()}`, operationType: "admin_adjustment", userId, referenceType: "admin_adjustment", referenceId: userId, amount: (-adjustmentAmount).toFixed(2), metadata: { direction: "subtract", reason, method } });
         }
+        await tx.insert(transactionsTable).values({
+          userId,
+          type: "adjustment",
+          amount: signedAmount,
+          description: `Ajuste manual ${type === "add" ? "+" : ""}${signedAmount}: ${reason}`,
+        });
+        await recordFinancialOperation(tx, {
+          idempotencyKey: operationKey,
+          operationType: "admin_adjustment",
+          userId,
+          referenceType: "admin_adjustment",
+          referenceId: userId,
+          amount: signedAmount,
+          metadata: { direction: type, reason, method, performedBy: req.userId },
+        });
+        return false;
       });
     } catch (error) {
+      if (error instanceof Error && error.message === "IDEMPOTENCY_KEY_REUSED") { return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otro ajuste" }); }
       if (error instanceof Error && error.message.includes("Saldo")) {
         return res.status(400).json({ error: error.message });
       }
@@ -289,8 +312,8 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
     }
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-    await logAudit({ action: "adjust_balance", entityType: "user", entityId: userId, performedBy: req.userId!, details: `${type} $${amount}: ${reason}` });
-    await createNotification({ userId, type: "system", title: "Saldo ajustado", message: `Tu saldo fue ajustado por el administrador. Razón: ${reason}`, email: true });
+    if (!replayed) await logAudit({ action: "adjust_balance", entityType: "user", entityId: userId, performedBy: req.userId!, details: `${type} $${amount}: ${reason}` });
+    if (!replayed) await createNotification({ userId, type: "system", title: "Saldo ajustado", message: `Tu saldo fue ajustado por el administrador. Razón: ${reason}`, email: true });
 
     const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
     return res.json({ userId, balance: parseFloat(user!.balance), retainedBalance: parseFloat(user!.retainedBalance), totalDeposited, totalWithdrawn, totalWon, totalLost });
