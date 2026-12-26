@@ -31,7 +31,7 @@ export default function RegisterPage() {
     }
     try {
       const res = await registerMutation.mutateAsync({ data: { name: form.name, username: form.username, email: form.email, phone: form.phone, password: form.password, acceptTerms } as any });
-      login(res.accessToken!, res.refreshToken);
+      login(res.accessToken!);
       navigate("/");
     } catch (err: any) {
       toast({ title: "Error de registro", description: err?.data?.error || "No se pudo crear la cuenta", variant: "destructive" });
