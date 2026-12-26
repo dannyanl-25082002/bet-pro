@@ -239,13 +239,20 @@ router.post("/refresh", async (req, res) => {
     if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
     const payload = verifyRefreshToken(refreshToken);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
-    if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) return res.status(401).json({ error: "Sesión no válida" });
-    if (user.status === "blocked") return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
+    if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: "Sesión no válida" });
+    }
+    if (user.status === "blocked") {
+      clearRefreshCookie(res);
+      return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
+    }
     const newAccessToken = signAccessToken({ userId: user.id, role: user.role });
     const newRefreshToken = signRefreshToken({ userId: user.id });
     setRefreshCookie(res, newRefreshToken);
     return res.json({ accessToken: newAccessToken, user: formatUser(user) });
   } catch {
+    clearRefreshCookie(res);
     return res.status(401).json({ error: "Refresh token inválido" });
   }
 });
