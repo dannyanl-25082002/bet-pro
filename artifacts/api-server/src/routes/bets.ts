@@ -207,6 +207,7 @@ router.post("/", requireAuth, async (req, res) => {
     // Cuota total y ganancia con aritmética exacta en centavos: lo mostrado, lo guardado y lo pagado coinciden.
     const totalOdds = combineOdds(legOdds);
     const basePotentialWin = payoutFor(stakeAmount, totalOdds);
+    let finalPotentialWin = basePotentialWin;
     if (basePotentialWin > Number(limits.maxPayout)) return res.status(400).json({ error: `La ganancia máxima permitida es ${Number(limits.maxPayout).toFixed(2)}` });
 
     await getPaymentBalances(req.userId!);
@@ -234,6 +235,7 @@ router.post("/", requireAuth, async (req, res) => {
         if ((promo.max_redemptions !== null && usageRow.total >= promo.max_redemptions && !pendingClaim.rows.length) || (usageRow.mine >= promo.max_per_user && !pendingClaim.rows.length)) throw new Error("PROMO_LIMIT");
         promotion = { id: promo.id, boost: Number(promo.odds_boost_percent), pendingRedemptionId: pendingClaim.rows.length ? Number((pendingClaim.rows[0] as { id: number }).id) : null };
         potentialWin = Math.round(basePotentialWin * (1 + promotion.boost / 100) * 100) / 100;
+        finalPotentialWin = potentialWin;
         if (potentialWin > Number(limits.maxPayout)) throw new Error("PROMO_MAX_PAYOUT");
       }
       const lockedUserBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfDay}`);
@@ -335,7 +337,7 @@ router.post("/", requireAuth, async (req, res) => {
     });
 
     const { bet, replayed } = betResult;
-    if (!replayed) await createNotification({ userId: req.userId!, type: "bet", title: "Apuesta realizada", message: `Tu apuesta de ${stakeAmount} fue registrada. Ganancia potencial: ${potentialWin.toFixed(2)}` });
+    if (!replayed) await createNotification({ userId: req.userId!, type: "bet", title: "Apuesta realizada", message: `Tu apuesta de ${stakeAmount} fue registrada. Ganancia potencial: ${finalPotentialWin.toFixed(2)}` });
 
     return res.status(replayed ? 200 : 201).json(formatBet(bet));
   } catch (err) {
