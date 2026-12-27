@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
-import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck } from "lucide-react";
+import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -14,6 +14,7 @@ const NAV = [
   { label: "Depositos", href: "/admin/deposits", icon: ArrowDownLeft },
   { label: "Retiros", href: "/admin/withdrawals", icon: ArrowUpRight },
   { label: "Reportes", href: "/admin/reports", icon: BarChart2 },
+  { label: "Promociones", href: "/admin/promotions", icon: Gift },
   { label: "Pagos", href: "/admin/payment-settings", icon: Settings },
   { label: "Auditoria", href: "/admin/audit", icon: FileText },
   { label: "Controles", href: "/admin/betting-settings", icon: SlidersHorizontal },

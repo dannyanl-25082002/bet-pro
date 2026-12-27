@@ -450,7 +450,25 @@ async function main() {
   } else {
     log("  · (se omite la prueba de cuota cambiada: 'Aceptar cambios de cuota' está activado)");
   }
-  const betBody = { type: "single", amount: stake, selections: [selection] };
+  const promotionCode = `SMOKE${stamp}`.slice(0, 32).toUpperCase();
+  const promotion = await api("POST", "/api/promotions", {
+    token: admin,
+    body: {
+      code: promotionCode,
+      title: "Promoción de integración",
+      description: "Prueba automatizada de límites",
+      oddsBoostPercent: 10,
+      startsAt: new Date(Date.now() - 60_000).toISOString(),
+      endsAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      maxRedemptions: 1,
+      maxPerUser: 1,
+      isActive: true,
+    },
+  });
+  check("admin crea una promoción limitada para la prueba (201)", promotion.status === 201, promotion.data);
+  const activePromotions = await api("GET", "/api/promotions/active", { token });
+  check("el usuario solo recibe promociones activas y vigentes", activePromotions.status === 200 && activePromotions.data.some((item: any) => item.code === promotionCode), activePromotions.data);
+  const betBody = { type: "single", amount: stake, selections: [selection], promotionCode };
   const betKey = randomUUID();
   check("apuesta válida sin clave idempotente se rechaza (400)", (await api("POST", "/api/bets", { token, body: betBody })).status === 400);
   const [betAttemptA, betAttemptB] = await Promise.all([
@@ -463,9 +481,87 @@ async function main() {
   const betConflict = await api("POST", "/api/bets", { token, body: { ...betBody, amount: stake + 1 }, headers: { "Idempotency-Key": betKey } });
   check("reutilizar clave de apuesta con otro contenido se rechaza (409)", betConflict.status === 409 && betConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", betConflict.data);
   const betId: number = bet.data?.id;
-  check("ganancia potencial = monto × cuota (redondeo exacto)", bet.data?.potentialWin === expectedPayout(stake, picked.odds), { esperado: expectedPayout(stake, picked.odds), recibido: bet.data?.potentialWin });
+  const expectedPromotionalPayout = Math.round(expectedPayout(stake, picked.odds) * 1.1 * 100) / 100;
+  check("la mejora promocional se aplica a la ganancia potencial", bet.data?.potentialWin === expectedPromotionalPayout, { esperado: expectedPromotionalPayout, recibido: bet.data?.potentialWin });
+  const promoLimit = await api("POST", "/api/bets", {
+    token,
+    body: betBody,
+    headers: { "Idempotency-Key": randomUUID() },
+  });
+  check("la misma promoción no supera el límite de un uso por usuario/global (409)", promoLimit.status === 409 && promoLimit.data?.code === "PROMO_LIMIT", promoLimit.data);
   wallet = (await api("GET", "/api/wallet", { token })).data;
   check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
+
+  log("\\n5a. Protección de cotizaciones Cash Out");
+  const quoteLimiter = createRateLimiter();
+  const quoteLimitKey = `cashout-quote:${userId}`;
+  await quoteLimiter.reset(quoteLimitKey);
+  const quoteAttempts = await Promise.all(Array.from({ length: 21 }, () =>
+    api("POST", `/api/bets/${betId}/cashout/quote`, { token }),
+  ));
+  const allowedQuotes = quoteAttempts.filter(result => result.status === 201).length;
+  const blockedQuotes = quoteAttempts.filter(result => result.status === 429).length;
+  check("el endpoint limita cotizaciones concurrentes a 20 por minuto y cuenta", allowedQuotes === 20 && blockedQuotes === 1, { allowedQuotes, blockedQuotes });
+  const limitedQuote = quoteAttempts.find(result => result.status === 429);
+  check("el bloqueo devuelve Retry-After y código explícito", !!limitedQuote && limitedQuote.data?.code === "CASHOUT_RATE_LIMITED" && Number(limitedQuote.data?.retryAfterSeconds) > 0);
+  await db.execute(sql`DELETE FROM cashout_quotes WHERE bet_id = ${betId} AND user_id = ${userId}`);
+  await quoteLimiter.reset(quoteLimitKey);
+
+  log("\n5b. Ejecución transaccional de Cash Out");
+  const cashoutStake = 2;
+  const cashoutBetResult = await api("POST", "/api/bets", {
+    token,
+    body: { type: "single", amount: cashoutStake, selections: [selection] },
+    headers: { "Idempotency-Key": randomUUID() },
+  });
+  check("se crea una apuesta de prueba para Cash Out", cashoutBetResult.status === 201, cashoutBetResult.data);
+  const cashoutBetId = Number(cashoutBetResult.data?.id);
+  const changedQuoteResult = await api("POST", `/api/bets/${cashoutBetId}/cashout/quote`, { token });
+  const changedQuoteId = Number(changedQuoteResult.data?.quoteId);
+  check("se obtiene una cotización para comprobar cambios", changedQuoteResult.status === 201 && changedQuoteId > 0, changedQuoteResult.data);
+  if (changedQuoteId > 0) {
+    await db.execute(sql`UPDATE cashout_quotes SET offered_amount = offered_amount + 0.01 WHERE id = ${changedQuoteId}`);
+    const changedAcceptance = await api("POST", `/api/bets/${cashoutBetId}/cashout`, {
+      token, body: { quoteId: changedQuoteId }, headers: { "Idempotency-Key": randomUUID() },
+    });
+    check("Cash Out rechaza una cotización cuyo importe fue alterado (409)", changedAcceptance.status === 409 && changedAcceptance.data?.code === "CASHOUT_QUOTE_CHANGED", changedAcceptance.data);
+  }
+  const expiredQuoteResult = await api("POST", `/api/bets/${cashoutBetId}/cashout/quote`, { token });
+  const expiredQuoteId = Number(expiredQuoteResult.data?.quoteId);
+  check("se obtiene una cotización para comprobar expiración", expiredQuoteResult.status === 201 && expiredQuoteId > 0, expiredQuoteResult.data);
+  if (expiredQuoteId > 0) {
+    await db.execute(sql`UPDATE cashout_quotes SET expires_at = NOW() - interval '1 second' WHERE id = ${expiredQuoteId}`);
+    const expiredAcceptance = await api("POST", `/api/bets/${cashoutBetId}/cashout`, {
+      token, body: { quoteId: expiredQuoteId }, headers: { "Idempotency-Key": randomUUID() },
+    });
+    check("Cash Out rechaza una cotización vencida (409)", expiredAcceptance.status === 409 && expiredAcceptance.data?.code === "CASHOUT_QUOTE_EXPIRED", expiredAcceptance.data);
+  }
+  const validQuoteResult = await api("POST", `/api/bets/${cashoutBetId}/cashout/quote`, { token });
+  const validQuoteId = Number(validQuoteResult.data?.quoteId);
+  const cashoutKey = randomUUID();
+  const [cashoutAttemptA, cashoutAttemptB] = await Promise.all([
+    api("POST", `/api/bets/${cashoutBetId}/cashout`, { token, body: { quoteId: validQuoteId }, headers: { "Idempotency-Key": cashoutKey } }),
+    api("POST", `/api/bets/${cashoutBetId}/cashout`, { token, body: { quoteId: validQuoteId }, headers: { "Idempotency-Key": cashoutKey } }),
+  ]);
+  const cashoutAccepted = [cashoutAttemptA, cashoutAttemptB].find(result => result.status === 200 && result.data?.replayed === false);
+  const cashoutReplay = [cashoutAttemptA, cashoutAttemptB].find(result => result.status === 200 && result.data?.replayed === true);
+  check("dos aceptaciones simultáneas liquidan una sola vez y la segunda reproduce el resultado",
+    !!cashoutAccepted && !!cashoutReplay && cashoutAccepted.data?.status === "cashed_out" &&
+    cashoutAccepted.data?.id === cashoutReplay.data?.id,
+    { first: cashoutAttemptA, second: cashoutAttemptB });
+  const cashoutAmount = Number(cashoutAccepted?.data?.actualWin ?? 0);
+  check("el Cash Out acredita un importe positivo y cierra la apuesta", cashoutAmount > 0 && cashoutAccepted?.data?.status === "cashed_out", cashoutAccepted?.data);
+  const reusedCashoutKey = await api("POST", `/api/bets/${cashoutBetId}/cashout`, {
+    token, body: { quoteId: changedQuoteId }, headers: { "Idempotency-Key": cashoutKey },
+  });
+  check("reutilizar la clave de Cash Out con otra cotización se rechaza (409)",
+    reusedCashoutKey.status === 409 && reusedCashoutKey.data?.code === "CASHOUT_IDEMPOTENCY_REUSED",
+    reusedCashoutKey.data);
+  const cashoutBaselineBalance = 90 - cashoutStake + cashoutAmount;
+  wallet = (await api("GET", "/api/wallet", { token })).data;
+  check("saldo y retenido quedan conciliados después del Cash Out",
+    Math.abs(wallet?.balance - cashoutBaselineBalance) < 0.005 && wallet?.retainedBalance === 10,
+    wallet);
 
   log("\n6. Liquidación");
   const unforcedBetSettlement = await api("POST", `/api/admin/bets/${betId}/settle`, { token: admin, body: { status: "won" } });
@@ -506,8 +602,17 @@ async function main() {
     betAfter = (await api("GET", `/api/bets/${betId}`, { token })).data;
   }
   check("la apuesta ya no está pendiente", betAfter?.status !== "pending", betAfter?.status);
+  const finalStats = await api("GET", "/api/bets/stats", { token });
+  const expectedWinRate = finalStats.data?.totalWon + finalStats.data?.totalLost > 0
+    ? Number(((finalStats.data.totalWon / (finalStats.data.totalWon + finalStats.data.totalLost)) * 100).toFixed(2))
+    : 0;
+  check("las estadísticas exponen apuestas decididas y calculan win rate solo sobre ganadas/perdidas",
+    finalStats.status === 200 &&
+    finalStats.data?.totalDecided === finalStats.data?.totalWon + finalStats.data?.totalLost &&
+    finalStats.data?.winRate === expectedWinRate,
+    finalStats.data);
   wallet = (await api("GET", "/api/wallet", { token })).data;
-  const expectedBalance = betAfter?.status === "won" ? 90 + betAfter.actualWin : betAfter?.status === "cancelled" ? 100 : 90;
+  const expectedBalance = betAfter?.status === "won" ? cashoutBaselineBalance + betAfter.actualWin : betAfter?.status === "cancelled" ? cashoutBaselineBalance + 10 : cashoutBaselineBalance;
   check(`saldo final correcto para apuesta '${betAfter?.status}'`, Math.abs(wallet?.balance - expectedBalance) < 0.005 && wallet?.retainedBalance === 0, { esperado: expectedBalance, wallet });
   if (betAfter?.status === "won") check("el pago es exactamente la ganancia potencial mostrada", betAfter.actualWin === bet.data?.potentialWin, { pagado: betAfter.actualWin, potencial: bet.data?.potentialWin });
 

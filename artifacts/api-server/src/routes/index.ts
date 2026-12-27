@@ -18,6 +18,8 @@ import favoritesRouter from "./favorites";
 import supportRouter from "./support";
 import healthRouter from "./health";
 import adminFinanceRouter from "./admin-finance";
+import cashoutRouter from "./cashout";
+import promotionsRouter from "./promotions";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -31,6 +33,8 @@ router.use("/teams", teamsRouter);
 router.use("/events", eventsRouter);
 router.use("/markets", marketsRouter);
 router.use("/bets", betsRouter);
+router.use("/bets", cashoutRouter);
+router.use("/promotions", promotionsRouter);
 router.use("/deposits", depositsRouter);
 router.use("/withdrawals", withdrawalsRouter);
 router.use("/notifications", notificationsRouter);

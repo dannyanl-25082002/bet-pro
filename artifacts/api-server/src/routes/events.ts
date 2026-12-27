@@ -6,7 +6,7 @@ import { logAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { settleBetFunding } from "../lib/funds";
 import { resolveSelection, type Resolution } from "../lib/settlement";
-import { combineOdds, payoutFor } from "../lib/money";
+import { applyOddsBoost, combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import { recordBetSettlementAudit } from "../lib/bet-settlement-audit";
@@ -45,9 +45,20 @@ async function resolveBetIfComplete(betId: number) {
     return;
   }
 
-  // Mismas funciones que al apostar: si todas ganan, el pago es exactamente la ganancia potencial mostrada.
+  // La mejora queda ligada a la apuesta en promotion_redemptions y se aplica al liquidar,
+  // no solo al mostrar la ganancia potencial. La instantánea evita depender de cambios posteriores
+  // en la campaña y mantiene el mismo importe en cartera, historial y registro financiero.
   const effectiveOdds = combineOdds(wonSelections.map(selection => selection.oddsValue));
-  const actualWin = payoutFor(amount, effectiveOdds);
+  const basePayout = payoutFor(amount, effectiveOdds);
+  const redemption = await db.execute(sql`SELECT odds_boost_percent
+    FROM promotion_redemptions
+    WHERE bet_id = ${betId}
+    ORDER BY redeemed_at ASC, id ASC
+    LIMIT 1`);
+  const oddsBoostPercent = redemption.rows.length
+    ? Number((redemption.rows[0] as { odds_boost_percent: string }).odds_boost_percent)
+    : 0;
+  const actualWin = applyOddsBoost(basePayout, oddsBoostPercent);
   const settlement = await settleBetFunding(betId, bet.userId, amount, "won", actualWin);
   if (settlement === "already") return;
   await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${actualWin.toFixed(2)} en tu apuesta #${betId}.` });

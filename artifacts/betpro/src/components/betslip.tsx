@@ -16,6 +16,7 @@ export default function BetSlip() {
   const { selections, removeSelection, updateOdds, clearSlip, isOpen, setIsOpen, totalOdds } = useBetSlip();
   const { isAuthenticated } = useAuth();
   const [stake, setStake] = useState("");
+  const [promotionCode, setPromotionCode] = useState("");
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -49,6 +50,7 @@ export default function BetSlip() {
     const payload = {
       type: selections.length === 1 ? "single" as const : "combined" as const,
       amount: stakeNum,
+      ...(promotionCode.trim() ? { promotionCode: promotionCode.trim().toUpperCase() } : {}),
       selections: selections.map(s => ({
         oddsId: s.oddsId,
         eventId: s.eventId,
@@ -68,6 +70,7 @@ export default function BetSlip() {
       clearSlip();
       setIsOpen(false);
       setStake("");
+      setPromotionCode("");
       toast({ title: "Apuesta realizada", description: `Ganancia potencial: $${potentialWin.toFixed(2)}` });
     } catch (err: any) {
       if (err?.status === 409 && err?.data?.code === "ODDS_CHANGED" && Array.isArray(err.data.changes)) {
@@ -116,6 +119,7 @@ export default function BetSlip() {
           </div>
         )}
         <Input type="number" placeholder="Monto a apostar (CUP)" value={stake} onChange={e => setStake(e.target.value)} className="h-8 text-sm" min="1" />
+        <Input placeholder="Código promocional (opcional)" value={promotionCode} onChange={e => setPromotionCode(e.target.value.toUpperCase())} className="h-8 text-sm" maxLength={32} />
         {stakeNum > 0 && (
           <div className="flex items-center justify-between text-xs">
             <span className="text-muted-foreground">Ganancia potencial</span>

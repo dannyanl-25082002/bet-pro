@@ -4,6 +4,8 @@ import { useGetBets, useGetBetStats } from "@workspace/api-client-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import ErrorState from "@/components/error-state";
+import CashoutAction from "@/components/cashout-action";
+import PromotionsBanner from "@/components/promotions-banner";
 import { TrendingUp, TrendingDown, Clock, CheckCircle, XCircle } from "lucide-react";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
@@ -17,7 +19,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
 export default function BetsPage() {
   const [filter, setFilter] = useState("");
   const { data: betsData, isLoading, isError, refetch } = useGetBets({ status: (filter || undefined) as any });
-  const { data: stats } = useGetBetStats();
+  const { data: stats, refetch: refetchStats } = useGetBetStats();
 
   const bets = (betsData as any)?.data ?? [];
   const betStats = stats as any;
@@ -46,6 +48,8 @@ export default function BetsPage() {
             ))}
           </div>
         )}
+
+        <PromotionsBanner />
 
         {/* Filter */}
         <div className="flex gap-2 flex-wrap">
@@ -87,9 +91,9 @@ export default function BetsPage() {
                     <p className="font-bold text-primary">{Number(bet.totalOdds).toFixed(2)}x</p>
                   </div>
                   <div className="text-right">
-                    {bet.status === "won" ? (
+                    {bet.status === "won" || bet.status === "cashed_out" ? (
                       <>
-                        <p className="text-sm text-muted-foreground">Ganado</p>
+                        <p className="text-sm text-muted-foreground">{bet.status === "cashed_out" ? "Cash Out" : "Ganado"}</p>
                         <p className="font-bold text-primary">${Number(bet.actualWin).toFixed(2)}</p>
                       </>
                     ) : (
@@ -100,6 +104,7 @@ export default function BetsPage() {
                     )}
                   </div>
                 </div>
+                {bet.status === "pending" && <CashoutAction betId={bet.id} onDone={() => { void refetch(); void refetchStats(); }} />}
               </div>
             );
           })}

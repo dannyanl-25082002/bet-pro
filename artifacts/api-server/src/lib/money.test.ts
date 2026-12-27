@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { combineOdds, payoutFor } from "./money";
+import { applyOddsBoost, combineOdds, payoutFor } from "./money";
 
 test("combineOdds: una selección queda igual", () => {
   assert.equal(combineOdds([2.5]), 2.5);
@@ -22,6 +22,14 @@ test("payoutFor: redondeo a centavos mitad hacia arriba", () => {
   assert.equal(payoutFor(33.33, 1.85), 61.66); // 61.6605
   assert.equal(payoutFor(0.01, 1.5), 0.02); // 0.015
   assert.equal(payoutFor("100.00", "1.01"), 101);
+});
+
+test("applyOddsBoost: aplica la mejora guardada y redondea a centavos", () => {
+  assert.equal(applyOddsBoost(20, 10), 22);
+  assert.equal(applyOddsBoost(20, 7.5), 21.5);
+  assert.equal(applyOddsBoost(10.01, 10), 11.01);
+  assert.equal(applyOddsBoost(0.01, 10), 0.01);
+  assert.equal(applyOddsBoost("20.00", "0.25"), 20.05);
 });
 
 test("lo que se muestra al apostar coincide con lo que se paga si todas las selecciones ganan", () => {

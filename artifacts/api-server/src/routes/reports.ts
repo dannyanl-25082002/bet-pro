@@ -25,7 +25,7 @@ router.get("/summary", requireAdmin, async (req, res) => {
       (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_withdrawals,
       (SELECT count(*)::int FROM bets WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bets,
       (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status <> 'cancelled' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bet_amount,
-      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_win_paid,
+      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status IN ('won','cashed_out') AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_win_paid,
       (SELECT count(*)::int FROM users WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS new_users`);
     const row = result.rows[0] as Record<string, unknown>;
     const totalBetAmount = money(row.total_bet_amount);
@@ -89,7 +89,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
         WHERE status = 'completed' AND created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("created_at")} AS label,
           COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total,
-          COALESCE(SUM(actual_win) FILTER (WHERE status = 'won'), 0) AS win_total
+          COALESCE(SUM(actual_win) FILTER (WHERE status IN ('won','cashed_out')), 0) AS win_total
         FROM bets WHERE created_at >= ${ts(from)} GROUP BY 1`),
     ]);
     const index = (rows: unknown[]) => new Map((rows as Array<Record<string, unknown>>).map(row => [String(row.label), row]));
