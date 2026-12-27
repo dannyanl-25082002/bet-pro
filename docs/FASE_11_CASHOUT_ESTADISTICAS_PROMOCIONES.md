@@ -1,0 +1,46 @@
+# Fase 11 — Cash Out, estadísticas y promociones
+
+## Cash Out
+
+- POST /api/bets/:id/cashout/quote crea una cotización vinculada al usuario y a la apuesta, válida durante 15 segundos.
+- POST /api/bets/:id/cashout acepta la cotización una sola vez. La clave Idempotency-Key es obligatoria.
+- La cotización se calcula con la ganancia potencial almacenada y el producto de las cuotas actuales de las selecciones pendientes. Se aplica un margen configurable mediante CASHOUT_MARGIN_BPS (por defecto 800 puntos básicos; máximo 3000).
+- La ejecución vuelve a comprobar cuotas, mercados, eventos y saldo dentro de una transacción PostgreSQL. Marca la apuesta como cashed_out, cierra sus selecciones pendientes, libera el saldo retenido y acredita el importe ofrecido.
+- Se registra la operación bet_cashout en el registro financiero inmutable y un movimiento de tipo adjustment.
+- Si el mercado deja de estar disponible, la cotización vence o cambia el importe, la operación se rechaza y debe solicitarse una cotización nueva.
+
+La cotización es un cálculo interno de la plataforma de demostración, no una oferta de un proveedor de trading en tiempo real. Antes de operar comercialmente debe validarse el modelo de precios, límites, reglas deportivas y tratamiento de apuestas parcialmente resueltas.
+
+## Estadísticas
+
+GET /api/bets/stats?from=<ISO>&to=<ISO> ejecuta agregaciones en PostgreSQL sin cargar todas las apuestas en memoria. Devuelve totales por estado, volumen apostado, pagos de apuestas ganadas, pagos por Cash Out y win rate. El rango es opcional y to es exclusivo.
+
+Los informes administrativos y el dashboard incluyen los pagos de Cash Out al calcular el total pagado y el resultado de la plataforma.
+
+## Promociones
+
+- El administrador puede crear campañas de mejora de ganancia potencial con código, porcentaje, vigencia, límite global y límite por usuario.
+- El administrador puede pausar o reactivar una campaña desde el panel de promociones.
+- Los usuarios ven las campañas activas y pueden introducir el código en el boleto antes de apostar.
+- La validación, reserva del uso y asociación con la apuesta se realizan dentro de la misma transacción que registra la apuesta.
+- La promoción incrementa potential_win, no el saldo ni el importe apostado. El pago final utiliza la ganancia potencial guardada.
+- El porcentaje está limitado a 100%; los límites de ganancia de la plataforma siguen aplicándose después de la mejora.
+
+No se implementan bonos de efectivo, créditos retirables, rollover ni conversión de puntos. La promoción de esta fase es exclusivamente una mejora de ganancia potencial aplicada a una apuesta elegible.
+
+## Migración
+
+Aplicar lib/db/drizzle/0012_cashout_promotions.sql después de la migración 0011. El journal Drizzle queda actualizado al índice 12.
+
+## Verificación requerida
+
+1. Ejecutar typecheck y build de API y frontend.
+2. Ejecutar pruebas unitarias de cálculo de Cash Out.
+3. Aplicar la migración sobre PostgreSQL limpio y sobre una base con migraciones 0000–0011.
+4. Probar cotización vencida, mercado bloqueado, cuota cambiada, apuesta liquidada, fondos inconsistentes y doble aceptación concurrente.
+5. Probar claves promocionales inválidas, vigencia, límite global, límite por usuario, reintento idempotente y límite de ganancia máxima.
+6. Verificar que cashouts y promociones no alteren el importe apostado ni permitan retirar fondos retenidos indebidamente.
+
+## Límites operativos
+
+La fase no habilita apuestas con dinero real. No se realizó despliegue ni se aplicó la migración a una base de producción. La operación comercial requiere revisión independiente de las reglas de Cash Out, las promociones, el cumplimiento regulatorio y los controles financieros.
