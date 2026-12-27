@@ -15,7 +15,7 @@ La operación prevista es Cuba, en CUP, zona horaria `America/Havana` y locale `
 - Soporte.
 - Roles personalizados con permisos explícitos; la gestión de privilegios de administrador permanece reservada al superadministrador.
 
-Las comprobaciones se hacen en el backend contra PostgreSQL en cada solicitud. Ocultar enlaces en el frontend no se considera una barrera de seguridad.
+Las comprobaciones se hacen en el backend contra PostgreSQL en cada solicitud. Las rutas genéricas de usuarios solo exponen y gestionan cuentas de usuario final; bloquear, desbloquear, restablecer contraseñas o cambiar roles de administradores queda reservado al módulo de personal del superadministrador. Ocultar enlaces en el frontend no se considera una barrera de seguridad.
 
 ## Permisos y áreas protegidas
 
@@ -69,13 +69,14 @@ El workflow CI contiene:
 - recorrido de extremo a extremo con PostgreSQL real;
 - prueba de reconocimiento de una base creada desde `database_init.sql`.
 
-Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral y el smoke de PostgreSQL comprueba límites RBAC y bloquea la autoaprobación de depósitos/retiros.
+Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos y separación entre gestión de usuarios finales y cuentas administrativas.
 
 ## Pendiente antes de cerrar la fase
 
 - CI completamente verde sobre el último commit de la rama, incluyendo PostgreSQL real, base baseline y Docker.
-- Pruebas de integración adicionales para bootstrap concurrente, asignación/edición de roles personalizados, protección concurrente del último superadministrador y flujo completo de primera/segunda aprobación.
-- Revisión final de auditoría, permisos de rutas y experiencia de navegación para cada rol.
+- Pruebas de integración adicionales para asignación/edición de roles personalizados y protección concurrente del último superadministrador.
+- Cerrar la revisión de atomicidad y recuperación ante fallos de auditoría en las operaciones críticas.
+- Revisión final de permisos de rutas y experiencia de navegación para cada rol.
 - Verificar la configuración de entorno y el procedimiento de bootstrap en un entorno aislado antes de cualquier operación real.
 
 La PR permanece abierta. No se ha fusionado con `main`, no se han aplicado migraciones a una base operativa y no se ha desplegado.
