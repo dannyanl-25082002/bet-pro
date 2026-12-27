@@ -42,6 +42,7 @@ interface ApiResult<T = any> {
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
 let ciSuperAdminToken: string | undefined;
+let ciSuperAdminId: number | undefined;
 
 async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
@@ -430,6 +431,7 @@ async function main() {
     });
     const superAdminToken: string = superVerified.data?.accessToken;
     ciSuperAdminToken = superAdminToken;
+    ciSuperAdminId = superAdminId;
     check("el superadministrador puede iniciar sesión con MFA",
       superLoginChallenge.data?.twoFactorRequired === true && superVerified.status === 200 && !!superAdminToken,
       superVerified.data);
@@ -476,6 +478,59 @@ async function main() {
     check("el superadministrador no puede desactivar MFA",
       disableSuperMfa.status === 403 && disableSuperMfa.data?.code === "SUPER_ADMIN_MFA_REQUIRED",
       disableSuperMfa.data);
+
+    const secondSuperAdminCreate = await api("POST", "/api/admin/staff", {
+      token: superAdminToken,
+      body: {
+        name: "CI Second Superadmin",
+        username: `ci-superadmin-second-${stamp}`,
+        email: `ci-superadmin-second-${stamp}@example.test`,
+        phone: "5355550005",
+        password: "SecondBootstrap123!",
+        acceptTerms: true,
+        roleKey: "super_admin",
+      },
+    });
+    const secondSuperAdminId = Number(secondSuperAdminCreate.data?.id);
+    check("el superadministrador puede crear otro superadministrador",
+      secondSuperAdminCreate.status === 201 && Number.isSafeInteger(secondSuperAdminId),
+      secondSuperAdminCreate.data);
+    const secondSuperTotp = generateTotpSecret();
+    await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
+      VALUES (${secondSuperAdminId}, true, ${encryptTwoFactorSecret(secondSuperTotp)}, NOW())`);
+    const secondSuperLogin = await api("POST", "/api/auth/login", {
+      body: { email: `ci-superadmin-second-${stamp}@example.test`, password: "SecondBootstrap123!" },
+    });
+    const secondSuperVerified = await api("POST", "/api/auth/2fa/verify", {
+      body: { tempToken: secondSuperLogin.data?.tempToken, code: totpCode(secondSuperTotp) },
+    });
+    const secondSuperToken: string = secondSuperVerified.data?.accessToken;
+    check("el segundo superadministrador inicia sesión con MFA",
+      secondSuperLogin.data?.twoFactorRequired === true && secondSuperVerified.status === 200 && !!secondSuperToken,
+      secondSuperVerified.data);
+    const [demoteFirst, demoteSecond] = await Promise.all([
+      api("PATCH", `/api/admin/staff/${secondSuperAdminId}/role`, {
+        token: superAdminToken, body: { roleKey: "general_admin" },
+      }),
+      api("PATCH", `/api/admin/staff/${superAdminId}/role`, {
+        token: secondSuperToken, body: { roleKey: "general_admin" },
+      }),
+    ]);
+    const successfulDemotions = [demoteFirst, demoteSecond].filter(result => result.status === 200).length;
+    const activeSuperAdmins = await db.execute(sql`SELECT u.id FROM admin_user_roles ur
+      JOIN admin_roles r ON r.id = ur.role_id JOIN users u ON u.id = ur.user_id
+      WHERE r.key = 'super_admin' AND u.status = 'active'`);
+    check("dos degradaciones concurrentes nunca eliminan al último superadministrador",
+      successfulDemotions === 1 && activeSuperAdmins.rows.length === 1,
+      { first: demoteFirst.status, second: demoteSecond.status, remaining: activeSuperAdmins.rows });
+    if (Number((activeSuperAdmins.rows[0] as { id: number }).id) === secondSuperAdminId) {
+      ciSuperAdminToken = secondSuperToken;
+      ciSuperAdminId = secondSuperAdminId;
+    } else {
+      ciSuperAdminToken = superAdminToken;
+      ciSuperAdminId = superAdminId;
+    }
+
     const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
       FROM admin_user_roles ur JOIN admin_roles r ON r.id = ur.role_id WHERE r.key = 'super_admin'`);
     const bootstrapAudit = await db.execute(sql`SELECT id FROM audit_log
