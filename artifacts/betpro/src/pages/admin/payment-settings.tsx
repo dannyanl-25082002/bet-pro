@@ -23,7 +23,7 @@ const DEFAULTS: PaymentForm = {
 };
 
 export default function AdminPaymentSettings() {
-  const { data, refetch } = useGetAdminPaymentInfo();
+  const { data, isLoading, isError, refetch } = useGetAdminPaymentInfo();
   const updatePaymentInfo = useUpdateAdminPaymentInfo();
   const { toast } = useToast();
   const [form, setForm] = useState<PaymentForm>(DEFAULTS);
@@ -61,6 +61,8 @@ export default function AdminPaymentSettings() {
           <p className="text-muted-foreground text-sm mt-1">Configura aquí las cuentas receptoras. Los usuarios verán los métodos activos al solicitar un depósito; los retiros siguen sujetos a saldo por método y aprobación administrativa.</p>
         </div>
 
+        {isLoading && <p className="text-sm text-muted-foreground">Cargando la configuración guardada...</p>}
+        {isError && <p className="text-sm text-destructive">No se pudo cargar la configuración. No guardes cambios hasta poder consultar los datos actuales.</p>}
         <form onSubmit={handleSave} className="space-y-6">
 
           {/* TRANSFERMÓVIL */}
@@ -178,7 +180,7 @@ export default function AdminPaymentSettings() {
             <p className="text-xs text-muted-foreground">La operación actual de BetPro está limitada a Cuba. Los depósitos y retiros cripto permanecen desactivados.</p>
           </div>
 
-          <Button type="submit" disabled={updatePaymentInfo.isPending} className="w-full">
+          <Button type="submit" disabled={isLoading || isError || updatePaymentInfo.isPending} className="w-full">
             {updatePaymentInfo.isPending ? "Guardando..." : "Guardar configuración de pagos"}
           </Button>
         </form>
