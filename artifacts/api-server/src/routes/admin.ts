@@ -34,13 +34,6 @@ function isUniqueViolation(err: unknown): boolean {
   return e?.code === "23505" || e?.cause?.code === "23505";
 }
 
-/** ¿Queda otro administrador activo además de este? Evita dejar la plataforma sin admins. */
-async function otherActiveAdminExists(excludeUserId: number): Promise<boolean> {
-  const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"), sql`${usersTable.id} <> ${excludeUserId}`));
-  return row.count > 0;
-}
-
 const defaultBettingSettings = DEFAULT_BETTING_SETTINGS;
 
 // GET /api/admin/dashboard
