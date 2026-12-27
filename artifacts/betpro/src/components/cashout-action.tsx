@@ -7,6 +7,7 @@ import { Wallet } from "lucide-react";
 export default function CashoutAction({ betId, onDone }: { betId: number; onDone: () => void }) {
   const [quote, setQuote] = useState<{ quoteId: number; amount: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
   const { toast } = useToast();
 
   const requestQuote = async () => {
@@ -14,6 +15,7 @@ export default function CashoutAction({ betId, onDone }: { betId: number; onDone
     try {
       const result = await customFetch<{ quoteId: number; amount: number }>(`/api/bets/${betId}/cashout/quote`, { method: "POST" });
       setQuote(result);
+      setIdempotencyKey(crypto.randomUUID());
     } catch (error: any) {
       toast({ title: "Cash Out no disponible", description: error?.data?.error || "No se pudo calcular una oferta.", variant: "destructive" });
     } finally { setBusy(false); }
@@ -25,11 +27,12 @@ export default function CashoutAction({ betId, onDone }: { betId: number; onDone
     try {
       await customFetch(`/api/bets/${betId}/cashout`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey ?? crypto.randomUUID() },
         body: JSON.stringify({ quoteId: quote.quoteId }),
       });
       toast({ title: "Cash Out realizado", description: `Se acreditaron $${quote.amount.toFixed(2)} en tu saldo.` });
       setQuote(null);
+      setIdempotencyKey(null);
       onDone();
     } catch (error: any) {
       toast({ title: "Cash Out rechazado", description: error?.data?.error || "La oferta expiró o la apuesta cambió.", variant: "destructive" });
