@@ -197,6 +197,7 @@ router.put("/roles/:roleId/permissions", requireSuperAdmin, async (req, res) => 
     if (!Array.isArray(permissions) || permissions.length > 40 || !permissions.every((p: unknown) => typeof p === "string") || new Set(permissions).size !== permissions.length) return res.status(400).json({ error: "Lista de permisos no válida" });
     if (permissions.includes("admins.manage")) return res.status(400).json({ error: "La gestión de administradores es exclusiva del superadministrador" });
     const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12002)`);
       const [role] = await tx.select().from(adminRolesTable).where(eq(adminRolesTable.id, roleId)).for("update").limit(1);
       if (!role) throw new Error("ROLE_NOT_FOUND");
       if (role.isSystem) throw new Error("SYSTEM_ROLE_IMMUTABLE");
