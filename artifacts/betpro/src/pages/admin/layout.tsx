@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
-import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck } from "lucide-react";
+import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -19,6 +19,7 @@ const NAV = [
   { label: "Controles", href: "/admin/betting-settings", icon: SlidersHorizontal },
   { label: "Soporte", href: "/admin/support", icon: Headset },
   { label: "Seguridad", href: "/admin/security", icon: LockKeyhole },
+  { label: "Verificar edad", href: "/admin/age-verification", icon: ShieldCheck },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
