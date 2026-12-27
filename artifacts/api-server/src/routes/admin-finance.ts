@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, settingsTable } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { requireAdmin, requireSuperAdmin } from "../middlewares/auth.middleware";
+import { requirePermission, requireSuperAdmin } from "../middlewares/auth.middleware";
 
 const router = Router();
 
@@ -9,7 +9,7 @@ const router = Router();
  * Read-only reconciliation. A discrepancy is reported, never silently repaired.
  * Retained funds should equal pending bet allocations plus pending withdrawals.
  */
-router.get("/reconciliation", requireAdmin, async (req, res) => {
+router.get("/reconciliation", requirePermission("finance.withdrawals.review"), async (req, res) => {
   try {
     const result = await db.execute(sql`WITH method_balances AS (
       SELECT user_id, COALESCE(SUM(available_balance), 0) AS available,
