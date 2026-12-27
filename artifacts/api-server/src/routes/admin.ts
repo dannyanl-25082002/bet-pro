@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable } from "@workspace/db";
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
@@ -44,7 +44,7 @@ async function otherActiveAdminExists(excludeUserId: number): Promise<boolean> {
 const defaultBettingSettings = DEFAULT_BETTING_SETTINGS;
 
 // GET /api/admin/dashboard
-router.get("/dashboard", requireAdmin, async (req, res) => {
+router.get("/dashboard", requirePermission("dashboard.view"), async (req, res) => {
   try {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const todayStart = sql`${today.toISOString()}::timestamp`;
@@ -89,7 +89,7 @@ router.get("/dashboard", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/users
-router.get("/users", requireAdmin, async (req, res) => {
+router.get("/users", requirePermission("users.read"), async (req, res) => {
   try {
     const { search, status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -113,7 +113,7 @@ router.get("/users", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users
-router.post("/users", requireAdmin, async (req, res) => {
+router.post("/users", requirePermission("users.manage"), async (req, res) => {
   try {
     const role = req.body?.role ?? "user";
     if (role !== "user") return res.status(403).json({ error: "La creación de administradores requiere el flujo exclusivo de superadministrador" });
@@ -135,7 +135,7 @@ router.post("/users", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/users/:id
-router.get("/users/:id", requireAdmin, async (req, res) => {
+router.get("/users/:id", requirePermission("users.read"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
@@ -161,7 +161,7 @@ router.get("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/admin/users/:id
-router.patch("/users/:id", requireAdmin, async (req, res) => {
+router.patch("/users/:id", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
@@ -195,7 +195,7 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/admin/users/:id
-router.delete("/users/:id", requireAdmin, async (req, res) => {
+router.delete("/users/:id", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
@@ -233,7 +233,7 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/balance
-router.post("/users/:id/balance", requireAdmin, async (req, res) => {
+router.post("/users/:id/balance", requirePermission("finance.withdrawals.review"), async (req, res) => {
   try {
     const { amount, type, method } = req.body ?? {};
     const idempotencyKey = req.get("Idempotency-Key")?.trim();
@@ -326,7 +326,7 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/block
-router.post("/users/:id/block", requireAdmin, async (req, res) => {
+router.post("/users/:id/block", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
@@ -345,7 +345,7 @@ router.post("/users/:id/block", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/unblock
-router.post("/users/:id/unblock", requireAdmin, async (req, res) => {
+router.post("/users/:id/unblock", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     await db.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId));
@@ -358,7 +358,7 @@ router.post("/users/:id/unblock", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/reset-password
-router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
+router.post("/users/:id/reset-password", requirePermission("users.manage"), async (req, res) => {
   try {
     const { newPassword } = req.body ?? {};
     const passwordError = validatePassword(newPassword);
@@ -380,7 +380,7 @@ router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
 
 // GET /api/admin/pending-selections
 // Selecciones de eventos ya liquidados que el sistema no pudo resolver solo y esperan decisión de un admin.
-router.get("/pending-selections", requireAdmin, async (req, res) => {
+router.get("/pending-selections", requirePermission("bets.read"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query);
     const where = and(eq(betSelectionsTable.status, "pending"), eq(eventsTable.status, "finished"));
@@ -409,7 +409,7 @@ router.get("/pending-selections", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/deposits
-router.get("/deposits", requireAdmin, async (req, res) => {
+router.get("/deposits", requirePermission("finance.deposits.review"), async (req, res) => {
   try {
     const { status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -434,7 +434,7 @@ router.get("/deposits", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/withdrawals
-router.get("/withdrawals", requireAdmin, async (req, res) => {
+router.get("/withdrawals", requirePermission("finance.withdrawals.review"), async (req, res) => {
   try {
     const { status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -457,7 +457,7 @@ router.get("/withdrawals", requireAdmin, async (req, res) => {
 
 // GET /api/admin/settlement-audit
 // Evidencia append-only de cierres de eventos, resoluciones manuales y liquidaciones forzadas.
-router.get("/settlement-audit", requireAdmin, async (req, res) => {
+router.get("/settlement-audit", requirePermission("audit.view"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query);
     const entityType = typeof req.query.entityType === "string" ? req.query.entityType : undefined;
@@ -480,7 +480,7 @@ router.get("/settlement-audit", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/bets
-router.get("/bets", requireAdmin, async (req, res) => {
+router.get("/bets", requirePermission("bets.read"), async (req, res) => {
   try {
     const { userId, status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -506,7 +506,7 @@ router.get("/bets", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/bets/:id/settle
-router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
+router.post("/bets/:id/settle", requirePermission("bets.settle"), async (req, res) => {
   try {
     const betId = parseInt(req.params.id as string);
     const { status, notes } = req.body;
@@ -564,7 +564,7 @@ function defaultPaymentInfo() {
 }
 
 // GET /api/admin/payment-info
-router.get("/payment-info", requireAdmin, async (req, res) => {
+router.get("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
     if (!setting) return res.json(defaultPaymentInfo());
@@ -576,7 +576,7 @@ router.get("/payment-info", requireAdmin, async (req, res) => {
 });
 
 // PUT /api/admin/payment-info
-router.put("/payment-info", requireAdmin, async (req, res) => {
+router.put("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
     const { transfermovil, enzona, saldoMovil, crypto } = req.body;
     const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
@@ -594,7 +594,7 @@ router.put("/payment-info", requireAdmin, async (req, res) => {
   }
 });
 
-router.get("/betting-settings", requireAdmin, async (req, res) => {
+router.get("/betting-settings", requirePermission("settings.manage"), async (req, res) => {
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
     return res.json(parseBettingSettings(setting?.value));
@@ -604,7 +604,7 @@ router.get("/betting-settings", requireAdmin, async (req, res) => {
   }
 });
 
-router.put("/betting-settings", requireAdmin, async (req, res) => {
+router.put("/betting-settings", requirePermission("settings.manage"), async (req, res) => {
   try {
     const next = {
       minStake: Number(req.body.minStake),
@@ -629,7 +629,7 @@ router.put("/betting-settings", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/audit-log
-router.get("/audit-log", requireAdmin, async (req, res) => {
+router.get("/audit-log", requirePermission("audit.view"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query, { defaultLimit: 50, maxLimit: 200 });
     const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(auditLogTable);
