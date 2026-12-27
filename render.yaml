@@ -107,7 +107,7 @@ services:
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://betpro-api.onrender.com/api/*
+        destination: https://betpro-api-p3dv.onrender.com/api/*
       - type: rewrite
         source: /*
         destination: /index.html
