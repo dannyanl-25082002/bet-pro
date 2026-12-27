@@ -5,7 +5,6 @@ import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { useToast } from "@/hooks/use-toast";
 import { ShieldCheck } from "lucide-react";
 
@@ -45,7 +44,23 @@ export default function LoginTwoFactorPage() {
         <div className="text-center space-y-2"><div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto"><ShieldCheck className="w-6 h-6 text-primary" /></div><h1 className="text-2xl font-black">Verificación de seguridad</h1><p className="text-sm text-muted-foreground">Introduce el código de tu aplicación autenticadora.</p></div>
         <form onSubmit={submit} className="space-y-5">
           {!recoveryMode ? (
-            <div className="flex justify-center"><InputOTP maxLength={6} value={code} onChange={setCode} render={({ slots }) => <InputOTPGroup>{slots.map((slot, index) => <InputOTPSlot key={index} {...slot} index={index} />)}</InputOTPGroup>} /></div>
+            <div className="space-y-2">
+              <Label htmlFor="auth-code">Código de autenticación</Label>
+              <Input
+                id="auth-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                value={code}
+                onChange={event => setCode(event.target.value.replace(/\\D/g, "").slice(0, 6))}
+                placeholder="000000"
+                autoComplete="one-time-code"
+                aria-describedby="auth-code-help"
+                required
+              />
+              <p id="auth-code-help" className="text-xs text-muted-foreground">Introduce los seis dígitos de tu aplicación autenticadora.</p>
+            </div>
           ) : (
             <div className="space-y-2"><Label htmlFor="recovery-code">Código de recuperación</Label><Input id="recovery-code" value={recoveryCode} onChange={e => setRecoveryCode(e.target.value.toUpperCase())} placeholder="XXXXXXXXXX" autoComplete="one-time-code" /></div>
           )}
