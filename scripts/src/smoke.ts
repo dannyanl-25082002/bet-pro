@@ -423,7 +423,7 @@ async function main() {
       superVerified.data);
     const staffAccess = await api("GET", "/api/admin/staff", { token: superAdminToken });
     check("el superadministrador con MFA accede a la gestión de personal",
-      staffAccess.status === 200 && Array.isArray(staffAccess.data?.staff),
+      staffAccess.status === 200 && Array.isArray(staffAccess.data?.data),
       staffAccess.data);
     const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
       FROM admin_user_roles ur JOIN admin_roles r ON r.id = ur.role_id WHERE r.key = 'super_admin'`);
