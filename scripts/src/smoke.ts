@@ -437,6 +437,10 @@ async function main() {
     check("el superadministrador con MFA accede a la gestión de personal",
       staffAccess.status === 200 && Array.isArray(staffAccess.data?.data),
       staffAccess.data);
+    const superPermissions = await api("GET", "/api/admin/access/permissions", { token: superAdminToken });
+    check("el superadministrador recibe todos sus permisos efectivos para la navegación",
+      superPermissions.status === 200 && superPermissions.data?.permissions?.includes("admins.manage"),
+      superPermissions.data);
 
     const customRoleKey = `ci_support_${stamp}`;
     const customRoleCreate = await api("POST", "/api/admin/staff/roles", {
@@ -544,6 +548,12 @@ async function main() {
     (await api("GET", "/api/admin/staff", { token: admin })).status === 403);
   check("un administrador general no puede cambiar el umbral reservado al superadministrador",
     (await api("GET", "/api/admin/withdrawal-approval-settings", { token: admin })).status === 403);
+  const generalPermissions = await api("GET", "/api/admin/access/permissions", { token: admin });
+  check("el administrador general recibe solo sus permisos asignados",
+    generalPermissions.status === 200 &&
+    generalPermissions.data?.permissions?.includes("finance.withdrawals.review") &&
+    !generalPermissions.data?.permissions?.includes("admins.manage"),
+    generalPermissions.data);
 
   const selfDepositResult = await db.execute(sql`INSERT INTO deposits (user_id, amount, method, from_phone, reference)
     VALUES (${adminUserId}, 1, 'transfermovil', '5355550000', ${`SELFDEP${stamp}`}) RETURNING id`);
