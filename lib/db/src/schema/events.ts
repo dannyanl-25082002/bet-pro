@@ -8,6 +8,7 @@ export const marketTypeEnum = pgEnum("market_type", ["winner", "double_chance", 
 
 export const eventsTable = pgTable("events", {
   id: serial("id").primaryKey(),
+  externalId: integer("external_id").unique(),
   sportId: integer("sport_id").notNull().references(() => sportsTable.id),
   leagueId: integer("league_id").notNull().references(() => leaguesTable.id),
   homeTeamId: integer("home_team_id").notNull().references(() => teamsTable.id),

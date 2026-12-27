@@ -700,6 +700,15 @@ async function main() {
     restoreAgeReview.status === 200 && restoreAgeReview.data?.status === "verified",
     restoreAgeReview.data);
 
+  // Configuración de método exclusivamente para la base PostgreSQL efímera del CI.
+  // No utiliza ni modifica cuentas reales de producción.
+  await db.execute(sql`INSERT INTO settings (key, value) VALUES ('payment_info', ${JSON.stringify({
+    transfermovil: { enabled: true, cardNumber: "0000000000000000", holderName: "CI Test Account", bank: "CI Test Bank", instructions: "Solo entorno automatizado" },
+    enzona: { enabled: false, accountNumber: "", holderName: "", instructions: "" },
+    saldoMovil: { enabled: false, phone: "", holderName: "", carrier: "ETECSA", instructions: "" },
+    crypto: { enabled: false },
+  })}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
   const depositBody = { amount: 100, method: "transfermovil", fromPhone: "5355550000", reference, proofImageUrl: PROOF };
@@ -802,7 +811,9 @@ async function main() {
   check("el endpoint limita cotizaciones concurrentes a 20 por minuto y cuenta", allowedQuotes === 20 && blockedQuotes === 1, { allowedQuotes, blockedQuotes });
   const limitedQuote = quoteAttempts.find(result => result.status === 429);
   check("el bloqueo devuelve Retry-After y código explícito", !!limitedQuote && limitedQuote.data?.code === "CASHOUT_RATE_LIMITED" && Number(limitedQuote.data?.retryAfterSeconds) > 0);
-  await db.execute(sql`DELETE FROM cashout_quotes WHERE bet_id = ${betId} AND user_id = ${userId}`);
+  if (Number.isSafeInteger(betId) && betId > 0) {
+    await db.execute(sql`DELETE FROM cashout_quotes WHERE bet_id = ${betId} AND user_id = ${userId}`);
+  }
   await quoteLimiter.reset(quoteLimitKey);
 
   log("\n5b. Ejecución transaccional de Cash Out");

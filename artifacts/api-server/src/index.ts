@@ -4,6 +4,7 @@ import { beginDraining } from "./lib/runtime-state";
 import { runMigrations } from "./lib/migrate";
 import { pool } from "@workspace/db";
 import { initializeSuperAdminFromEnvironment } from "./routes/admin-bootstrap";
+import { scheduleFootballProviderSync } from "./lib/api-football";
 
 const rawPort = process.env["PORT"];
 if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
@@ -34,6 +35,7 @@ async function main() {
 
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
+    scheduleFootballProviderSync();
   });
 
   let shuttingDown = false;
