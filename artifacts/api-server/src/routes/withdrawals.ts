@@ -9,6 +9,7 @@ import { getPaymentBalances, PAYMENT_METHODS, type PaymentMethod } from "../lib/
 import { validateIdParam } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
 import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
+import { requiresSecondWithdrawalApproval } from "../lib/withdrawal-approval";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -187,11 +188,17 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
     const envThreshold = Number(process.env.WITHDRAWAL_SECOND_APPROVAL_THRESHOLD ?? 0);
     const configuredThreshold = thresholdSetting ? Number(thresholdSetting.value) : envThreshold;
     const threshold = Number.isFinite(configuredThreshold) && configuredThreshold > 0 ? configuredThreshold : 0;
-    const needsSecondApproval = action === "completed" && threshold > 0 && Number(w.amount) >= threshold;
+    const needsSecondApproval = requiresSecondWithdrawalApproval({
+      action,
+      persistedRequirement: w.secondApprovalRequired,
+      firstApproverId: w.reviewedBy,
+      amount: Number(w.amount),
+      threshold,
+    });
 
     if (needsSecondApproval && !w.reviewedBy) {
       const [firstApproval] = await db.update(withdrawalsTable)
-        .set({ reviewedBy: req.userId!, reviewedAt: new Date(), adminNotes: typeof adminNotes === "string" ? adminNotes : null })
+        .set({ reviewedBy: req.userId!, reviewedAt: new Date(), secondApprovalRequired: true, adminNotes: typeof adminNotes === "string" ? adminNotes : null })
         .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending"), isNull(withdrawalsTable.reviewedBy)))
         .returning();
       if (!firstApproval) return res.status(409).json({ error: "El retiro ya recibió una primera aprobación o fue procesado" });
