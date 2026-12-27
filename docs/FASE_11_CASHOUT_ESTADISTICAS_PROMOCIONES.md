@@ -4,7 +4,9 @@
 
 - POST /api/bets/:id/cashout/quote crea una cotización vinculada al usuario y a la apuesta, válida durante 15 segundos.
 - POST /api/bets/:id/cashout acepta la cotización una sola vez. La clave Idempotency-Key es obligatoria.
-- La cotización se calcula con la ganancia potencial almacenada y el producto de las cuotas actuales de las selecciones pendientes. Se aplica un margen configurable mediante CASHOUT_MARGIN_BPS (por defecto 800 puntos básicos; máximo 3000).
+- La cotización se calcula con la ganancia potencial almacenada, las cuotas originales de todas las selecciones, las cuotas originales de selecciones ya ganadas y las cuotas actuales de las pendientes. Las selecciones anuladas aportan factor neutro. Esto evita sobrevalorar combinadas parcialmente liquidadas. Se aplica un margen configurable mediante CASHOUT_MARGIN_BPS (por defecto 800 puntos básicos; máximo 3000).
+- Las solicitudes de cotización están limitadas por cuenta a 20 por minuto mediante el limitador compartido PostgreSQL; el bloqueo devuelve HTTP 429 y Retry-After.
+- La aceptación comprueba la huella y el tipo de la clave de idempotencia; una clave asociada a otra operación o payload no se puede reutilizar.
 - La ejecución vuelve a comprobar cuotas, mercados, eventos y saldo dentro de una transacción PostgreSQL. Marca la apuesta como cashed_out, cierra sus selecciones pendientes, libera el saldo retenido y acredita el importe ofrecido.
 - Se registra la operación bet_cashout en el registro financiero inmutable y un movimiento de tipo adjustment.
 - Si el mercado deja de estar disponible, la cotización vence o cambia el importe, la operación se rechaza y debe solicitarse una cotización nueva.
@@ -13,7 +15,7 @@ La cotización es un cálculo interno de la plataforma de demostración, no una 
 
 ## Estadísticas
 
-GET /api/bets/stats?from=<ISO>&to=<ISO> ejecuta agregaciones en PostgreSQL sin cargar todas las apuestas en memoria. Devuelve totales por estado, volumen apostado, pagos de apuestas ganadas, pagos por Cash Out y win rate. El rango es opcional y to es exclusivo.
+GET /api/bets/stats?from=<ISO>&to=<ISO> ejecuta agregaciones en PostgreSQL sin cargar todas las apuestas en memoria. Devuelve totales por estado, volumen apostado, pagos de apuestas ganadas, pagos por Cash Out y win rate. El win rate usa únicamente apuestas decididas (ganadas + perdidas); excluye pendientes, anuladas y Cash Out. El rango es opcional y to es exclusivo.
 
 Los informes administrativos y el dashboard incluyen los pagos de Cash Out al calcular el total pagado y el resultado de la plataforma.
 
