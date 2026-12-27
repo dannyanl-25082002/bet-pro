@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable } from "@workspace/db";
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
-import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
