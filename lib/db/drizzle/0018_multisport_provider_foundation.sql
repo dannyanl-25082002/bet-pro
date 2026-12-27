@@ -73,6 +73,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS provider_sync_state_unique
 -- Add the requested sports without replacing or resetting existing records.
 INSERT INTO sports (name, slug, icon, is_active)
 VALUES
+  ('Fútbol', 'futbol', '⚽', true),
   ('Baloncesto', 'baloncesto', '🏀', true),
   ('Tenis', 'tenis', '🎾', true),
   ('Béisbol', 'beisbol', '⚾', true),
