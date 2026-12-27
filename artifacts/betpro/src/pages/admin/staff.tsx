@@ -4,12 +4,18 @@ import AdminLayout from "./layout";
 
 type Staff = { userId: number; name: string; username: string; email: string; status: "active" | "blocked"; roleKey: string; roleName: string; assignedAt: string };
 type AdminRole = { id: number; key: string; name: string; isSystem: boolean; permissions: string[] };
+type Permission = { key: string; description: string };
 
 const EMPTY_FORM = { name: "", username: "", email: "", phone: "", password: "", roleKey: "finance_admin", acceptTerms: false };
 
 export default function AdminStaffPage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [roleName, setRoleName] = useState("");
+  const [roleKey, setRoleKey] = useState("");
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
+  const [roleDrafts, setRoleDrafts] = useState<Record<number, string[]>>({});
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -20,12 +26,15 @@ export default function AdminStaffPage() {
     setLoading(true);
     setError("");
     try {
-      const [staffResult, roleResult] = await Promise.all([
+      const [staffResult, roleResult, permissionResult] = await Promise.all([
         customFetch<{ data: Staff[] }>("/api/admin/staff"),
         customFetch<{ data: AdminRole[] }>("/api/admin/staff/roles"),
+        customFetch<{ data: Permission[] }>("/api/admin/staff/permissions"),
       ]);
       setStaff(staffResult.data);
       setRoles(roleResult.data);
+      setPermissions(permissionResult.data.filter(p => p.key !== "admins.manage"));
+      setRoleDrafts(Object.fromEntries(roleResult.data.filter(r => !r.isSystem).map(r => [r.id, r.permissions])));
     } catch (err) {
       setError((err as Error).message || "No se pudo cargar el personal. Esta sección requiere permisos de superadministrador y MFA.");
     } finally {
@@ -63,6 +72,22 @@ export default function AdminStaffPage() {
       setMessage("Rol actualizado.");
       await load();
     } catch (err) { setError((err as Error).message || "No se pudo cambiar el rol"); }
+  }
+
+
+  async function createRole(event: FormEvent) {
+    event.preventDefault(); setSaving(true); setError(""); setMessage("");
+    try {
+      await customFetch("/api/admin/staff/roles", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: roleKey, name: roleName, permissions: selectedPermissions }) });
+      setRoleKey(""); setRoleName(""); setSelectedPermissions([]); setMessage("Rol personalizado creado."); await load();
+    } catch (err) { setError((err as Error).message || "No se pudo crear el rol"); } finally { setSaving(false); }
+  }
+  async function saveRolePermissions(roleId: number) {
+    setSaving(true); setError(""); setMessage("");
+    try {
+      await customFetch(`/api/admin/staff/roles/${roleId}/permissions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ permissions: roleDrafts[roleId] ?? [] }) });
+      setMessage("Permisos del rol actualizados."); await load();
+    } catch (err) { setError((err as Error).message || "No se pudieron guardar los permisos"); } finally { setSaving(false); }
   }
 
   async function blockStaff(userId: number) {
@@ -139,18 +164,27 @@ export default function AdminStaffPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-border bg-card p-4">
-          <h2 className="font-bold mb-3">Roles y permisos</h2>
+        <section className="rounded-xl border border-border bg-card p-4 space-y-4">
+          <div><h2 className="font-bold">Roles y permisos</h2><p className="text-xs text-muted-foreground mt-1">Los roles de sistema están protegidos. Crea roles propios con permisos explícitos.</p></div>
+          <form onSubmit={createRole} className="space-y-3 rounded-lg border border-border p-3">
+            <h3 className="text-sm font-semibold">Crear rol personalizado</h3>
+            <div className="grid sm:grid-cols-2 gap-2">
+              <input required pattern="[a-z][a-z0-9_]{2,39}" className="rounded-md border border-border bg-background p-2 text-sm" placeholder="clave_del_rol" value={roleKey} onChange={e => setRoleKey(e.target.value)} />
+              <input required minLength={3} maxLength={80} className="rounded-md border border-border bg-background p-2 text-sm" placeholder="Nombre del rol" value={roleName} onChange={e => setRoleName(e.target.value)} />
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {permissions.map(permission => <label key={permission.key} className="flex items-start gap-2 text-xs"><input type="checkbox" checked={selectedPermissions.includes(permission.key)} onChange={e => setSelectedPermissions(current => e.target.checked ? [...current, permission.key] : current.filter(p => p !== permission.key))} /><span><span className="font-medium">{permission.key}</span><span className="block text-muted-foreground">{permission.description}</span></span></label>)}
+            </div>
+            <button disabled={saving || selectedPermissions.length === 0} className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50">Crear rol</button>
+          </form>
           <div className="grid gap-3 sm:grid-cols-2">
-            {roles.map(role => (
-              <article key={role.id} className="rounded-lg border border-border p-3">
-                <div className="font-semibold">{role.name}</div>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {role.permissions.map(permission => <span key={permission} className="rounded bg-muted px-2 py-1 text-[10px]">{permission}</span>)}
-                </div>
-                {role.isSystem && <p className="mt-2 text-[10px] text-muted-foreground">Rol de sistema protegido.</p>}
-              </article>
-            ))}
+            {roles.map(role => <article key={role.id} className="rounded-lg border border-border p-3">
+              <div className="font-semibold">{role.name}</div>
+              {role.isSystem ? <><div className="mt-2 flex flex-wrap gap-1">{role.permissions.map(permission => <span key={permission} className="rounded bg-muted px-2 py-1 text-[10px]">{permission}</span>)}</div><p className="mt-2 text-[10px] text-muted-foreground">Rol de sistema protegido.</p></> : <>
+                <div className="mt-3 space-y-2">{permissions.map(permission => <label key={permission.key} className="flex items-start gap-2 text-xs"><input type="checkbox" checked={(roleDrafts[role.id] ?? role.permissions).includes(permission.key)} onChange={e => setRoleDrafts(current => { const existing = current[role.id] ?? role.permissions; return { ...current, [role.id]: e.target.checked ? [...existing, permission.key] : existing.filter(p => p !== permission.key) }; })} /><span>{permission.key}</span></label>)}</div>
+                <button disabled={saving} onClick={() => void saveRolePermissions(role.id)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50">Guardar permisos</button>
+              </>}
+            </article>)}
           </div>
         </section>
       </div>
