@@ -66,7 +66,7 @@ function PrivateRoute({ component: Component, adminOnly = false }: { component: 
 
 function PublicRoute({ component: Component }: { component: React.ComponentType }) {
   const { isAuthenticated, isLoading } = useAuth();
-  if (isLoading) return null;
+  if (isLoading) return <div className="min-h-screen bg-background flex items-center justify-center"><div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" role="status" aria-label="Comprobando sesión" /></div>;
   if (isAuthenticated) return <Redirect to="/" />;
   return <Component />;
 }
@@ -86,7 +86,8 @@ function Router() {
       <Route path="/favorites">{() => <PrivateRoute component={FavoritesPage} />}</Route>
       <Route path="/support">{() => <PrivateRoute component={SupportPage} />}</Route>
       <Route path="/login">{() => <PublicRoute component={LoginPage} />}</Route>
-      <Route path="/login/2fa">{() => <PublicRoute component={LoginTwoFactorPage} />}</Route>
+      {/* El desafío 2FA usa un token temporal y no debe esperar la restauración de una sesión anterior. */}
+      <Route path="/login/2fa" component={LoginTwoFactorPage} />
       <Route path="/register">{() => <PublicRoute component={RegisterPage} />}</Route>
       <Route path="/verify-email" component={VerifyEmailPage} />
       <Route path="/terms" component={TermsPage} />
