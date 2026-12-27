@@ -7,7 +7,8 @@ const BASE_URL = "https://v3.football.api-sports.io";
 const STATE_KEY = "api_football_quota_state";
 const DAILY_BUDGET = 90;
 const ODDS_FIXTURES_PER_SYNC = Math.min(8, Math.max(0, Number(process.env.API_FOOTBALL_ODDS_FIXTURES_PER_SYNC) || 5));
-const SYNC_INTERVAL_MS = Math.max(60 * 60 * 1000, Number(process.env.API_FOOTBALL_SYNC_INTERVAL_MS) || 2 * 60 * 60 * 1000);
+// API-Football actualiza las cuotas prepartido cada 3 horas; no consultarlas con mayor frecuencia.
+const SYNC_INTERVAL_MS = Math.max(3 * 60 * 60 * 1000, Number(process.env.API_FOOTBALL_SYNC_INTERVAL_MS) || 3 * 60 * 60 * 1000);
 const MAX_FIXTURES_PER_SYNC = 300;
 
 type ProviderResponse<T> = { response?: T[]; errors?: Record<string, unknown> | unknown[]; results?: number };
