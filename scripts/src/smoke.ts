@@ -426,7 +426,7 @@ async function main() {
       body: { email: bootstrapBody.email, password: bootstrapBody.password },
     });
     const superVerified = await api("POST", "/api/auth/2fa/verify", {
-      body: { tempToken: superLoginChallenge.data?.tempToken, code: totpCode(superTotpSecret) },
+      body: { tempToken: superLoginChallenge.data?.tempToken, code: verifiedSetup.data?.recoveryCodes?.[0] },
     });
     const superAdminToken: string = superVerified.data?.accessToken;
     ciSuperAdminToken = superAdminToken;
