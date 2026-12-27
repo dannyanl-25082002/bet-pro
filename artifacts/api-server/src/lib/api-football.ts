@@ -243,15 +243,17 @@ export async function syncFootballProvider() {
       if (result) imported.push({ fixtureId: fixture.fixture.id, eventId: result.event.id, status: result.status });
     }
     const oddsTargets = imported.filter(item => item.status === "upcoming" || item.status === "live").slice(0, ODDS_FIXTURES_PER_SYNC);
+    let oddsFailures = 0;
     for (const item of oddsTargets) {
       try { await syncOdds(item.fixtureId, item.eventId, item.status === "live"); }
       catch (error) {
         if (error instanceof Error && error.message === "API_FOOTBALL_DAILY_BUDGET_REACHED") throw error;
+        oddsFailures += 1;
         // Un fallo de cuotas no invalida los partidos importados ni borra las cuotas anteriores.
       }
     }
-    await updateState({ lastSyncAt: new Date().toISOString(), lastError: null, importedFixtures: imported.length });
-    return { importedFixtures: imported.length, oddsRequested: oddsTargets.length, from, to };
+    await updateState({ lastSyncAt: new Date().toISOString(), lastError: oddsFailures ? "API_FOOTBALL_ODDS_UNAVAILABLE_OR_LIMITED" : null, importedFixtures: imported.length });
+    return { importedFixtures: imported.length, oddsRequested: oddsTargets.length, oddsFailures, from, to };
   } catch (error) {
     const message = error instanceof Error ? error.message : "API_FOOTBALL_SYNC_FAILED";
     await updateState({ lastError: message, lastSyncAt: new Date().toISOString() });
