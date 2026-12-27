@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth.middleware";
 import { cleanString } from "../lib/input";
 import { checkSelfExclusionChange } from "../lib/responsible";
@@ -80,7 +80,7 @@ router.get("/responsible-settings", requireAuth, async (req, res) => {
 
 router.patch("/responsible-settings", requireAuth, async (req, res) => {
   try {
-    const { dailyBetLimit, weeklyBetLimit, monthlyBetLimit, selfExcludedUntil } = req.body;
+    const { dailyBetLimit, weeklyBetLimit, monthlyBetLimit, selfExcludedUntil } = req.body ?? {};
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     for (const [key, value] of [["dailyBetLimit", dailyBetLimit], ["weeklyBetLimit", weeklyBetLimit], ["monthlyBetLimit", monthlyBetLimit]] as const) {
       if (value !== undefined && value !== null && (!Number.isFinite(Number(value)) || Number(value) < 1 || Number(value) > 1_000_000_000)) {
@@ -88,21 +88,60 @@ router.patch("/responsible-settings", requireAuth, async (req, res) => {
       }
       if (value !== undefined) updates[key] = value === null ? null : String(value);
     }
+    let requested: Date | null | undefined;
     if (selfExcludedUntil !== undefined) {
-      const [current] = await db.select({ selfExcludedUntil: usersTable.selfExcludedUntil }).from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
-      let requested: Date | null = null;
+      requested = null;
       if (selfExcludedUntil !== null && selfExcludedUntil !== "") {
         requested = new Date(selfExcludedUntil);
-        if (Number.isNaN(requested.getTime()) || requested <= new Date()) return res.status(400).json({ error: "La fecha de autoexclusión debe ser futura" });
+        if (Number.isNaN(requested.getTime()) || requested <= new Date()) {
+          return res.status(400).json({ error: "La fecha de autoexclusión debe ser futura" });
+        }
       }
-      // Una autoexclusión activa no se puede levantar ni acortar, solo ampliar.
-      const blocked = checkSelfExclusionChange(current?.selfExcludedUntil, requested);
-      if (blocked) return res.status(400).json({ error: blocked });
-      updates.selfExcludedUntil = requested;
     }
-    const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, req.userId!)).returning();
+
+    const user = await db.transaction(async (tx) => {
+      const userStateResult = await tx.execute(sql`SELECT id, self_excluded_until FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const userState = userStateResult.rows[0] as { id: number; self_excluded_until: Date | null } | undefined;
+      if (!userState) return null;
+      const controlsResult = await tx.execute(sql`SELECT self_excluded_until, self_exclusion_permanent
+        FROM responsible_gaming_controls WHERE user_id = ${req.userId} FOR UPDATE`);
+      const controls = controlsResult.rows[0] as { self_excluded_until: Date | null; self_exclusion_permanent: boolean } | undefined;
+      if (requested !== undefined) {
+        if (controls?.self_exclusion_permanent) {
+          throw new Error("RG_LOCKED:Una autoexclusión permanente no se puede modificar.");
+        }
+        const exclusions = [userState.self_excluded_until, controls?.self_excluded_until]
+          .filter(Boolean).map(value => new Date(String(value)));
+        const current = exclusions.sort((a, b) => a.getTime() - b.getTime()).at(-1);
+        const blocked = checkSelfExclusionChange(current, requested);
+        if (blocked) throw new Error("RG_LOCKED:" + blocked);
+        updates.selfExcludedUntil = requested;
+      }
+
+      const [updated] = await tx.update(usersTable).set(updates).where(eq(usersTable.id, req.userId!)).returning();
+      if (requested !== undefined) {
+        await tx.execute(sql`INSERT INTO responsible_gaming_controls (user_id, self_excluded_until)
+          VALUES (${req.userId}, ${requested})
+          ON CONFLICT (user_id) DO UPDATE SET self_excluded_until = EXCLUDED.self_excluded_until, updated_at = now()`);
+      }
+      const changed = dailyBetLimit !== undefined || weeklyBetLimit !== undefined ||
+        monthlyBetLimit !== undefined || requested !== undefined;
+      if (changed) {
+        const action = requested !== undefined
+          ? requested === null ? "limits_updated"
+            : controls?.self_excluded_until || userState.self_excluded_until ? "self_exclusion_extended" : "self_exclusion_started"
+          : "limits_updated";
+        await tx.execute(sql`INSERT INTO responsible_gaming_audit (user_id, actor_user_id, action, details)
+          VALUES (${req.userId}, ${req.userId}, ${action},
+            ${JSON.stringify({ source: "legacy_users_responsible_settings", dailyBetLimit, weeklyBetLimit, monthlyBetLimit, selfExcludedUntil: requested ?? undefined })}::jsonb)`);
+      }
+      return updated;
+    });
+    if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
     return res.json(responsibleSettings(user));
   } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    if (message.startsWith("RG_LOCKED:")) return res.status(409).json({ error: message.slice("RG_LOCKED:".length) });
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
   }
