@@ -241,6 +241,8 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
       if (lockedNeedsSecondApproval !== needsSecondApproval) return null;
       if (lockedNeedsSecondApproval && (!locked.reviewedBy || locked.reviewedBy === req.userId)) return null;
       if (lockedNeedsSecondApproval) {
+        // Serialize the permission check with role assignment, blocking and permission edits.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12002)`);
         const secondApproverPermission = await tx.select({ id: adminPermissionsTable.id })
           .from(adminUserRolesTable)
           .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
