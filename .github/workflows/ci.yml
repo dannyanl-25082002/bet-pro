@@ -76,6 +76,8 @@ jobs:
           node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
           curl -fsS http://localhost:3000/api/readyz
+          curl -fsS -D api-headers.txt -o /dev/null http://localhost:3000/api/readyz
+          grep -qi "^content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" api-headers.txt
       - name: Datos de ejemplo y administrador
         run: pnpm --filter @workspace/scripts run seed
         env:
