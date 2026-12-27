@@ -15,13 +15,33 @@ export interface MfaRecoveryApproval {
   expectedTokenSha256: string;
 }
 
+export function validateMfaRecoveryApprovals(approvals: readonly [MfaRecoveryApproval, MfaRecoveryApproval]): [string, string] {
+  const [first, second] = approvals;
+  if (!first.approverId.trim() || !second.approverId.trim() || first.approverId === second.approverId) {
+    throw new MfaRecoveryError("APPROVERS_NOT_INDEPENDENT", "Se requieren dos responsables distintos.");
+  }
+  if (first.token.length < 43 || second.token.length < 43 || first.token === second.token) {
+    throw new MfaRecoveryError("INVALID_APPROVAL", "Las autorizaciones no son válidas.");
+  }
+  const firstHash = sha256(first.token);
+  const secondHash = sha256(second.token);
+  if (!constantTimeHexEqual(firstHash, first.expectedTokenSha256) ||
+      !constantTimeHexEqual(secondHash, second.expectedTokenSha256)) {
+    throw new MfaRecoveryError("INVALID_APPROVAL", "Una o ambas autorizaciones no son válidas.");
+  }
+  if (firstHash === secondHash) {
+    throw new MfaRecoveryError("APPROVERS_NOT_INDEPENDENT", "Las dos autorizaciones deben ser diferentes.");
+  }
+  return [firstHash, secondHash];
+}
+
 export interface RecoverSuperAdminMfaInput {
   targetUserId: number;
   incidentId: string;
   reason: string;
   newTotpSecret: string;
   verificationCode: string;
-  approvals: [MfaRecoveryApproval, MfaRecoveryApproval];
+  approvals: readonly [MfaRecoveryApproval, MfaRecoveryApproval];
 }
 
 export interface RecoverSuperAdminMfaResult {
@@ -76,21 +96,7 @@ export async function recoverSuperAdminMfa(input: RecoverSuperAdminMfaInput): Pr
   }
 
   const [first, second] = approvals;
-  if (!first.approverId.trim() || !second.approverId.trim() || first.approverId === second.approverId) {
-    throw new MfaRecoveryError("APPROVERS_NOT_INDEPENDENT", "Se requieren dos responsables distintos.");
-  }
-  if (first.token.length < 32 || second.token.length < 32 || first.token === second.token) {
-    throw new MfaRecoveryError("INVALID_APPROVAL", "Las autorizaciones no son válidas.");
-  }
-  const firstHash = sha256(first.token);
-  const secondHash = sha256(second.token);
-  if (!constantTimeHexEqual(firstHash, first.expectedTokenSha256) ||
-      !constantTimeHexEqual(secondHash, second.expectedTokenSha256)) {
-    throw new MfaRecoveryError("INVALID_APPROVAL", "Una o ambas autorizaciones no son válidas.");
-  }
-  if (firstHash === secondHash) {
-    throw new MfaRecoveryError("APPROVERS_NOT_INDEPENDENT", "Las dos autorizaciones deben ser diferentes.");
-  }
+  const [firstHash, secondHash] = validateMfaRecoveryApprovals(approvals);
 
   // Se generan antes de la transacción; solo se devuelven si el commit termina correctamente.
   const recoveryCodes = Array.from({ length: 10 }, generateRecoveryCode);
