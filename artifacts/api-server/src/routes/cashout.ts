@@ -6,12 +6,14 @@ import { recordFinancialOperation } from "../lib/financial-operations";
 import { createNotification } from "../lib/notifications";
 import { calculateCashoutOffer } from "../lib/cashout-math";
 import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
+import { createRateLimiter } from "../lib/rate-limit";
 
 const router = Router();
 const roundMoney = (value: number) => Math.max(0, Math.round((value + Number.EPSILON) * 100) / 100);
 const configuredMargin = Number.parseInt(process.env.CASHOUT_MARGIN_BPS ?? "800", 10);
 const CASHOUT_MARGIN_BPS = Number.isFinite(configuredMargin) ? Math.min(3000, Math.max(0, configuredMargin)) : 800;
 const QUOTE_TTL_SECONDS = 15;
+const quoteRateLimiter = createRateLimiter();
 
 
 
@@ -19,9 +21,11 @@ async function eligibleBet(userId: number, betId: number) {
   const [bet] = await db.select().from(betsTable)
     .where(and(eq(betsTable.id, betId), eq(betsTable.userId, userId), eq(betsTable.status, "pending"))).limit(1);
   if (!bet) return null;
-  const selections = await db.select().from(betSelectionsTable)
-    .where(and(eq(betSelectionsTable.betId, bet.id), eq(betSelectionsTable.status, "pending")));
-  if (selections.length === 0) return null;
+  const allSelections = await db.select().from(betSelectionsTable)
+    .where(eq(betSelectionsTable.betId, bet.id));
+  const selections = allSelections.filter(selection => selection.status === "pending");
+  if (selections.length === 0 || allSelections.some(selection => selection.status === "lost")) return null;
+  const originalOdds = allSelections.filter(selection => selection.status !== "cancelled").map(selection => Number(selection.oddsValue));
   const odds: number[] = [];
   for (const selection of selections) {
     const [odd] = await db.select().from(oddsTable).where(and(eq(oddsTable.id, selection.oddsId), eq(oddsTable.isActive, true))).limit(1);
@@ -31,7 +35,7 @@ async function eligibleBet(userId: number, betId: number) {
     if (event.status === "upcoming" && event.startTime.getTime() <= Date.now()) return null;
     odds.push(Number(odd.value));
   }
-  const offer = calculateCashoutOffer(Number(bet.potentialWin), odds, CASHOUT_MARGIN_BPS);
+  const offer = calculateCashoutOffer(Number(bet.potentialWin), originalOdds, odds, CASHOUT_MARGIN_BPS);
   return offer > 0 ? { bet, offer, odds } : null;
 }
 
@@ -40,6 +44,11 @@ router.post("/:id/cashout/quote", requireAuth, async (req, res) => {
   const betId = Number(req.params.id);
   if (!Number.isSafeInteger(betId) || betId <= 0) return res.status(400).json({ error: "Apuesta no válida" });
   try {
+    const rate = await quoteRateLimiter.hit(`cashout-quote:${req.userId}`, 20, 60_000);
+    if (rate.limited) {
+      res.setHeader("Retry-After", String(rate.retryAfterSec));
+      return res.status(429).json({ error: "Demasiadas cotizaciones de Cash Out. Inténtalo más tarde.", code: "CASHOUT_RATE_LIMITED", retryAfterSeconds: rate.retryAfterSec });
+    }
     const eligible = await eligibleBet(req.userId!, betId);
     if (!eligible) return res.status(409).json({ error: "Esta apuesta no admite Cash Out en este momento", code: "CASHOUT_UNAVAILABLE" });
     const result = await db.execute(sql`INSERT INTO cashout_quotes (bet_id, user_id, offered_amount, expires_at)
@@ -67,14 +76,15 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
   try {
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
-      const replay = await tx.execute(sql`SELECT fingerprint, resource_id FROM financial_request_idempotency
-        WHERE idempotency_key = ${idempotencyKey} AND user_id = ${req.userId} AND request_type = 'cashout'`);
+      const replay = await tx.execute(sql`SELECT request_type, fingerprint, resource_id FROM financial_request_idempotency
+        WHERE idempotency_key = ${idempotencyKey} AND user_id = ${req.userId}`);
       if (replay.rows.length) {
-        const replayRow = replay.rows[0] as { fingerprint: string; resource_id: number };
-        if (replayRow.fingerprint !== requestFingerprint) throw new Error("CASHOUT_IDEMPOTENCY_REUSED");
+        const replayRow = replay.rows[0] as { request_type: string; fingerprint: string; resource_id: number | string };
+        if (replayRow.request_type !== "cashout" || replayRow.fingerprint !== requestFingerprint) throw new Error("CASHOUT_IDEMPOTENCY_REUSED");
         const existingId = Number(replayRow.resource_id);
         const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, existingId), eq(betsTable.userId, req.userId!))).limit(1);
         if (existing) return { bet: existing, replayed: true };
+        throw new Error("CASHOUT_IDEMPOTENCY_RESOURCE_MISSING");
       }
       const quoteRows = await tx.execute(sql`SELECT id, bet_id, user_id, offered_amount, expires_at, consumed_at
         FROM cashout_quotes WHERE id = ${quoteId} AND bet_id = ${betId} AND user_id = ${req.userId} FOR UPDATE`);
@@ -83,9 +93,11 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
       const [bet] = await tx.select().from(betsTable)
         .where(and(eq(betsTable.id, betId), eq(betsTable.userId, req.userId!), eq(betsTable.status, "pending"))).limit(1);
       if (!bet) throw new Error("CASHOUT_BET_NOT_PENDING");
-      const selections = await tx.select().from(betSelectionsTable)
-        .where(and(eq(betSelectionsTable.betId, betId), eq(betSelectionsTable.status, "pending")));
-      if (!selections.length) throw new Error("CASHOUT_BET_NOT_PENDING");
+      const allSelections = await tx.select().from(betSelectionsTable)
+        .where(eq(betSelectionsTable.betId, betId));
+      const selections = allSelections.filter(selection => selection.status === "pending");
+      if (!selections.length || allSelections.some(selection => selection.status === "lost")) throw new Error("CASHOUT_BET_NOT_PENDING");
+      const originalOdds = allSelections.filter(selection => selection.status !== "cancelled").map(selection => Number(selection.oddsValue));
       const currentOdds: number[] = [];
       for (const selection of selections) {
         const [odd] = await tx.select().from(oddsTable).where(and(eq(oddsTable.id, selection.oddsId), eq(oddsTable.isActive, true))).limit(1);
@@ -95,7 +107,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
           || (event.status === "upcoming" && event.startTime.getTime() <= Date.now())) throw new Error("CASHOUT_MARKET_CLOSED");
         currentOdds.push(Number(odd.value));
       }
-      const recalculated = calculateCashoutOffer(Number(bet.potentialWin), currentOdds, CASHOUT_MARGIN_BPS);
+      const recalculated = calculateCashoutOffer(Number(bet.potentialWin), originalOdds, currentOdds, CASHOUT_MARGIN_BPS);
       const quoted = Number(quote.offered_amount);
       if (Math.abs(recalculated - quoted) > 0.01) throw new Error("CASHOUT_QUOTE_CHANGED");
       const [claimed] = await tx.update(betsTable).set({
@@ -152,6 +164,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
       CASHOUT_BET_NOT_PENDING: "La apuesta ya no está pendiente.",
       CASHOUT_MARKET_CLOSED: "El mercado dejó de admitir Cash Out.",
       CASHOUT_QUOTE_CHANGED: "El importe cambió. Solicita una nueva cotización.",
+      CASHOUT_IDEMPOTENCY_RESOURCE_MISSING: "No se encontró la operación asociada a la clave de idempotencia.",
     };
     if (conflictMessages[message]) return res.status(409).json({ error: conflictMessages[message], code: message });
     if (message === "CASHOUT_IDEMPOTENCY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya se usó para otra solicitud", code: message });
