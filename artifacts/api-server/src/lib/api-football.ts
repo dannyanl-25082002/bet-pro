@@ -92,11 +92,20 @@ function safeProviderError(value: unknown): string {
   return summary.join("; ").slice(0, 500) || "unspecified provider error";
 }
 
-async function apiGet<T>(path: string): Promise<T[]> {
+async function apiGet<T>(path: string, params: Record<string, string> = {}): Promise<T[]> {
   const key = process.env.API_FOOTBALL_KEY?.trim();
   if (!key) throw new Error("API_FOOTBALL_KEY_MISSING");
+
+  // Construir la query con URLSearchParams evita que los filtros se pierdan
+  // por concatenación manual o por caracteres especiales.
+  const url = new URL(path.startsWith("/") ? path.slice(1) : path, BASE_URL + "/");
+  for (const [name, rawValue] of Object.entries(params)) {
+    const value = String(rawValue ?? "").trim();
+    if (!value) throw new Error(`API_FOOTBALL_INVALID_PARAMETER: ${name}`);
+    url.searchParams.set(name, value);
+  }
   await reserveCall();
-  const response = await fetch(`${BASE_URL}${path}`, {
+  const response = await fetch(url, {
     headers: { "x-apisports-key": key, accept: "application/json" },
     signal: AbortSignal.timeout(20_000),
   });
@@ -201,7 +210,7 @@ function winnerPrices(payload: ProviderOdd[]): Array<{ label: string; value: str
 }
 
 async function syncOdds(fixtureId: number, eventId: number) {
-  const payload = await apiGet<ProviderOdd>(`/odds?fixture=${fixtureId}`);
+  const payload = await apiGet<ProviderOdd>("/odds", { fixture: String(fixtureId) });
   const prices = winnerPrices(payload);
   if (prices.length === 0) return;
   let [market] = await db.select().from(marketsTable)
@@ -253,7 +262,7 @@ export async function syncFootballProvider() {
   const to = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   try {
     const sport = await upsertFootballSport();
-    const fixtures = await apiGet<Fixture>(`/fixtures?from=${from}&to=${to}&timezone=UTC`);
+    const fixtures = await apiGet<Fixture>("/fixtures", { from, to, timezone: "UTC" });
     const imported: Array<{ fixtureId: number; eventId: number; status: "upcoming" | "live" | "suspended" }> = [];
     for (const fixture of fixtures.slice(0, MAX_FIXTURES_PER_SYNC)) {
       if (!fixture?.fixture?.id || !fixture?.league?.id || !fixture?.teams?.home?.id || !fixture?.teams?.away?.id) continue;
