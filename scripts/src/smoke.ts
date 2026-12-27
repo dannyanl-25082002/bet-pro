@@ -376,6 +376,67 @@ async function main() {
   check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
   if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
 
+  log("\\n3.1 Bootstrap del superadministrador");
+  if (process.env.CI === "true" && process.env.SUPERADMIN_BOOTSTRAP_TOKEN) {
+    const bootstrapBody = {
+      name: "CI Superadministrator",
+      username: `ci-superadmin-${stamp}`,
+      email: `ci-superadmin-${stamp}@example.test`,
+      phone: "5355550004",
+      password: "BootstrapSmoke123!",
+      acceptTerms: true,
+    };
+    const bootstrapHeaders = { "X-Superadmin-Bootstrap-Token": process.env.SUPERADMIN_BOOTSTRAP_TOKEN };
+    const [bootstrapA, bootstrapB] = await Promise.all([
+      api("POST", "/api/admin/bootstrap/super-admin", { body: bootstrapBody, headers: bootstrapHeaders }),
+      api("POST", "/api/admin/bootstrap/super-admin", { body: bootstrapBody, headers: bootstrapHeaders }),
+    ]);
+    const bootstrapCreated = [bootstrapA, bootstrapB].find(result => result.status === 201);
+    const bootstrapConflict = [bootstrapA, bootstrapB].find(result => result.status === 409);
+    const superAdminId = Number(bootstrapCreated?.data?.user?.id);
+    check("dos bootstrap concurrentes crean un único superadministrador",
+      !!superAdminId && bootstrapConflict?.status === 409,
+      { first: bootstrapA, second: bootstrapB });
+    if (!superAdminId) throw new Error("No se pudo crear el superadministrador de prueba");
+
+    const firstSuperLogin = await api("POST", "/api/auth/login", {
+      body: { email: bootstrapBody.email, password: bootstrapBody.password },
+    });
+    const beforeMfa = await api("GET", "/api/admin/staff", { token: firstSuperLogin.data?.accessToken });
+    check("el superadministrador sin MFA no puede administrar personal",
+      firstSuperLogin.status === 200 && !!firstSuperLogin.data?.accessToken &&
+      beforeMfa.status === 403 && beforeMfa.data?.code === "SUPER_ADMIN_2FA_REQUIRED",
+      beforeMfa.data);
+
+    const superTotpSecret = generateTotpSecret();
+    await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
+      VALUES (${superAdminId}, true, ${encryptTwoFactorSecret(superTotpSecret)}, NOW())`);
+    const superLoginChallenge = await api("POST", "/api/auth/login", {
+      body: { email: bootstrapBody.email, password: bootstrapBody.password },
+    });
+    const superVerified = await api("POST", "/api/auth/2fa/verify", {
+      body: { tempToken: superLoginChallenge.data?.tempToken, code: totpCode(superTotpSecret) },
+    });
+    const superAdminToken: string = superVerified.data?.accessToken;
+    check("el superadministrador puede iniciar sesión con MFA",
+      superLoginChallenge.data?.twoFactorRequired === true && superVerified.status === 200 && !!superAdminToken,
+      superVerified.data);
+    const staffAccess = await api("GET", "/api/admin/staff", { token: superAdminToken });
+    check("el superadministrador con MFA accede a la gestión de personal",
+      staffAccess.status === 200 && Array.isArray(staffAccess.data?.staff),
+      staffAccess.data);
+    const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
+      FROM admin_user_roles ur JOIN admin_roles r ON r.id = ur.role_id WHERE r.key = 'super_admin'`);
+    const bootstrapAudit = await db.execute(sql`SELECT id FROM audit_log
+      WHERE action = 'bootstrap_super_admin' AND entity_id = ${superAdminId} LIMIT 1`);
+    check("el bootstrap deja un único superadministrador y un registro auditable",
+      Number((superAdminCount.rows[0] as { count: number }).count) === 1 && bootstrapAudit.rows.length === 1,
+      { count: superAdminCount.rows[0], auditRows: bootstrapAudit.rows.length });
+  } else {
+    check("el bootstrap permanece deshabilitado sin secreto de servidor",
+      (await api("POST", "/api/admin/bootstrap/super-admin", { body: {} })).status === 503);
+  }
+
   log("\\n3a. RBAC y separación de funciones financieras");
   check("un administrador general no puede consultar la gestión de personal",
     (await api("GET", "/api/admin/staff", { token: admin })).status === 403);
