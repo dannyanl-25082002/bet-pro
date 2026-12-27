@@ -20,10 +20,12 @@ import healthRouter from "./health";
 import adminFinanceRouter from "./admin-finance";
 import cashoutRouter from "./cashout";
 import promotionsRouter from "./promotions";
+import organizationsRouter from "./organizations";
 
 const router: IRouter = Router();
 router.use(healthRouter);
 router.use("/auth", authRouter);
+router.use("/organizations", organizationsRouter);
 router.use("/users", usersRouter);
 router.use("/responsible-gaming", responsibleGamingRouter);
 router.use("/wallet", walletRouter);
