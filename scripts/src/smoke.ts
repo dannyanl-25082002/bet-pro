@@ -377,6 +377,16 @@ async function main() {
   check("la verificación 2FA crea una sesión persistente marcada como actual",
     adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
     adminSessions.data);
+  const pendingAgeReviews = await api("GET", "/api/responsible-gaming/admin/age-verification/pending", { token: admin });
+  check("el panel admin lista usuarios pendientes de verificación de edad",
+    pendingAgeReviews.status === 200 && pendingAgeReviews.data?.data?.some((row: any) => row.id === userId),
+    pendingAgeReviews.data);
+  const ageReview = await api("POST", `/api/responsible-gaming/admin/users/${userId}/age-verification`, {
+    token: admin, body: { verified: true, reason: "Verificación de prueba completada por smoke test" },
+  });
+  check("el admin registra la verificación de edad con motivo auditable",
+    ageReview.status === 200 && ageReview.data?.userId === userId && !!ageReview.data?.ageVerifiedAt,
+    ageReview.data);
 
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
