@@ -53,7 +53,7 @@ export default function LoginTwoFactorPage() {
                 pattern="[0-9]{6}"
                 maxLength={6}
                 value={code}
-                onChange={event => setCode(event.target.value.replace(/\\D/g, "").slice(0, 6))}
+                onChange={event => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="000000"
                 autoComplete="one-time-code"
                 aria-describedby="auth-code-help"
