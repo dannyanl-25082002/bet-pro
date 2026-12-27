@@ -1,10 +1,9 @@
 import { Router } from "express";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { db, usersTable, adminRolesTable, adminUserRolesTable, adminPermissionsTable, adminRolePermissionsTable } from "@workspace/db";
+import { db, usersTable, adminRolesTable, adminUserRolesTable, adminPermissionsTable, adminRolePermissionsTable, auditLogTable } from "@workspace/db";
 import { requireSuperAdmin } from "../middlewares/auth.middleware";
 import { parseRegistration } from "../lib/auth-validation";
 import { hashPassword } from "../lib/auth";
-import { logAudit } from "../lib/audit";
 import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
@@ -48,9 +47,12 @@ router.post("/", requireSuperAdmin, async (req, res) => {
         id: usersTable.id, name: usersTable.name, email: usersTable.email,
       });
       await tx.insert(adminUserRolesTable).values({ userId: user.id, roleId: role.id, assignedBy: req.userId! });
+      await tx.insert(auditLogTable).values({
+        action: "create_admin", entityType: "admin_user", entityId: user.id,
+        performedBy: req.userId!, details: `Rol asignado: ${roleKey}`,
+      });
       return user;
     });
-    await logAudit({ action: "create_admin", entityType: "admin_user", entityId: created.id, performedBy: req.userId!, details: `Rol asignado: ${roleKey}` });
     return res.status(201).json({ ...created, roleKey });
   } catch (err) {
     if ((err as { code?: string })?.code === "23505" || (err as { cause?: { code?: string } })?.cause?.code === "23505") {
@@ -90,9 +92,12 @@ router.patch("/:userId/role", requireSuperAdmin, async (req, res) => {
       }
       await tx.delete(adminUserRolesTable).where(eq(adminUserRolesTable.userId, userId));
       await tx.insert(adminUserRolesTable).values({ userId, roleId: role.id, assignedBy: req.userId! });
+      await tx.insert(auditLogTable).values({
+        action: "change_admin_role", entityType: "admin_user", entityId: userId,
+        performedBy: req.userId!, details: `Nuevo rol: ${roleKey}`,
+      });
       return { userId, roleKey };
     });
-    await logAudit({ action: "change_admin_role", entityType: "admin_user", entityId: userId, performedBy: req.userId!, details: `Nuevo rol: ${roleKey}` });
     return res.json(result);
   } catch (err) {
     if (err instanceof Error && err.message === "ADMIN_NOT_FOUND") return res.status(404).json({ error: "Administrador no encontrado" });
@@ -125,10 +130,13 @@ router.post("/:userId/block", requireSuperAdmin, async (req, res) => {
       }
       const [row] = await tx.update(usersTable).set({ status: "blocked", updatedAt: new Date() })
         .where(and(eq(usersTable.id, userId), eq(usersTable.status, "active"))).returning({ id: usersTable.id });
+      await tx.insert(auditLogTable).values({
+        action: "block_admin", entityType: "admin_user", entityId: userId,
+        performedBy: req.userId!, details: "Cuenta administrativa bloqueada",
+      });
       return row ?? { id: userId };
     });
     await revokeAllSessions(userId, "admin_blocked");
-    await logAudit({ action: "block_admin", entityType: "admin_user", entityId: updated.id, performedBy: req.userId!, details: "Cuenta administrativa bloqueada" });
     return res.json({ message: "Administrador bloqueado" });
   } catch (err) {
     if (err instanceof Error && err.message === "ADMIN_NOT_FOUND") return res.status(404).json({ error: "Administrador no encontrado" });
@@ -177,9 +185,12 @@ router.post("/roles", requireSuperAdmin, async (req, res) => {
       if (permissions.some((p: string) => !byKey.has(p))) throw new Error("UNKNOWN_PERMISSION");
       const [role] = await tx.insert(adminRolesTable).values({ key, name: name.trim(), isSystem: false }).returning({ id: adminRolesTable.id, key: adminRolesTable.key, name: adminRolesTable.name });
       await tx.insert(adminRolePermissionsTable).values(permissions.map((p: string) => ({ roleId: role.id, permissionId: byKey.get(p)! })));
+      await tx.insert(auditLogTable).values({
+        action: "create_admin_role", entityType: "admin_role", entityId: role.id,
+        performedBy: req.userId!, details: `Rol personalizado creado: ${key}`,
+      });
       return role;
     });
-    await logAudit({ action: "create_admin_role", entityType: "admin_role", entityId: created.id, performedBy: req.userId!, details: `Rol personalizado creado: ${key}` });
     return res.status(201).json({ ...created, permissions });
   } catch (err) {
     if ((err as { code?: string })?.code === "23505" || (err as { cause?: { code?: string } })?.cause?.code === "23505") return res.status(409).json({ error: "La clave de rol ya existe" });
@@ -206,9 +217,12 @@ router.put("/roles/:roleId/permissions", requireSuperAdmin, async (req, res) => 
       if (permissions.some((p: string) => !byKey.has(p))) throw new Error("UNKNOWN_PERMISSION");
       await tx.delete(adminRolePermissionsTable).where(eq(adminRolePermissionsTable.roleId, roleId));
       if (permissions.length) await tx.insert(adminRolePermissionsTable).values(permissions.map((p: string) => ({ roleId, permissionId: byKey.get(p)! })));
+      await tx.insert(auditLogTable).values({
+        action: "update_admin_role_permissions", entityType: "admin_role", entityId: roleId,
+        performedBy: req.userId!, details: JSON.stringify(permissions),
+      });
       return { roleId, permissions };
     });
-    await logAudit({ action: "update_admin_role_permissions", entityType: "admin_role", entityId: roleId, performedBy: req.userId!, details: JSON.stringify(permissions) });
     return res.json(result);
   } catch (err) {
     if (err instanceof Error && err.message === "ROLE_NOT_FOUND") return res.status(404).json({ error: "Rol no encontrado" });
