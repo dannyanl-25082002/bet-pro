@@ -10,7 +10,7 @@
     "create-admin": "tsx ./src/create-admin.ts",
     "smoke": "tsx ./src/smoke.ts && tsx ./src/responsible-gaming-smoke.ts",
     "recover-superadmin-mfa": "tsx ./src/recover-superadmin-mfa.ts",
-    "mfa-recovery-smoke": "tsx ./src/mfa-recovery-smoke.ts"
+    "mfa-recovery-smoke": "tsx ./src/mfa-recovery-integration.ts"
   },
   "dependencies": {
     "@workspace/db": "workspace:*",
