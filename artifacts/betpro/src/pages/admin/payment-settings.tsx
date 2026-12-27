@@ -57,12 +57,16 @@ export default function AdminPaymentSettings() {
     <AdminLayout>
       <div className="space-y-6 max-w-2xl">
         <div>
-          <h1 className="text-2xl font-black">Métodos de depósito y retiro</h1>
-          <p className="text-muted-foreground text-sm mt-1">Configura aquí las cuentas receptoras. Los usuarios verán los métodos activos al solicitar un depósito; los retiros siguen sujetos a saldo por método y aprobación administrativa.</p>
+          <h1 className="text-2xl font-black">Métodos de depósito</h1>
+          <p className="text-muted-foreground text-sm mt-1">Configura las cuentas receptoras que se mostrarán al usuario al solicitar un depósito. No se procesa ningún pago automáticamente.</p>
         </div>
 
         {isLoading && <p className="text-sm text-muted-foreground">Cargando la configuración guardada...</p>}
         {isError && <p className="text-sm text-destructive">No se pudo cargar la configuración. No guardes cambios hasta poder consultar los datos actuales.</p>}
+        <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-1">
+          <h2 className="font-semibold text-sm">Cómo funcionan los retiros</h2>
+          <p className="text-xs text-muted-foreground">El usuario solicita el retiro usando el mismo método con el que depositó, indica su destino y queda pendiente de revisión. En el panel, abre Retiros para aprobar, rechazar o marcar como pagado manualmente.</p>
+        </div>
         <form onSubmit={handleSave} className="space-y-6">
 
           {/* TRANSFERMÓVIL */}
