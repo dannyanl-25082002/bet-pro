@@ -122,7 +122,7 @@ test("email de recuperación incluye el enlace", () => {
 test("API CSP: bloquea recursos, scripts, formularios y framing", () => {
   const directives = new Map(
     API_CONTENT_SECURITY_POLICY.split(";").map((part) => {
-      const [name, ...values] = part.trim().split(/\\s+/);
+      const [name, ...values] = part.trim().split(/\s+/);
       return [name, values];
     }),
   );
