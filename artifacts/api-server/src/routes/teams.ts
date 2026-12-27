@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, teamsTable, sportsTable, leaguesTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOptionalUrl } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
@@ -34,7 +34,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/teams
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const name = cleanString(req.body?.name, 1, 100);
     const sportId = parseId(req.body?.sportId);
@@ -54,7 +54,7 @@ router.post("/", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/teams/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const updates: Record<string, unknown> = {};
     const { name, leagueId, logoUrl, isActive } = req.body ?? {};
