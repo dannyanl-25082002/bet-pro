@@ -22,6 +22,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verificación estática (imports, nombres sin declarar y rutas)
         run: node tools/check-static.cjs
+      - name: Verificación de cabeceras CSP y configuración frontend
+        run: node tools/check-security-headers.cjs
       - name: Tipos (TypeScript)
         run: pnpm run typecheck
       - name: Tests unitarios de la API
@@ -74,6 +76,8 @@ jobs:
           node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
           curl -fsS http://localhost:3000/api/readyz
+          curl -fsS -D api-headers.txt -o /dev/null http://localhost:3000/api/readyz
+          grep -qi "^content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" api-headers.txt
       - name: Datos de ejemplo y administrador
         run: pnpm --filter @workspace/scripts run seed
         env:

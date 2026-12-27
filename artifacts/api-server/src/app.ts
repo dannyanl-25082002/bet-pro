@@ -4,7 +4,7 @@ import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
-import { parseAllowedOrigins } from "./lib/security";
+import { API_CONTENT_SECURITY_POLICY, parseAllowedOrigins } from "./lib/security";
 
 const app: Express = express();
 
@@ -34,6 +34,7 @@ app.use(
 );
 app.disable("x-powered-by");
 app.use((_req, res, next) => {
+  res.setHeader("Content-Security-Policy", API_CONTENT_SECURITY_POLICY);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");

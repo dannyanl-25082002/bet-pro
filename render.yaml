@@ -47,7 +47,6 @@ services:
     name: betpro-frontend
     runtime: static
     rootDir: .
-    # Vite exige PORT y BASE_PATH al cargar su configuración, también durante el build.
     buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/betpro run build
     staticPublishPath: artifacts/betpro/dist/public
     envVars:
@@ -70,8 +69,25 @@ services:
       - path: /*
         name: Referrer-Policy
         value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-DNS-Prefetch-Control
+        value: "off"
+      - path: /*
+        name: X-Permitted-Cross-Domain-Policies
+        value: none
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=15552000"
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; manifest-src 'self'; upgrade-insecure-requests"
     routes:
-      # Cambia betpro-api.onrender.com por la URL real de tu servicio de API si Render le asignó otro nombre.
       - type: rewrite
         source: /api/*
         destination: https://betpro-api.onrender.com/api/*
