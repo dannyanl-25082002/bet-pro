@@ -566,7 +566,10 @@ router.post("/bets/:id/settle", requirePermission("bets.settle"), async (req, re
     const settlement = await settleBetFunding(
       betId, bet.userId, amount, status as "won" | "lost" | "cancelled",
       status === "won" ? potentialWin : 0, reason,
-      { resolvePendingSelections: true, performedBy: req.userId!, source: "admin_manual" },
+      {
+        resolvePendingSelections: true, performedBy: req.userId!, source: "admin_manual",
+        auditAction: `settle_bet_${status}`, auditDetails: reason,
+      },
     );
     if (settlement === "already") return res.status(409).json({ error: "Apuesta ya fue liquidada" });
 
@@ -576,7 +579,6 @@ router.post("/bets/:id/settle", requirePermission("bets.settle"), async (req, re
       await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta cancelada", message: `Tu apuesta #${betId} fue cancelada y el monto reembolsado.` });
     }
 
-    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: reason });
     const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
     return res.json({ ...updated!, amount: parseFloat(updated!.amount), potentialWin: parseFloat(updated!.potentialWin), totalOdds: parseFloat(updated!.totalOdds), actualWin: updated!.actualWin ? parseFloat(updated!.actualWin) : null });
   } catch (err) {
