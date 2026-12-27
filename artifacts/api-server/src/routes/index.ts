@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import authRouter from "./auth";
 import usersRouter from "./users";
+import responsibleGamingRouter from "./responsible-gaming";
 import walletRouter from "./wallet";
 import sportsRouter from "./sports";
 import leaguesRouter from "./leagues";
@@ -19,11 +20,10 @@ import healthRouter from "./health";
 import adminFinanceRouter from "./admin-finance";
 
 const router: IRouter = Router();
-
 router.use(healthRouter);
-
 router.use("/auth", authRouter);
 router.use("/users", usersRouter);
+router.use("/responsible-gaming", responsibleGamingRouter);
 router.use("/wallet", walletRouter);
 router.use("/sports", sportsRouter);
 router.use("/leagues", leaguesRouter);
@@ -39,5 +39,4 @@ router.use("/admin", adminFinanceRouter);
 router.use("/reports", reportsRouter);
 router.use("/favorites", favoritesRouter);
 router.use("/support", supportRouter);
-
 export default router;
