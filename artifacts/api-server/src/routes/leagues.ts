@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, leaguesTable, sportsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOptionalUrl } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
@@ -33,7 +33,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/leagues
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const name = cleanString(req.body?.name, 1, 100);
     const sportId = parseId(req.body?.sportId);
@@ -52,7 +52,7 @@ router.post("/", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/leagues/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const updates: Record<string, unknown> = {};
     const { name, country, logoUrl, isActive } = req.body ?? {};
@@ -88,7 +88,7 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/leagues/:id
-router.delete("/:id", requireAdmin, async (req, res) => {
+router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     await db.delete(leaguesTable).where(eq(leaguesTable.id, parseId(req.params.id)!));
     return res.json({ message: "Liga eliminada" });
