@@ -42,6 +42,7 @@ import AdminBettingSettings from "@/pages/admin/betting-settings";
 import AdminSupportPage from "@/pages/admin/support";
 import AdminSecurityPage from "@/pages/admin/security";
 import AdminManualResolution from "@/pages/admin/manual-resolution";
+import AdminAgeVerificationPage from "@/pages/admin/age-verification";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -106,6 +107,7 @@ function Router() {
       <Route path="/admin/support">{() => <PrivateRoute component={AdminSupportPage} adminOnly />}</Route>
       <Route path="/admin/manual-resolution">{() => <PrivateRoute component={AdminManualResolution} adminOnly />}</Route>
       <Route path="/admin/security">{() => <PrivateRoute component={AdminSecurityPage} adminOnly />}</Route>
+      <Route path="/admin/age-verification">{() => <PrivateRoute component={AdminAgeVerificationPage} adminOnly />}</Route>
       <Route component={NotFound} />
     </Switch>
   );
