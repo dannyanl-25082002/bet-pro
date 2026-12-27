@@ -81,17 +81,17 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 /** Genera el enlace de verificación del correo (24 h) y lo envía. Nunca debe romper la operación que lo llama. */
-async function issueEmailVerification(user: { id: number; email: string }): Promise<void> {
+async function issueEmailVerification(user: { id: number; email: string }): Promise<boolean> {
   const token = crypto.randomBytes(32).toString("hex");
   await db.update(usersTable).set({ emailVerifyToken: hashResetToken(token), emailVerifyExpiry: new Date(Date.now() + 24 * HOUR) }).where(eq(usersTable.id, user.id));
   const appUrl = (process.env.APP_URL || "").replace(/\/+$/, "");
   if (!appUrl && process.env.NODE_ENV === "production") {
     logger.error("APP_URL no está configurada: no se puede construir el enlace de verificación");
-    return;
+    return false;
   }
   const verifyUrl = `${appUrl}/verify-email?token=${token}`;
   if (process.env.NODE_ENV !== "production") logger.info({ verifyUrl }, "Enlace de verificación (solo desarrollo)");
-  void sendEmail(buildVerifyEmail(user.email, verifyUrl));
+  return sendEmail(buildVerifyEmail(user.email, verifyUrl));
 }
 
 let dummyHashPromise: Promise<string> | null = null;
@@ -180,7 +180,7 @@ router.post("/register", async (req, res) => {
     if (existingUsername.length > 0) return res.status(400).json({ error: "El nombre de usuario ya está en uso" });
     const passwordHash = await hashPassword(password);
     const [user] = await db.insert(usersTable).values({ name, username, email, phone, passwordHash, termsAcceptedAt: new Date() }).returning();
-    issueEmailVerification(user).catch(err => logger.error({ err }, "No se pudo enviar la verificación de correo"));
+    issueEmailVerification(user).then(sent => { if (!sent) logger.error({ userId: user.id }, "Verification email was not delivered"); }).catch(err => logger.error({ err, userId: user.id }, "Could not issue verification email"));
     const session = await createSession(user, req);
     setRefreshCookie(res, session.refreshToken);
     return res.status(201).json({ accessToken: session.accessToken, user: formatUser(user) });
@@ -356,7 +356,9 @@ router.post("/forgot-password", async (req, res) => {
       } else {
         const resetUrl = `${appUrl}/reset-password?token=${token}`;
         if (process.env.NODE_ENV !== "production") logger.info({ resetUrl }, "Enlace de recuperación (solo desarrollo)");
-        void sendEmail(buildPasswordResetEmail(user.email, resetUrl));
+        void sendEmail(buildPasswordResetEmail(user.email, resetUrl)).then(sent => {
+          if (!sent) logger.error({ userId: user.id }, "Password recovery email could not be delivered");
+        });
       }
     }
     return res.json(genericResponse);
@@ -582,7 +584,8 @@ router.post("/resend-verification", requireAuth, async (req, res) => {
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
     if (user.emailVerifiedAt) return res.json({ message: "Tu correo ya está verificado" });
-    await issueEmailVerification(user);
+    const sent = await issueEmailVerification(user);
+    if (!sent) return res.status(503).json({ error: "No se pudo enviar el correo. Inténtalo más tarde." });
     return res.json({ message: "Te enviamos un nuevo enlace de verificación" });
   } catch (err) {
     req.log.error(err);
@@ -609,7 +612,7 @@ router.post("/change-email", requireAuth, async (req, res) => {
     const [updated] = await db.update(usersTable)
       .set({ email: newEmail, emailVerifiedAt: null, emailVerifyToken: null, emailVerifyExpiry: null, updatedAt: new Date() })
       .where(eq(usersTable.id, user.id)).returning();
-    issueEmailVerification(updated).catch(err => logger.error({ err }, "No se pudo enviar la verificación de correo"));
+    issueEmailVerification(updated).then(sent => { if (!sent) logger.error({ userId: updated.id }, "Verification email was not delivered after email change"); }).catch(err => logger.error({ err, userId: updated.id }, "Could not issue verification email after email change"));
     void sendEmail(buildEmailChangedNotice(previousEmail, newEmail));
     return res.json(formatUser(updated));
   } catch (err) {
