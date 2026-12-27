@@ -1,9 +1,9 @@
 -- ============================================================
--- BetPro - Script de inicialización de base de datos (GENERADO)
--- Equivale a aplicar las migraciones de lib/db/drizzle en orden.
--- Lo normal es no usarlo: la API aplica las migraciones sola al arrancar (RUN_MIGRATIONS).
--- Si lo ejecutas, la API reconoce la base y solo aplica lo que falte.
--- Este script NO crea usuarios: usa
+-- BetPro - snapshot LEGACY de esquema (migraciones 0000–0004; NO es el esquema actual completo).
+-- Solo se conserva para pruebas de compatibilidad/fixtures de CI. No usar para crear una base operativa.
+-- Para una base nueva, deja que la API aplique el journal completo lib/db/drizzle antes de recibir tráfico.
+-- En una base existente, respalda y revisa el historial drizzle.__drizzle_migrations antes de cualquier cambio.
+-- Este script NO crea usuarios ni saldos: usa
 --   ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm --filter @workspace/scripts run create-admin
 -- ============================================================
 

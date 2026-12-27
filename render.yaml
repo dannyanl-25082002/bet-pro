@@ -14,19 +14,31 @@ services:
         value: production
       - key: LOG_LEVEL
         value: info
+      - key: TZ
+        value: America/Havana
+      - key: REQUIRE_ADMIN_2FA
+        value: "true"
+      - key: REQUIRE_AGE_VERIFICATION
+        value: true
+      - key: RUN_MIGRATIONS
+        value: true
       - key: SHUTDOWN_TIMEOUT_MS
         value: 10000
       - key: NODE_VERSION
         value: 22
       - key: PORT
         value: 10000
+      # PostgreSQL persistente externo: el valor se configura manualmente en el proveedor elegido.
+      # Este blueprint no crea una base efímera ni contrata infraestructura.
       - key: DATABASE_URL
-        fromDatabase:
-          name: betpro-db
-          property: connectionString
+        sync: false
       # Secretos de sesión: obligatorios en producción (mínimo 32 caracteres). Render los genera una vez.
       - key: SESSION_SECRET
         generateValue: true
+      - key: SUPERADMIN_BOOTSTRAP_TOKEN
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
@@ -99,9 +111,3 @@ services:
         source: /*
         destination: /index.html
 
-databases:
-  - name: betpro-db
-    databaseName: betpro
-    # OJO: la base de datos gratuita de Render caduca a los 30 días. Para algo real, usa un plan de pago.
-    plan: free
-    region: oregon

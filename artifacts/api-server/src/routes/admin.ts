@@ -601,7 +601,8 @@ router.get("/payment-info", requirePermission("settings.manage"), async (req, re
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
     if (!setting) return res.json(defaultPaymentInfo());
-    return res.json(JSON.parse(setting.value));
+    const saved = JSON.parse(setting.value);
+    return res.json({ ...defaultPaymentInfo(), ...saved, crypto: { ...defaultPaymentInfo().crypto, enabled: false } });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
@@ -611,7 +612,9 @@ router.get("/payment-info", requirePermission("settings.manage"), async (req, re
 // PUT /api/admin/payment-info
 router.put("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
-    const { transfermovil, enzona, saldoMovil, crypto } = req.body;
+    const { transfermovil, enzona, saldoMovil } = req.body;
+    // BetPro opera en Cuba y CUP: se fuerza crypto deshabilitado incluso para clientes antiguos.
+    const crypto = { ...defaultPaymentInfo().crypto, enabled: false };
     const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
     await db.transaction(async (tx) => {
       const existing = await tx.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);

@@ -3,7 +3,7 @@
  * Las referencias se guardan en MAYÚSCULAS y los hashes en minúsculas para que la detección
  * de duplicados no dependa de cómo los escriba el usuario.
  */
-export const DEPOSIT_METHODS = ["transfermovil", "enzona", "saldo_movil", "crypto"] as const;
+export const DEPOSIT_METHODS = ["transfermovil", "enzona", "saldo_movil"] as const;
 export type DepositMethod = (typeof DEPOSIT_METHODS)[number];
 
 export const MAX_PROOF_CHARS = 1_000_000; // tamaño máximo del data URL (≈ 750 KB de imagen)
@@ -63,18 +63,11 @@ export function parseDepositInput(body: unknown, limits: DepositLimits): Deposit
   const notes = cleanText(input.notes, 500);
   if (!phone.ok || !reference.ok || !txHash.ok || !notes.ok) return { ok: false, error: "Alguno de los campos de texto no es válido o es demasiado largo" };
 
-  let fromPhone: string | null = null;
-  let referenceValue: string | null = null;
-  let txHashValue: string | null = null;
-  if (method === "crypto") {
-    if (!txHash.value) return { ok: false, error: "Hash de transacción requerido para pagos con criptomoneda" };
-    txHashValue = txHash.value.toLowerCase();
-  } else {
-    if (!phone.value || !reference.value) return { ok: false, error: "Teléfono y referencia son requeridos" };
-    if (!PHONE_PATTERN.test(phone.value)) return { ok: false, error: "El teléfono no es válido" };
-    fromPhone = phone.value;
-    referenceValue = reference.value.toUpperCase();
-  }
+  if (!phone.value || !reference.value) return { ok: false, error: "Teléfono y referencia son requeridos" };
+  if (!PHONE_PATTERN.test(phone.value)) return { ok: false, error: "El teléfono no es válido" };
+  const fromPhone = phone.value;
+  const referenceValue = reference.value.toUpperCase();
+  const txHashValue: string | null = null;
 
   if (typeof input.proofImageUrl !== "string" || input.proofImageUrl.length === 0) return { ok: false, error: "El comprobante de pago es requerido" };
   if (input.proofImageUrl.length > MAX_PROOF_CHARS) return { ok: false, error: "La imagen del comprobante es demasiado grande" };

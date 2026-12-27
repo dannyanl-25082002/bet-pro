@@ -33,15 +33,8 @@ test("rechaza métodos que no existen", () => {
   assert.equal(parseDepositInput({ ...valid, method: undefined }, limits).ok, false);
 });
 
-test("crypto exige txHash (en minúsculas) y descarta teléfono y referencia", () => {
-  assert.equal(parseDepositInput({ amount: 10, method: "crypto", proofImageUrl: proof }, limits).ok, false);
-  const result = parseDepositInput({ amount: 10, method: "crypto", txHash: "0xABC", fromPhone: "123", reference: "x", proofImageUrl: proof }, limits);
-  assert.equal(result.ok, true);
-  if (result.ok) {
-    assert.equal(result.value.txHash, "0xabc");
-    assert.equal(result.value.reference, null);
-    assert.equal(result.value.fromPhone, null);
-  }
+test("rechaza crypto: BetPro solo acepta métodos locales CUP", () => {
+  assert.equal(parseDepositInput({ amount: 10, method: "crypto", txHash: "0xABC", proofImageUrl: proof }, limits).ok, false);
 });
 
 test("métodos no crypto exigen teléfono válido y referencia", () => {

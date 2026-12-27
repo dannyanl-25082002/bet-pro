@@ -30,11 +30,9 @@ test("teléfono de destino obligatorio y con formato", () => {
   assert.equal(parseWithdrawalInput({ ...valid, toPhone: 5355551234 }, limits).ok, false);
 });
 
-test("cripto: dirección de billetera en lugar de teléfono", () => {
+test("rechaza retiros crypto: solo admite métodos locales CUP", () => {
   const crypto = { amount: 50, method: "crypto", toPhone: "TXyz1234567890abcdefGHIJK", holderName: "TRC20" };
-  assert.equal(parseWithdrawalInput(crypto, limits).ok, true);
-  assert.equal(parseWithdrawalInput({ ...crypto, toPhone: "corta" }, limits).ok, false);
-  assert.equal(parseWithdrawalInput({ ...crypto, toPhone: "dirección con espacios y ñ" }, limits).ok, false);
+  assert.equal(parseWithdrawalInput(crypto, limits).ok, false);
 });
 
 test("titular obligatorio y notas acotadas", () => {
