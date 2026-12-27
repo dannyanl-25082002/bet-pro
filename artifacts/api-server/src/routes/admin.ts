@@ -233,7 +233,7 @@ router.delete("/users/:id", requirePermission("users.manage"), async (req, res) 
 });
 
 // POST /api/admin/users/:id/balance
-router.post("/users/:id/balance", requirePermission("finance.withdrawals.review"), async (req, res) => {
+router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), async (req, res) => {
   try {
     const { amount, type, method } = req.body ?? {};
     const idempotencyKey = req.get("Idempotency-Key")?.trim();
