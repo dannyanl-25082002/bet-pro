@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth.middleware";
 import { recordFinancialOperation } from "../lib/financial-operations";
 import { createNotification } from "../lib/notifications";
+import { calculateCashoutOffer } from "../lib/cashout-math";
 import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
 
 const router = Router();
@@ -11,12 +12,7 @@ const roundMoney = (value: number) => Math.max(0, Math.round((value + Number.EPS
 const CASHOUT_MARGIN_BPS = Math.min(3000, Math.max(0, Number.parseInt(process.env.CASHOUT_MARGIN_BPS ?? "800", 10) || 0));
 const QUOTE_TTL_SECONDS = 15;
 
-function calculateOffer(potentialWin: number, currentOdds: number[]): number {
-  if (!Number.isFinite(potentialWin) || potentialWin <= 0 || currentOdds.length === 0) return 0;
-  const combined = currentOdds.reduce((product, value) => product * value, 1);
-  if (!Number.isFinite(combined) || combined <= 0) return 0;
-  return Math.min(potentialWin, roundMoney((potentialWin / combined) * (1 - CASHOUT_MARGIN_BPS / 10_000)));
-}
+
 
 async function eligibleBet(userId: number, betId: number) {
   const [bet] = await db.select().from(betsTable)
@@ -34,7 +30,7 @@ async function eligibleBet(userId: number, betId: number) {
     if (event.status === "upcoming" && event.startTime.getTime() <= Date.now()) return null;
     odds.push(Number(odd.value));
   }
-  const offer = calculateOffer(Number(bet.potentialWin), odds);
+  const offer = calculateCashoutOffer(Number(bet.potentialWin), odds, CASHOUT_MARGIN_BPS);
   return offer > 0 ? { bet, offer, odds } : null;
 }
 
@@ -96,7 +92,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
           || (event.status === "upcoming" && event.startTime.getTime() <= Date.now())) throw new Error("CASHOUT_MARKET_CLOSED");
         currentOdds.push(Number(odd.value));
       }
-      const recalculated = calculateOffer(Number(bet.potentialWin), currentOdds);
+      const recalculated = calculateCashoutOffer(Number(bet.potentialWin), currentOdds, CASHOUT_MARGIN_BPS);
       const quoted = Number(quote.offered_amount);
       if (Math.abs(recalculated - quoted) > 0.01) throw new Error("CASHOUT_QUOTE_CHANGED");
       const [claimed] = await tx.update(betsTable).set({
