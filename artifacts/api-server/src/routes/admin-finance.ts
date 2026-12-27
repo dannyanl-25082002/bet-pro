@@ -99,11 +99,13 @@ router.put("/withdrawal-approval-settings", requireSuperAdmin, async (req, res) 
     }
     const key = "withdrawal_second_approval_threshold";
     const value = threshold.toFixed(2);
-    // Same lock used by withdrawal reviews to serialize threshold changes and approvals.
-    await db.execute(sql`SELECT pg_advisory_xact_lock(731942, 12003)`);
-    const [existing] = await db.select({ key: settingsTable.key }).from(settingsTable).where(sql`key = ${key}`).limit(1);
-    if (existing) await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(sql`key = ${key}`);
-    else await db.insert(settingsTable).values({ key, value });
+    // Same transaction-scoped lock used by withdrawal reviews.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12003)`);
+      const [existing] = await tx.select({ key: settingsTable.key }).from(settingsTable).where(sql`key = ${key}`).limit(1);
+      if (existing) await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(sql`key = ${key}`);
+      else await tx.insert(settingsTable).values({ key, value });
+    });
     await logAudit({ action: "update_withdrawal_second_approval_threshold", entityType: "settings", performedBy: req.userId!, details: `Umbral de segunda aprobación actualizado a ${value} CUP` });
     return res.json({ secondApprovalThreshold: threshold, currency: "CUP" });
   } catch (err) {
