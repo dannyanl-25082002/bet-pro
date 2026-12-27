@@ -3,7 +3,7 @@
  * Las referencias se guardan en MAYÚSCULAS y los hashes en minúsculas para que la detección
  * de duplicados no dependa de cómo los escriba el usuario.
  */
-export const DEPOSIT_METHODS = ["transfermovil", "enzona", "saldo_movil", "crypto"] as const;
+export const DEPOSIT_METHODS = ["transfermovil", "enzona", "saldo_movil"] as const;
 export type DepositMethod = (typeof DEPOSIT_METHODS)[number];
 
 export const MAX_PROOF_CHARS = 1_000_000; // tamaño máximo del data URL (≈ 750 KB de imagen)
