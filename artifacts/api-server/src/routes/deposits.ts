@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable } from "@workspace/db";
 import { and, eq, ne, desc, sql, inArray, getTableColumns } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { createNotification } from "../lib/notifications";
 import { logAudit } from "../lib/audit";
 import { getPaymentBalances } from "../lib/funds";
@@ -121,7 +121,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 });
 
 // POST /api/deposits/:id/review
-router.post("/:id/review", requireAdmin, async (req, res) => {
+router.post("/:id/review", requirePermission("finance.deposits.review"), async (req, res) => {
   try {
     const { action, adminNotes } = req.body;
     if (!["approved", "rejected", "more_info"].includes(action)) return res.status(400).json({ error: "Acción inválida" });
