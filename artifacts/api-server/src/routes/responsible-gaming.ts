@@ -36,8 +36,8 @@ function serialize(row: Record<string, unknown> | undefined) {
     dailyDepositLimit: value.daily_deposit_limit == null ? null : Number(value.daily_deposit_limit),
     weeklyDepositLimit: value.weekly_deposit_limit == null ? null : Number(value.weekly_deposit_limit),
     monthlyDepositLimit: value.monthly_deposit_limit == null ? null : Number(value.monthly_deposit_limit),
-    coolOffUntil: value.cool_off_until ?? null,
-    selfExcludedUntil: value.self_excluded_until ?? null,
+    coolOffUntil: value.cool_off_until && new Date(String(value.cool_off_until)).getTime() > Date.now() ? value.cool_off_until : null,
+    selfExcludedUntil: value.self_excluded_until && new Date(String(value.self_excluded_until)).getTime() > Date.now() ? value.self_excluded_until : null,
     selfExclusionPermanent: Boolean(value.self_exclusion_permanent),
   };
 }
