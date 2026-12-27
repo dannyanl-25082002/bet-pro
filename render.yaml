@@ -17,7 +17,7 @@ services:
       - key: TZ
         value: America/Havana
       - key: REQUIRE_ADMIN_2FA
-        value: true
+        value: "true"
       - key: REQUIRE_AGE_VERIFICATION
         value: true
       - key: RUN_MIGRATIONS
