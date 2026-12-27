@@ -1,32 +1,47 @@
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { customFetch } from "@workspace/api-client-react";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
 import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { label: "Dashboard", href: "/admin", icon: Home },
-  { label: "Usuarios", href: "/admin/users", icon: Users },
-  { label: "Administradores", href: "/admin/staff", icon: UserCog },
-  { label: "Eventos", href: "/admin/events", icon: Activity },
-  { label: "Deportes", href: "/admin/sports", icon: Activity },
-  { label: "Apuestas", href: "/admin/bets", icon: TrendingUp },
-  { label: "Resolver", href: "/admin/manual-resolution", icon: ClipboardCheck },
-  { label: "Depositos", href: "/admin/deposits", icon: ArrowDownLeft },
-  { label: "Retiros", href: "/admin/withdrawals", icon: ArrowUpRight },
-  { label: "Reportes", href: "/admin/reports", icon: BarChart2 },
-  { label: "Promociones", href: "/admin/promotions", icon: Gift },
-  { label: "Pagos", href: "/admin/payment-settings", icon: Settings },
-  { label: "Auditoria", href: "/admin/audit", icon: FileText },
-  { label: "Controles", href: "/admin/betting-settings", icon: SlidersHorizontal },
-  { label: "Soporte", href: "/admin/support", icon: Headset },
+  { label: "Dashboard", href: "/admin", icon: Home, permission: "dashboard.view" },
+  { label: "Usuarios", href: "/admin/users", icon: Users, permission: "users.read" },
+  { label: "Administradores", href: "/admin/staff", icon: UserCog, permission: "admins.manage" },
+  { label: "Eventos", href: "/admin/events", icon: Activity, permission: "events.manage" },
+  { label: "Deportes", href: "/admin/sports", icon: Activity, permission: "events.manage" },
+  { label: "Apuestas", href: "/admin/bets", icon: TrendingUp, permission: "bets.read" },
+  { label: "Resolver", href: "/admin/manual-resolution", icon: ClipboardCheck, permission: "bets.settle" },
+  { label: "Depositos", href: "/admin/deposits", icon: ArrowDownLeft, permission: "finance.deposits.review" },
+  { label: "Retiros", href: "/admin/withdrawals", icon: ArrowUpRight, permission: "finance.withdrawals.review" },
+  { label: "Reportes", href: "/admin/reports", icon: BarChart2, permission: "reports.view" },
+  { label: "Promociones", href: "/admin/promotions", icon: Gift, permission: "promotions.manage" },
+  { label: "Pagos", href: "/admin/payment-settings", icon: Settings, permission: "settings.manage" },
+  { label: "Auditoria", href: "/admin/audit", icon: FileText, permission: "audit.view" },
+  { label: "Controles", href: "/admin/betting-settings", icon: SlidersHorizontal, permission: "settings.manage" },
+  { label: "Soporte", href: "/admin/support", icon: Headset, permission: "support.manage" },
   { label: "Seguridad", href: "/admin/security", icon: LockKeyhole },
-  { label: "Verificar edad", href: "/admin/age-verification", icon: ShieldCheck },
-  { label: "Juego responsable", href: "/admin/responsible-gaming", icon: Shield },
+  { label: "Verificar edad", href: "/admin/age-verification", icon: ShieldCheck, permission: "users.manage" },
+  { label: "Juego responsable", href: "/admin/responsible-gaming", icon: Shield, permission: "responsible_gaming.manage" },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
+  const [permissions, setPermissions] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    customFetch<{ permissions: string[] }>("/api/admin/access/permissions")
+      .then(result => { if (active) setPermissions(result.permissions); })
+      .catch(() => { if (active) setPermissions([]); });
+    return () => { active = false; };
+  }, []);
+
+  const visibleNav = permissions === null
+    ? NAV.filter(item => item.href === "/admin/security")
+    : NAV.filter(item => !("permission" in item) || !item.permission || permissions.includes(item.permission));
 
   return (
     <div className="min-h-screen bg-background">
@@ -39,7 +54,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <span className="text-xs font-bold text-primary uppercase tracking-wider">Administracion</span>
           </div>
           <nav className="space-y-0.5">
-            {NAV.map(item => {
+            {visibleNav.map(item => {
               const Icon = item.icon;
               const isActive = location === item.href;
               return (
@@ -58,7 +73,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <main className="flex-1 p-4 lg:p-6 min-w-0">
           {/* Mobile nav */}
           <div className="lg:hidden overflow-x-auto pb-3 mb-4 flex gap-2">
-            {NAV.map(item => (
+            {visibleNav.map(item => (
               <Link key={item.href} href={item.href}>
                 <span className={cn("flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap", location === item.href ? "bg-primary text-primary-foreground" : "bg-card border border-border text-muted-foreground")}>
                   {item.label}
