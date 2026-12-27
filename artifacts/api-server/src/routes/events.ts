@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, eventsTable, sportsTable, leaguesTable, teamsTable, marketsTable, oddsTable, betsTable, betSelectionsTable, usersTable, transactionsTable } from "@workspace/db";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { logAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { settleBetFunding } from "../lib/funds";
@@ -141,7 +141,7 @@ router.get("/live", async (req, res) => {
 });
 
 // POST /api/events
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const sportId = parseId(req.body?.sportId);
     const leagueId = parseId(req.body?.leagueId);
@@ -187,7 +187,7 @@ router.get("/:id", async (req, res) => {
 // El cierre ("finished") y la cancelación pasan por /settle y /cancel para que las apuestas se liquiden.
 const EDITABLE_STATUSES = ["upcoming", "live", "suspended"];
 
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const eventId = parseInt(req.params.id as string);
     if (!Number.isInteger(eventId)) return res.status(400).json({ error: "ID de evento no válido" });
@@ -231,7 +231,7 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/events/:id
-router.delete("/:id", requireAdmin, async (req, res) => {
+router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const eventId = parseId(req.params.id)!;
     // Un evento con apuestas no se elimina (se perdería el rastro): se cancela, y eso reembolsa.
@@ -259,7 +259,7 @@ router.delete("/:id", requireAdmin, async (req, res) => {
 //   3) solo al final el evento pasa a "finished".
 // Si el proceso se interrumpe, el evento queda "suspended" y se puede volver a llamar a /settle.
 // Las selecciones que el sistema no puede decidir quedan pendientes y se devuelven en pendingManualSelections.
-router.post("/:id/settle", requireAdmin, async (req, res) => {
+router.post("/:id/settle", requirePermission("bets.settle"), async (req, res) => {
   try {
     const eventId = parseInt(req.params.id as string);
     if (!Number.isInteger(eventId)) return res.status(400).json({ error: "ID de evento no válido" });
@@ -332,7 +332,7 @@ router.post("/:id/settle", requireAdmin, async (req, res) => {
 // POST /api/events/:id/cancel
 // Cancela el evento y reembolsa las apuestas pendientes (en combinadas, la selección se anula y el resto sigue).
 // Es reintentable: si queda a medias, el evento ya está "cancelled" y se puede volver a llamar.
-router.post("/:id/cancel", requireAdmin, async (req, res) => {
+router.post("/:id/cancel", requirePermission("bets.settle"), async (req, res) => {
   try {
     const eventId = parseInt(req.params.id as string);
     if (!Number.isInteger(eventId)) return res.status(400).json({ error: "ID de evento no válido" });
@@ -367,7 +367,7 @@ router.post("/:id/cancel", requireAdmin, async (req, res) => {
 
 // POST /api/events/selections/:selectionId/resolve
 // Resolución manual de una selección que el sistema no pudo decidir.
-router.post("/selections/:selectionId/resolve", requireAdmin, async (req, res) => {
+router.post("/selections/:selectionId/resolve", requirePermission("bets.settle"), async (req, res) => {
   try {
     const selectionId = parseInt(req.params.selectionId as string);
     const { status, notes } = req.body;
