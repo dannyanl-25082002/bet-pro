@@ -23,11 +23,8 @@ export const usersTable = pgTable("users", {
   selfExcludedUntil: timestamp("self_excluded_until"),
   resetToken: text("reset_token"),
   resetTokenExpiry: timestamp("reset_token_expiry"),
-  // Los tokens emitidos antes de esta fecha dejan de ser válidos (cambio o restablecimiento de contraseña).
   tokensValidAfter: timestamp("tokens_valid_after"),
-  // Momento en que el usuario confirmó ser mayor de 18 años y aceptó los términos (constancia de aceptación).
   termsAcceptedAt: timestamp("terms_accepted_at"),
-  // Verificación del correo: emailVerifiedAt es null hasta que el usuario abre el enlace que se le envía.
   emailVerifiedAt: timestamp("email_verified_at"),
   emailVerifyToken: text("email_verify_token"),
   emailVerifyExpiry: timestamp("email_verify_expiry"),
