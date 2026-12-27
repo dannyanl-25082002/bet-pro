@@ -31,16 +31,13 @@ export function parseWithdrawalInput(body: unknown, limits: WithdrawalLimits): W
   if (amount < limits.min) return { ok: false, error: `El retiro mínimo es ${limits.min}` };
   if (amount > limits.max) return { ok: false, error: `El retiro máximo es ${limits.max}` };
 
-  // Para cripto, "toPhone" es la dirección de la billetera y "holderName" la red o el titular.
   const destination = cleanText(input.toPhone, 200);
   const holder = cleanText(input.holderName, 100);
   const notes = cleanText(input.notes, 500);
   if (!destination.ok || !holder.ok || !notes.ok) return { ok: false, error: "Alguno de los campos de texto no es válido o es demasiado largo" };
   if (!destination.value || !holder.value) return { ok: false, error: "Todos los campos son requeridos" };
 
-  if (method === "crypto") {
-    if (!/^[A-Za-z0-9:_-]{10,200}$/.test(destination.value)) return { ok: false, error: "La dirección de la billetera no es válida" };
-  } else if (!PHONE_PATTERN.test(destination.value)) {
+  if (!PHONE_PATTERN.test(destination.value)) {
     return { ok: false, error: "El teléfono de destino no es válido" };
   }
   if (holder.value.length < 2) return { ok: false, error: "El nombre del titular es demasiado corto" };
