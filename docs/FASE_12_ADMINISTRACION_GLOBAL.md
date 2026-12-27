@@ -50,23 +50,37 @@ La activación de MFA revoca todas las sesiones existentes y exige un nuevo inic
 
 ### Recuperación MFA fuera de banda (break-glass)
 
-**Regla de seguridad:** nunca se debe desactivar MFA mediante SQL directo, editar manualmente la tabla de MFA, compartir códigos de recuperación por correo/chat ni reutilizar el token de bootstrap. La recuperación no puede depender exclusivamente del correo de la cuenta afectada.
+La recuperación técnica está implementada como CLI local, no como endpoint HTTP: `pnpm --filter @workspace/scripts run recover-superadmin-mfa`. No crea usuarios, no asigna roles y no puede recuperar una cuenta bloqueada o sin el rol `super_admin`.
 
-1. **Abrir incidente y contener:** registrar el incidente fuera de BetPro, identificar al administrador afectado y suspender temporalmente las operaciones administrativas/financieras si no existe otro superadministrador activo con MFA. No borrar ni modificar el historial.
-2. **Verificación independiente:** dos responsables autorizados deben comprobar la identidad del titular mediante un canal presencial o previamente registrado, independiente de la cuenta comprometida. Documentar quién verificó, cuándo y con qué evidencia, sin guardar documentos sensibles en los logs de aplicación.
-3. **Si existe otro superadministrador activo:** este bloquea la cuenta afectada desde el módulo de personal (revocando sus sesiones), crea o habilita un administrador sustituto con rol explícito, y exige que el sustituto configure MFA desde un dispositivo confiable. Un segundo responsable revisa el cambio y la auditoría antes de reabrir operaciones.
-4. **Si no queda ningún superadministrador accesible:** mantener BetPro fuera de operación administrativa y financiera. No improvisar un cambio de base de datos ni un bypass. El equipo técnico debe preparar una herramienta de recuperación de un solo uso, revisada por dos personas, que valide la autorización fuera de banda, rote el secreto MFA, revoque todas las sesiones, registre el incidente en auditoría inmutable y se retire inmediatamente después. Esa herramienta debe probarse primero sobre una copia aislada y contar con respaldo verificado antes de ejecutarse.
-5. **Restablecimiento:** iniciar sesión con el nuevo factor, generar y custodiar nuevos códigos de recuperación fuera de línea, revisar sesiones activas, rotar credenciales potencialmente expuestas y confirmar que existan al menos dos superadministradores activos con MFA.
-6. **Cierre:** conservar el registro del incidente y la evidencia de aprobación, comprobar la conciliación financiera y reabrir las operaciones solo con autorización de los responsables.
+**Controles obligatorios**
+- Dos responsables distintos, identificados por `BREAK_GLASS_APPROVER_1_ID` y `BREAK_GLASS_APPROVER_2_ID`.
+- Cada responsable recibe una credencial aleatoria independiente de al menos 256 bits. Solo se configura su SHA-256 en `BREAK_GLASS_APPROVER_1_TOKEN_SHA256` y `BREAK_GLASS_APPROVER_2_TOKEN_SHA256`; el valor original se custodia por separado y cada responsable lo introduce en la terminal local con entrada oculta.
+- Las dos credenciales se consumen dentro de la misma transacción de recuperación. Sus hashes quedan registrados como únicos en PostgreSQL y no se pueden reutilizar. Después de cada uso deben rotarse ambos valores en el gestor de secretos.
+- La herramienta exige TTY interactiva, justificación del incidente, cuenta administrativa activa con MFA ya habilitado y un nuevo TOTP comprobado antes de modificar la base.
+- No existe ruta web, API pública, bypass de login ni desactivación temporal de MFA.
 
-**Limitación actual:** el flujo automático de recuperación para el escenario en que todos los superadministradores pierden MFA todavía no está implementado. El runbook define la respuesta segura, pero no sustituye esa herramienta. Por tanto, BetPro no debe operar con dinero real hasta implementar y probar ese mecanismo de break-glass en un entorno aislado.
+**Preparación de las dos autorizaciones**
 
-El endpoint usa comparación de secreto en tiempo constante, bloqueo transaccional y comprueba que no exista ya un superadministrador. El endpoint no crea usuarios de demostración.
+Generar tokens independientes fuera del repositorio y de la máquina de la aplicación, por ejemplo con `openssl rand -base64 32` convertido a Base64URL. Calcular el SHA-256 exacto de cada token y configurar únicamente los hashes y los identificadores de los responsables en el entorno seguro de la estación de recuperación. Entregar cada token directamente a su responsable por un canal separado. No guardar tokens, hashes ni evidencias sensibles en Git, tickets o logs.
+
+**Ejecución operativa**
+
+1. Abrir incidente y obtener autorización documentada de dos responsables independientes. Verificar identidad por un canal presencial o previamente registrado que no dependa de la cuenta bloqueada.
+2. Hacer y verificar un respaldo reciente de PostgreSQL. Ejecutar desde una estación administrativa confiable, con terminal local, conectividad restringida a la base correcta y las mismas variables de cifrado de la aplicación (`SESSION_SECRET`, además de `JWT_SECRET` y `JWT_REFRESH_SECRET` si se ejecuta con `NODE_ENV=production`).
+3. Configurar `DATABASE_URL`, los identificadores de responsables y los hashes SHA-256 de sus tokens de un solo uso. Ejecutar `pnpm --filter @workspace/scripts run recover-superadmin-mfa`.
+4. Introducir el ID del superadministrador afectado y una justificación de 20–500 caracteres. Cada responsable introduce su propio token cuando la herramienta lo solicita; la entrada se enmascara y no se imprime.
+5. La herramienta muestra temporalmente el nuevo secreto/URI TOTP. Configurarlo en el dispositivo autenticador aprobado y escribir el código vigente. Si la comprobación falla, no se modifica la cuenta ni se consumen las autorizaciones.
+6. Tras validar el TOTP, una sola transacción consume las dos autorizaciones, sustituye el secreto MFA cifrado, genera diez códigos de recuperación nuevos, invalida todas las sesiones y los tokens anteriores, y escribe el incidente. Los eventos y hashes de autorización son append-only.
+7. Guardar los diez códigos de recuperación fuera de línea. Rotar inmediatamente los dos tokens de autorización en el gestor de secretos. El superadministrador inicia sesión con el nuevo factor; dos responsables revisan el incidente y la auditoría antes de reabrir operaciones administrativas/financieras.
+
+**Atomicidad y límites:** si falla cualquier escritura, se revierte la operación completa y no se consumen los tokens. Si la salida con los códigos de recuperación se pierde después del commit, el nuevo TOTP sigue activo; se debe abrir otro incidente y obtener dos autorizaciones nuevas para repetir la rotación. La herramienta no sustituye la verificación de identidad ni la autorización humana.
+
 
 ## Migraciones
 
 - `0014_admin_rbac.sql`: tablas RBAC, catálogo de permisos y roles del sistema. Los administradores existentes reciben `general_admin`, nunca `super_admin`.
 - `0015_withdrawal_dual_approval.sql`: primer y segundo aprobador y persistencia del requisito de segunda aprobación.
+- `0016_admin_mfa_break_glass.sql`: registro append-only de incidentes de recuperación MFA y consumo único de autorizaciones.
 
 Estas migraciones pertenecen a la rama de la fase 12. No se han aplicado a una base operativa ni se deben aplicar manualmente antes de integrar y aprobar el cambio.
 
@@ -82,7 +96,8 @@ El workflow CI contiene:
 - verificación estática, TypeScript, tests unitarios y compilaciones de API/frontend;
 - construcción de Docker;
 - recorrido de extremo a extremo con PostgreSQL real;
-- prueba de reconocimiento de una base creada desde `database_init.sql`.
+- prueba de reconocimiento de una base creada desde `database_init.sql`;
+- prueba de integración PostgreSQL para recuperación MFA: rechazo de credenciales inválidas, carrera concurrente con exactamente un ganador, revocación de sesiones, persistencia del incidente, hashes de autorización, rechazo de replay e inmutabilidad.
 
 Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, creación/edición de roles personalizados, carreras concurrentes de revocación/asignación de permisos y asignación de roles personalizados, protección concurrente del último superadministrador, permisos efectivos de navegación, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos, auditoría de esas operaciones, reversión de una mutación cuando falla la inserción de auditoría y separación entre gestión de usuarios finales y cuentas administrativas.
 
@@ -91,6 +106,6 @@ Los tests añadidos cubren la persistencia de la segunda aprobación ante cambio
 - Auditoría transaccional estricta en la gestión heredada de usuarios (crear, editar, eliminar, bloquear, desbloquear y restablecer contraseña), liquidación manual de apuestas y administración de eventos, deportes, ligas, equipos, mercados y cuotas. Si falla la escritura de auditoría, la transacción de negocio se revierte.
 - Los cambios de configuración de métodos de pago y límites de apuestas también guardan su auditoría en la misma transacción.
 - El smoke de PostgreSQL incluye inyección de fallo de auditoría para comprobar rollback y pruebas de concurrencia para permisos y asignaciones RBAC personalizadas.
-- La recuperación MFA fuera de banda queda documentada. La herramienta break-glass para el caso extremo de pérdida de todos los superadministradores sigue siendo un requisito explícito previo a operar con dinero real.
+- La herramienta local de recuperación MFA de dos personas está implementada y cuenta con prueba de integración PostgreSQL. La operación real requiere configurar por separado las dos credenciales, sus hashes, la clave de cifrado y los procedimientos de custodia.
 
 La PR permanece abierta. No se ha fusionado con main, no se han aplicado migraciones a una base operativa y no se ha desplegado.
