@@ -15,25 +15,6 @@ const router = Router();
 export async function initializeSuperAdminFromEnvironment(): Promise<"disabled" | "already-exists" | "created"> {
   if (process.env.SUPERADMIN_BOOTSTRAP_ENABLED !== "true") return "disabled";
 
-  const token = process.env.SUPERADMIN_BOOTSTRAP_TOKEN;
-  if (!token || Buffer.byteLength(token, "utf8") < 32) {
-    throw new Error("SUPERADMIN_BOOTSTRAP_TOKEN debe contener al menos 32 bytes");
-  }
-  if (process.env.SUPERADMIN_BOOTSTRAP_ACCEPT_TERMS !== "true") {
-    throw new Error("SUPERADMIN_BOOTSTRAP_ACCEPT_TERMS debe ser true para aceptar los términos");
-  }
-
-  const parsed = parseRegistration({
-    name: process.env.SUPERADMIN_BOOTSTRAP_NAME,
-    username: process.env.SUPERADMIN_BOOTSTRAP_USERNAME,
-    email: process.env.SUPERADMIN_BOOTSTRAP_EMAIL,
-    phone: process.env.SUPERADMIN_BOOTSTRAP_PHONE,
-    password: process.env.SUPERADMIN_BOOTSTRAP_PASSWORD,
-    acceptTerms: true,
-  });
-  if (!parsed.ok) throw new Error(`Configuración SUPERADMIN_BOOTSTRAP inválida: ${parsed.error}`);
-
-  const { name, username, email, phone, password } = parsed.value;
   return db.transaction(async (tx) => {
     // Mismo candado que el endpoint manual: evita carreras entre instancias de Render.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12001)`);
@@ -43,8 +24,29 @@ export async function initializeSuperAdminFromEnvironment(): Promise<"disabled" 
       .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
       .where(eq(adminRolesTable.key, "super_admin"))
       .limit(1);
+    // La comprobación ocurre antes de leer/validar secretos: después del primer alta,
+    // el arranque sigue funcionando aunque se retiren las variables sensibles.
     if (existing.length > 0) return "already-exists";
 
+    const token = process.env.SUPERADMIN_BOOTSTRAP_TOKEN;
+    if (!token || Buffer.byteLength(token, "utf8") < 32) {
+      throw new Error("SUPERADMIN_BOOTSTRAP_TOKEN debe contener al menos 32 bytes");
+    }
+    if (process.env.SUPERADMIN_BOOTSTRAP_ACCEPT_TERMS !== "true") {
+      throw new Error("SUPERADMIN_BOOTSTRAP_ACCEPT_TERMS debe ser true para aceptar los términos");
+    }
+
+    const parsed = parseRegistration({
+      name: process.env.SUPERADMIN_BOOTSTRAP_NAME,
+      username: process.env.SUPERADMIN_BOOTSTRAP_USERNAME,
+      email: process.env.SUPERADMIN_BOOTSTRAP_EMAIL,
+      phone: process.env.SUPERADMIN_BOOTSTRAP_PHONE,
+      password: process.env.SUPERADMIN_BOOTSTRAP_PASSWORD,
+      acceptTerms: true,
+    });
+    if (!parsed.ok) throw new Error(`Configuración SUPERADMIN_BOOTSTRAP inválida: ${parsed.error}`);
+
+    const { name, username, email, phone, password } = parsed.value;
     const duplicate = await tx.select({ id: usersTable.id }).from(usersTable)
       .where(sql`lower(email) = ${email.toLowerCase()} OR lower(username) = ${username.toLowerCase()}`)
       .limit(1);
@@ -74,7 +76,6 @@ export async function initializeSuperAdminFromEnvironment(): Promise<"disabled" 
     return "created";
   });
 }
-
 
 function validBootstrapSecret(provided: unknown, expected: string): boolean {
   if (typeof provided !== "string") return false;
