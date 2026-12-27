@@ -155,7 +155,7 @@ router.get("/admin/overview", requireAdmin, async (req, res) => {
       c.weekly_deposit_limit AS "weeklyDepositLimit", c.monthly_deposit_limit AS "monthlyDepositLimit",
       c.cool_off_until AS "coolOffUntil", GREATEST(c.self_excluded_until, u.self_excluded_until) AS "selfExcludedUntil",
       c.self_exclusion_permanent AS "selfExclusionPermanent", c.updated_at AS "updatedAt"
-      FROM responsible_gaming_controls c JOIN users u ON u.id = c.user_id
+      FROM users u LEFT JOIN responsible_gaming_controls c ON c.user_id = u.id
       WHERE c.self_exclusion_permanent = true OR c.self_excluded_until > now()
         OR u.self_excluded_until > now() OR c.cool_off_until > now()
       ORDER BY c.updated_at DESC LIMIT 200`);
