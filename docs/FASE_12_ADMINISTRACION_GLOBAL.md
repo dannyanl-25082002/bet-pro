@@ -25,11 +25,13 @@ El primer superadministrador debe crearse mediante un procedimiento de bootstrap
 - Middleware requirePermission consulta los permisos en PostgreSQL en cada solicitud.
 - Endpoints administrativos de usuarios, finanzas, eventos, deportes, mercados, liquidaciones, reportes y promociones ya aplican permisos de dominio.
 - Bootstrap de un solo uso para crear el primer superadministrador mediante el secreto de servidor SUPERADMIN_BOOTSTRAP_TOKEN (mínimo 32 caracteres), con bloqueo transaccional para evitar inicializaciones concurrentes.
+- Gestión backend de personal: listar administradores, crear administradores, asignar roles, bloquear cuentas, crear roles personalizados y asignar permisos; solo el superadministrador puede acceder y debe tener MFA activado.
+- Segunda aprobación de retiros de importe alto: el primer aprobador queda registrado y una persona distinta con permiso finance.withdrawals.second_approve debe completar la operación. El umbral se configura con el ajuste withdrawal_second_approval_threshold o la variable WITHDRAWAL_SECOND_APPROVAL_THRESHOLD; el valor predeterminado 0 mantiene la función desactivada hasta configurarla.
 - Los administradores existentes se asignan al rol general_admin al aplicar la migración; no se convierten automáticamente en superadministradores.
 
 ## Pendiente para cerrar la fase
-- Interfaz y endpoints completos para que el superadministrador gestione administradores y asignaciones de roles.
-- Segunda aprobación de retiros por un administrador distinto, con umbral configurable.
+- Interfaz frontend para que el superadministrador gestione administradores y asignaciones de roles.
+- Pruebas automatizadas específicas para la doble aprobación, incluyendo concurrencia y separación de aprobadores.
 - Pruebas automatizadas específicas de RBAC, bootstrap concurrente, escalada de privilegios y aprobaciones financieras.
 - Revisar el resultado completo del CI y corregir cualquier fallo.
 
