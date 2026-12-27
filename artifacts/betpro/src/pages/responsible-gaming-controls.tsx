@@ -37,6 +37,7 @@ function toForm(data: Controls): FormValues {
 }
 export default function ResponsibleGamingControlsPage() {
   const [form, setForm] = useState<FormValues>(emptyForm);
+  const [savedDates, setSavedDates] = useState<{ coolOffUntil: string | null; selfExcludedUntil: string | null }>({ coolOffUntil: null, selfExcludedUntil: null });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -44,7 +45,7 @@ export default function ResponsibleGamingControlsPage() {
   useEffect(() => {
     let active = true;
     customFetch<Controls>("/api/responsible-gaming")
-      .then(data => { if (active) setForm(toForm(data)); })
+      .then(data => { if (active) { setForm(toForm(data)); setSavedDates({ coolOffUntil: data.coolOffUntil, selfExcludedUntil: data.selfExcludedUntil }); } })
       .catch(() => { if (active) setError("No se pudieron cargar tus controles."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -63,12 +64,13 @@ export default function ResponsibleGamingControlsPage() {
         dailyDepositLimit: form.dailyDepositLimit === "" ? null : Number(form.dailyDepositLimit),
         weeklyDepositLimit: form.weeklyDepositLimit === "" ? null : Number(form.weeklyDepositLimit),
         monthlyDepositLimit: form.monthlyDepositLimit === "" ? null : Number(form.monthlyDepositLimit),
-        coolOffUntil: form.coolOffUntil ? new Date(form.coolOffUntil).toISOString() : null,
-        selfExcludedUntil: form.selfExcludedUntil ? new Date(form.selfExcludedUntil).toISOString() : null,
+        coolOffUntil: form.coolOffUntil ? (form.coolOffUntil === toLocalInput(savedDates.coolOffUntil) ? savedDates.coolOffUntil : new Date(form.coolOffUntil).toISOString()) : null,
+        selfExcludedUntil: form.selfExcludedUntil ? (form.selfExcludedUntil === toLocalInput(savedDates.selfExcludedUntil) ? savedDates.selfExcludedUntil : new Date(form.selfExcludedUntil).toISOString()) : null,
         selfExclusionPermanent: form.selfExclusionPermanent,
       };
       const data = await customFetch<Controls>("/api/responsible-gaming", { method: "PATCH", body: JSON.stringify(payload) });
       setForm(toForm(data));
+      setSavedDates({ coolOffUntil: data.coolOffUntil, selfExcludedUntil: data.selfExcludedUntil });
       setMessage("Tus controles se guardaron correctamente.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudieron guardar los controles.");
