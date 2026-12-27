@@ -6,7 +6,7 @@ import {
   createOtpAuthUrl, generateTotpSecret,
 } from "../../artifacts/api-server/src/lib/auth";
 import {
-  MfaRecoveryError, recoverSuperAdminMfa,
+  MfaRecoveryError, recoverSuperAdminMfa, validateMfaRecoveryApprovals,
 } from "../../artifacts/api-server/src/lib/admin-mfa-recovery";
 
 function requiredEnv(name: string): string {
@@ -89,9 +89,11 @@ async function main() {
 
   const approval1 = await readHidden(`Autorización individual de ${approver1Id}: `);
   const approval2 = await readHidden(`Autorización individual de ${approver2Id}: `);
-  if (approval1.length < 32 || approval2.length < 32 || approval1 === approval2) {
-    throw new Error("Las dos autorizaciones deben ser distintas y contener al menos 32 caracteres.");
-  }
+  const approvals = [
+    { approverId: approver1Id, token: approval1, expectedTokenSha256: approver1Hash },
+    { approverId: approver2Id, token: approval2, expectedTokenSha256: approver2Hash },
+  ] as const;
+  validateMfaRecoveryApprovals(approvals);
 
   const newSecret = generateTotpSecret();
   const otpauthUrl = createOtpAuthUrl(newSecret, `BetPro superadmin ${targetText}`);
@@ -110,10 +112,7 @@ async function main() {
     reason,
     newTotpSecret: newSecret,
     verificationCode,
-    approvals: [
-      { approverId: approver1Id, token: approval1, expectedTokenSha256: approver1Hash },
-      { approverId: approver2Id, token: approval2, expectedTokenSha256: approver2Hash },
-    ],
+    approvals,
   });
 
   console.log("\nRECUPERACIÓN COMPLETADA");
