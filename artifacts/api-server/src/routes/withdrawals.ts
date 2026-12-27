@@ -1,10 +1,9 @@
 import { Router } from "express";
-import { db, withdrawalsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable, adminUserRolesTable, adminRolesTable, adminRolePermissionsTable, adminPermissionsTable } from "@workspace/db";
+import { db, withdrawalsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable, adminUserRolesTable, adminRolesTable, adminRolePermissionsTable, adminPermissionsTable, auditLogTable } from "@workspace/db";
 import { and, eq, desc, sql, isNull } from "drizzle-orm";
 import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { parseWithdrawalInput } from "../lib/withdrawal-validation";
 import { createNotification } from "../lib/notifications";
-import { logAudit } from "../lib/audit";
 import { getPaymentBalances, PAYMENT_METHODS, type PaymentMethod } from "../lib/funds";
 import { validateIdParam } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
@@ -198,12 +197,18 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
     });
 
     if (needsSecondApproval && !w.reviewedBy) {
-      const [firstApproval] = await db.update(withdrawalsTable)
-        .set({ reviewedBy: req.userId!, reviewedAt: new Date(), secondApprovalRequired: true, adminNotes: typeof adminNotes === "string" ? adminNotes : null })
-        .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending"), isNull(withdrawalsTable.reviewedBy)))
-        .returning();
+      const firstApproval = await db.transaction(async (tx) => {
+        const [row] = await tx.update(withdrawalsTable)
+          .set({ reviewedBy: req.userId!, reviewedAt: new Date(), secondApprovalRequired: true, adminNotes: typeof adminNotes === "string" ? adminNotes : null })
+          .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending"), isNull(withdrawalsTable.reviewedBy)))
+          .returning();
+        if (row) await tx.insert(auditLogTable).values({
+          action: "withdrawal_first_approval", entityType: "withdrawal", entityId: w.id,
+          performedBy: req.userId!, details: adminNotes || "Primera aprobación; requiere un segundo administrador",
+        });
+        return row;
+      });
       if (!firstApproval) return res.status(409).json({ error: "El retiro ya recibió una primera aprobación o fue procesado" });
-      await logAudit({ action: "withdrawal_first_approval", entityType: "withdrawal", entityId: w.id, performedBy: req.userId!, details: adminNotes || "Primera aprobación; requiere un segundo administrador" });
       return res.status(202).json({
         ...await enrichWithdrawal(firstApproval),
         approvalState: "awaiting_second_approval",
@@ -279,6 +284,11 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
         await tx.execute(sql`UPDATE users SET balance = balance + ${w.amount}, retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
         await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-release:${w.id}`, operationType: "withdrawal_release", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method } });
       }
+      await tx.insert(auditLogTable).values({
+        action: needsSecondApproval ? "withdrawal_second_approval_completed" : `withdrawal_${action}`,
+        entityType: "withdrawal", entityId: w.id, performedBy: req.userId!,
+        details: JSON.stringify({ notes: adminNotes || "", firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy }),
+      });
       return updatedWithdrawal;
     });
     if (!reviewResult) return res.status(409).json({ error: "El retiro cambió de estado durante la revisión. Actualiza la lista e inténtalo de nuevo." });
@@ -289,11 +299,6 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
       await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro rechazado", message: `Tu retiro de ${parseFloat(w.amount)} fue rechazado. El saldo fue devuelto. ${adminNotes || ""}`, email: true });
     }
 
-    await logAudit({
-      action: needsSecondApproval ? "withdrawal_second_approval_completed" : `withdrawal_${action}`,
-      entityType: "withdrawal", entityId: w.id, performedBy: req.userId!,
-      details: JSON.stringify({ notes: adminNotes || "", firstApprovedBy: reviewResult.reviewedBy, secondApprovedBy: reviewResult.secondApprovedBy }),
-    });
     return res.json(await enrichWithdrawal(reviewResult));
   } catch (err) {
     if (err instanceof Error && err.message === "SECOND_APPROVAL_PERMISSION_REQUIRED") {
