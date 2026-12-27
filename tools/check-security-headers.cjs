@@ -5,11 +5,13 @@ const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
 const render = fs.readFileSync(path.join(root, "render.yaml"), "utf8");
 const frontendStart = render.indexOf("    name: betpro-frontend");
-const databaseStart = render.indexOf("\ndatabases:", frontendStart);
+const databaseStart = render.indexOf("\\ndatabases:", frontendStart);
 assert.notEqual(frontendStart, -1, "Render frontend service must exist");
-assert.notEqual(databaseStart, -1, "Render database section must exist");
-
-const frontendService = render.slice(frontendStart, databaseStart);
+// BetPro usa PostgreSQL persistente configurado externamente: el blueprint no debe
+// aprovisionar una base gratuita/efímera. Si se declara una sección databases, debe
+// ser revisada explícitamente; no forma parte del manifiesto de producción actual.
+assert.equal(databaseStart, -1, "Render blueprint must not provision an ephemeral database");
+const frontendService = render.slice(frontendStart);
 const cspMatch = frontendService.match(/name: Content-Security-Policy\s+value: "([^"]+)"/);
 assert.ok(cspMatch, "Render frontend must send Content-Security-Policy");
 const directives = new Map(
