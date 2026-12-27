@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
  */
 export type FinancialOperationType =
   | "deposit_credit" | "withdrawal_reserve" | "withdrawal_complete" | "withdrawal_release"
-  | "bet_reserve" | "bet_loss" | "bet_payout" | "bet_refund" | "admin_adjustment";
+  | "bet_reserve" | "bet_loss" | "bet_payout" | "bet_refund" | "bet_cashout" | "admin_adjustment";
 
 export async function recordFinancialOperation(
   tx: any,
