@@ -46,7 +46,7 @@ router.post("/:id/cashout/quote", requireAuth, async (req, res) => {
     const eligible = await eligibleBet(req.userId!, betId);
     if (!eligible) return res.status(409).json({ error: "Esta apuesta no admite Cash Out en este momento", code: "CASHOUT_UNAVAILABLE" });
     const result = await db.execute(sql`INSERT INTO cashout_quotes (bet_id, user_id, offered_amount, expires_at)
-      VALUES (${betId}, ${req.userId}, ${eligible.offer.toFixed(2)}, NOW() + (${QUOTE_TTL_SECONDS} || ' seconds')::interval)
+      VALUES (${betId}, ${req.userId}, ${eligible.offer.toFixed(2)}, NOW() + make_interval(secs => ${QUOTE_TTL_SECONDS}))
       RETURNING id, offered_amount, expires_at`);
     const quote = result.rows[0] as { id: number; offered_amount: string; expires_at: Date };
     return res.status(201).json({ quoteId: quote.id, amount: Number(quote.offered_amount), expiresAt: quote.expires_at, expiresInSeconds: QUOTE_TTL_SECONDS });
