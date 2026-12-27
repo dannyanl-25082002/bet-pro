@@ -419,6 +419,8 @@ router.post("/2fa/setup", requireAdmin, async (req, res) => {
 // POST /api/auth/2fa/verify-setup
 router.post("/2fa/verify-setup", requireAdmin, async (req, res) => {
   try {
+    const setupKey = `2fa-setup:${req.userId}`;
+    if (await rateLimited(res, setupKey, 10, 15 * MINUTE)) return;
     const [record] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
     if (!record?.pendingSecretEncrypted) return res.status(400).json({ error: "Primero inicia la configuración de doble verificación" });
     const secret = decryptTwoFactorSecret(record.pendingSecretEncrypted);
@@ -454,6 +456,7 @@ router.post("/2fa/verify-setup", requireAdmin, async (req, res) => {
         })));
       }
     });
+    await limiter.reset(setupKey);
     return res.json({ enabled: true, recoveryCodes, reauthenticate: true });
   } catch (err) {
     req.log.error(err);
@@ -499,6 +502,11 @@ router.post("/2fa/verify", async (req, res) => {
 // POST /api/auth/2fa/disable
 router.post("/2fa/disable", requireAdmin, async (req, res) => {
   try {
+    const disableKey = `2fa-disable:${req.userId}`;
+    if (await rateLimited(res, disableKey, 5, 15 * MINUTE)) return;
+    if (process.env.REQUIRE_ADMIN_2FA === "true") {
+      return res.status(403).json({ error: "La política de la plataforma exige mantener la doble verificación activa", code: "ADMIN_MFA_REQUIRED" });
+    }
     const superAdminRole = await db.select({ userId: adminUserRolesTable.userId })
       .from(adminUserRolesTable)
       .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
@@ -515,6 +523,7 @@ router.post("/2fa/disable", requireAdmin, async (req, res) => {
     const validTotp = verifyTotp(decryptTwoFactorSecret(record.secretEncrypted), code, record.lastUsedCounter);
     if (validTotp === null && !(await consumeRecoveryCode(record, String(code)))) return res.status(400).json({ error: "Código inválido" });
     await db.delete(userTwoFactorTable).where(eq(userTwoFactorTable.id, record.id));
+    await limiter.reset(disableKey);
     return res.json({ message: "Doble verificación desactivada" });
   } catch (err) {
     req.log.error(err);
