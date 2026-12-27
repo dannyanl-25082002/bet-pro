@@ -377,6 +377,30 @@ async function main() {
   check("la verificación 2FA crea una sesión persistente marcada como actual",
     adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
     adminSessions.data);
+  const pendingAgeReviews = await api("GET", "/api/responsible-gaming/admin/age-verification/pending", { token: admin });
+  check("el panel admin lista usuarios pendientes de verificación de edad",
+    pendingAgeReviews.status === 200 && pendingAgeReviews.data?.data?.some((row: any) => row.id === userId),
+    pendingAgeReviews.data);
+  const ageReview = await api("POST", `/api/responsible-gaming/admin/users/${userId}/age-verification`, {
+    token: admin, body: { verified: true, reason: "Verificación de prueba completada por smoke test" },
+  });
+  check("el admin registra la verificación de edad con motivo auditable",
+    ageReview.status === 200 && ageReview.data?.userId === userId && !!ageReview.data?.ageVerifiedAt,
+    ageReview.data);
+  const rejectedAgeReview = await api("POST", `/api/responsible-gaming/admin/users/${userId}/age-verification`, {
+    token: admin, body: { verified: false, reason: "Documentación insuficiente para confirmar edad" },
+  });
+  const pendingAfterRejection = await api("GET", "/api/responsible-gaming/admin/age-verification/pending", { token: admin });
+  check("el rechazo de edad queda persistido y no vuelve a la cola pendiente",
+    rejectedAgeReview.status === 200 && rejectedAgeReview.data?.status === "rejected" &&
+    !pendingAfterRejection.data?.data?.some((row: any) => row.id === userId),
+    { rejectedAgeReview: rejectedAgeReview.data, pending: pendingAfterRejection.data });
+  const restoreAgeReview = await api("POST", `/api/responsible-gaming/admin/users/${userId}/age-verification`, {
+    token: admin, body: { verified: true, reason: "Revisión posterior completada para continuar el smoke" },
+  });
+  check("la revisión posterior puede aprobar al usuario rechazado",
+    restoreAgeReview.status === 200 && restoreAgeReview.data?.status === "verified",
+    restoreAgeReview.data);
 
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
@@ -614,6 +638,22 @@ async function main() {
   check("el dashboard responde con totales", dashboard.status === 200 && typeof dashboard.data?.totalUsers === "number", dashboard.data);
   const finances = await api("GET", "/api/reports/finances?period=monthly", { token: admin });
   check("el reporte financiero devuelve 12 meses", finances.status === 200 && Array.isArray(finances.data) && finances.data.length === 12, finances.data);
+
+  const legacyExclusionUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const legacyExclusion = await api("PATCH", "/api/users/responsible-settings", {
+    token, body: { selfExcludedUntil: legacyExclusionUntil },
+  });
+  check("la ruta de perfil registra una autoexclusión heredada",
+    legacyExclusion.status === 200 && !!legacyExclusion.data?.selfExcludedUntil, legacyExclusion.data);
+  const unifiedControls = await api("GET", "/api/responsible-gaming", { token });
+  check("la API unificada refleja la autoexclusión heredada",
+    unifiedControls.status === 200 && !!unifiedControls.data?.selfExcludedUntil, unifiedControls.data);
+  const legacyCancel = await api("PATCH", "/api/users/responsible-settings", {
+    token, body: { selfExcludedUntil: null },
+  });
+  check("la ruta heredada tampoco permite cancelar una autoexclusión activa", legacyCancel.status === 409, legacyCancel.data);
+  const legacyAudit = await db.execute(sql`SELECT id FROM responsible_gaming_audit WHERE user_id = ${userId} AND action = 'self_exclusion_started' LIMIT 1`);
+  check("la ruta heredada registra la autoexclusión en auditoría", legacyAudit.rows.length === 1, legacyAudit.rows);
 
   log("\n9. Seguridad de la sesión");
   const unblockedList = await api("GET", "/api/bets?limit=1000000", { token });

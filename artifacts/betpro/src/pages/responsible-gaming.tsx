@@ -8,7 +8,7 @@ export default function ResponsibleGamingPage() {
         <p>Juega solo con dinero que puedas permitirte perder y que no necesites para gastos básicos. Nunca apuestes para recuperar lo que perdiste.</p>
       </LegalSection>
       <LegalSection title="Herramientas que tienes en tu cuenta">
-        <p>En tu <Link href="/profile"><span className="text-primary hover:underline cursor-pointer">perfil</span></Link> puedes fijar límites de apuestas diarios, semanales y mensuales, y activar una autoexclusión temporal. Mientras dure la autoexclusión no podrás apostar.</p>
+        <p>En tu <Link href="/profile"><span className="text-primary hover:underline cursor-pointer">perfil</span></Link> puedes fijar límites de apuestas diarios, semanales y mensuales, y activar pausas, límites de pérdidas y depósitos, o una autoexclusión. Mientras dure una restricción no podrás apostar ni realizar depósitos. <Link href="/responsible-gaming/manage"><span className="text-primary hover:underline cursor-pointer">Gestionar mis controles</span></Link>.</p>
       </LegalSection>
       <LegalSection title="Señales de alerta">
         <ul className="list-disc pl-5 space-y-1">

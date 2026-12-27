@@ -60,6 +60,14 @@ router.get("/", requireAuth, async (req, res) => {
 // POST /api/deposits
 router.post("/", requireAuth, async (req, res) => {
   try {
+    const ageVerificationRequired = process.env.REQUIRE_AGE_VERIFICATION === "true"
+      || (process.env.NODE_ENV === "production" && process.env.REQUIRE_AGE_VERIFICATION !== "false");
+    if (ageVerificationRequired) {
+      const ageCheck = await db.execute(sql`SELECT age_verified_at FROM users WHERE id = ${req.userId} LIMIT 1`);
+      if (!(ageCheck.rows[0] as { age_verified_at?: Date | null } | undefined)?.age_verified_at) {
+        return res.status(403).json({ error: "Tu edad aún no ha sido verificada. Contacta con soporte.", code: "AGE_VERIFICATION_REQUIRED" });
+      }
+    }
     const parsed = parseDepositInput(req.body, DEPOSIT_LIMITS);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount, method, fromPhone, reference, txHash, proofImageUrl, notes } = parsed.value;
@@ -92,6 +100,9 @@ router.post("/", requireAuth, async (req, res) => {
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(409).json({ error: "Esta referencia o transacción ya fue registrada en otro depósito" });
     req.log.error(err);
+    const dbErrorMessage = (err as { message?: string; cause?: { message?: string } } | null)?.cause?.message
+      ?? (err as { message?: string } | null)?.message ?? "";
+    if (dbErrorMessage.startsWith("RESPONSIBLE_GAMING_")) return res.status(403).json({ error: "Tu cuenta o tus límites de juego responsable no permiten este depósito." });
     return res.status(500).json({ error: "Error interno" });
   }
 });

@@ -82,6 +82,14 @@ router.post("/", requireAuth, async (req, res) => {
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+    const ageVerificationRequired = process.env.REQUIRE_AGE_VERIFICATION === "true"
+      || (process.env.NODE_ENV === "production" && process.env.REQUIRE_AGE_VERIFICATION !== "false");
+    if (ageVerificationRequired) {
+      const ageCheck = await db.execute(sql`SELECT age_verified_at FROM users WHERE id = ${req.userId} LIMIT 1`);
+      if (!(ageCheck.rows[0] as { age_verified_at?: Date | null } | undefined)?.age_verified_at) {
+        return res.status(403).json({ error: "Tu edad aún no ha sido verificada. Contacta con soporte.", code: "AGE_VERIFICATION_REQUIRED" });
+      }
+    }
     const stakeAmount = parseStake(amount);
     if (stakeAmount === null) return res.status(400).json({ error: "El monto de la apuesta no es válido (máximo 2 decimales)" });
     const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
@@ -300,6 +308,14 @@ router.post("/", requireAuth, async (req, res) => {
     return res.status(replayed ? 200 : 201).json(formatBet(bet));
   } catch (err) {
     req.log.error(err);
+    const dbErrorMessage = (err as { message?: string; cause?: { message?: string } } | null)?.cause?.message
+      ?? (err as { message?: string } | null)?.message ?? "";
+    if (dbErrorMessage.startsWith("RESPONSIBLE_GAMING_")) {
+      const blocked = dbErrorMessage.includes("SELF_EXCLUDED") || dbErrorMessage.includes("COOL_OFF");
+      return res.status(blocked ? 403 : 400).json({ error: blocked
+        ? "Tu cuenta tiene una restricción activa de juego responsable."
+        : "Esta operación superaría uno de tus límites de juego responsable." });
+    }
     if (err instanceof Error && err.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra apuesta", code: "IDEMPOTENCY_KEY_REUSED" });
     if (err instanceof Error && err.message === "IDEMPOTENCY_RESOURCE_MISSING") return res.status(500).json({ error: "No se encontró la apuesta asociada a la clave de idempotencia" });
     if (err instanceof Error && err.message === "EXPOSURE_LIMIT") return res.status(400).json({ error: "Este evento alcanzó el límite de apuestas aceptadas. Prueba con un monto menor o más tarde." });

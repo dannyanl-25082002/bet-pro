@@ -15,6 +15,7 @@ import TermsPage from "@/pages/terms";
 import VerifyEmailPage from "@/pages/verify-email";
 import PrivacyPage from "@/pages/privacy";
 import ResponsibleGamingPage from "@/pages/responsible-gaming";
+import ResponsibleGamingControlsPage from "@/pages/responsible-gaming-controls";
 import HomePage from "@/pages/home";
 import SportPage from "@/pages/sport";
 import EventPage from "@/pages/event";
@@ -41,6 +42,8 @@ import AdminBettingSettings from "@/pages/admin/betting-settings";
 import AdminSupportPage from "@/pages/admin/support";
 import AdminSecurityPage from "@/pages/admin/security";
 import AdminManualResolution from "@/pages/admin/manual-resolution";
+import AdminAgeVerificationPage from "@/pages/admin/age-verification";
+import AdminResponsibleGamingPage from "@/pages/admin/responsible-gaming";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -87,6 +90,7 @@ function Router() {
       <Route path="/terms" component={TermsPage} />
       <Route path="/privacy" component={PrivacyPage} />
       <Route path="/responsible-gaming" component={ResponsibleGamingPage} />
+      <Route path="/responsible-gaming/manage">{() => <PrivateRoute component={ResponsibleGamingControlsPage} />}</Route>
       <Route path="/forgot-password" component={ForgotPasswordPage} />
       <Route path="/reset-password" component={ResetPasswordPage} />
       <Route path="/admin">{() => <PrivateRoute component={AdminDashboard} adminOnly />}</Route>
@@ -104,6 +108,8 @@ function Router() {
       <Route path="/admin/support">{() => <PrivateRoute component={AdminSupportPage} adminOnly />}</Route>
       <Route path="/admin/manual-resolution">{() => <PrivateRoute component={AdminManualResolution} adminOnly />}</Route>
       <Route path="/admin/security">{() => <PrivateRoute component={AdminSecurityPage} adminOnly />}</Route>
+      <Route path="/admin/age-verification">{() => <PrivateRoute component={AdminAgeVerificationPage} adminOnly />}</Route>
+      <Route path="/admin/responsible-gaming">{() => <PrivateRoute component={AdminResponsibleGamingPage} adminOnly />}</Route>
       <Route component={NotFound} />
     </Switch>
   );
