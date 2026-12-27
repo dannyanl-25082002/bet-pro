@@ -9,7 +9,8 @@ import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUI
 
 const router = Router();
 const roundMoney = (value: number) => Math.max(0, Math.round((value + Number.EPSILON) * 100) / 100);
-const CASHOUT_MARGIN_BPS = Math.min(3000, Math.max(0, Number.parseInt(process.env.CASHOUT_MARGIN_BPS ?? "800", 10) || 0));
+const configuredMargin = Number.parseInt(process.env.CASHOUT_MARGIN_BPS ?? "800", 10);
+const CASHOUT_MARGIN_BPS = Number.isFinite(configuredMargin) ? Math.min(3000, Math.max(0, configuredMargin)) : 800;
 const QUOTE_TTL_SECONDS = 15;
 
 
