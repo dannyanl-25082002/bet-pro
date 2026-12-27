@@ -24,7 +24,8 @@ export default function HomePage() {
     return allMarkets.filter((m: any) => m.eventId === eventId);
   };
 
-  const sportsList = Array.isArray(sports) ? sports.filter((s: any) => s.isActive) : [];
+  const eventSportIds = new Set([...liveEvents, ...upcomingEvents, ...featured].map((event: any) => event.sportId));
+  const sportsList = Array.isArray(sports) ? sports.filter((s: any) => s.isActive && eventSportIds.has(s.id)) : [];
 
   return (
     <Layout>
@@ -53,6 +54,7 @@ export default function HomePage() {
         <div>
           <h2 className="text-sm font-bold text-muted-foreground uppercase tracking-wider mb-3">Deportes</h2>
           <div className="flex gap-2 flex-wrap">
+            {sportsList.length === 0 && <p className="text-sm text-muted-foreground">No hay deportes con partidos disponibles en este momento.</p>}
             {sportsList.map((sport: any) => (
               <Link key={sport.id} href={`/sports/${sport.slug}`}>
                 <span className="flex items-center gap-1.5 px-3 py-1.5 bg-card border border-border rounded-lg text-sm cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors">
