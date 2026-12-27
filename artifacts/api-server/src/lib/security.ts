@@ -2,6 +2,10 @@
  * Utilidades de seguridad sin dependencias externas (se pueden probar sin base de datos).
  */
 
+/** La API solo entrega JSON; no debe ser un origen de scripts, documentos ni contenido embebible. */
+export const API_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
 /**
  * Devuelve el secreto configurado. En producción es obligatorio y debe tener al menos 32 caracteres:
  * si falta, el servidor no arranca en vez de firmar tokens con un valor por defecto conocido.
