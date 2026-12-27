@@ -149,12 +149,12 @@ router.patch("/", requireAuth, async (req, res) => {
 
 router.get("/admin/overview", requireAdmin, async (req, res) => {
   try {
-    const result = await db.execute(sql`SELECT c.user_id AS "userId", u.username, u.email,
+    const result = await db.execute(sql`SELECT u.id AS "userId", u.username, u.email,
       c.daily_loss_limit AS "dailyLossLimit", c.weekly_loss_limit AS "weeklyLossLimit",
       c.monthly_loss_limit AS "monthlyLossLimit", c.daily_deposit_limit AS "dailyDepositLimit",
       c.weekly_deposit_limit AS "weeklyDepositLimit", c.monthly_deposit_limit AS "monthlyDepositLimit",
       c.cool_off_until AS "coolOffUntil", GREATEST(c.self_excluded_until, u.self_excluded_until) AS "selfExcludedUntil",
-      c.self_exclusion_permanent AS "selfExclusionPermanent", c.updated_at AS "updatedAt"
+      COALESCE(c.self_exclusion_permanent, false) AS "selfExclusionPermanent", COALESCE(c.updated_at, u.updated_at) AS "updatedAt"
       FROM users u LEFT JOIN responsible_gaming_controls c ON c.user_id = u.id
       WHERE c.self_exclusion_permanent = true OR c.self_excluded_until > now()
         OR u.self_excluded_until > now() OR c.cool_off_until > now()
