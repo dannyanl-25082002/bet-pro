@@ -612,10 +612,40 @@ router.get("/payment-info", requirePermission("settings.manage"), async (req, re
 // PUT /api/admin/payment-info
 router.put("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
-    const { transfermovil, enzona, saldoMovil } = req.body;
+    const { transfermovil, enzona, saldoMovil } = req.body ?? {};
+    const validObject = (value: unknown): value is Record<string, unknown> =>
+      Boolean(value) && typeof value === "object" && !Array.isArray(value);
+    if (![transfermovil, enzona, saldoMovil].every(validObject)) {
+      return res.status(400).json({ error: "Debes enviar la configuración de Transfermóvil, EnZona y Saldo Móvil" });
+    }
+    const required = (method: Record<string, unknown>, fields: string[]) =>
+      fields.every(field => typeof method[field] === "string" && String(method[field]).trim().length > 0);
+    for (const [name, method] of [["Transfermóvil", transfermovil], ["EnZona", enzona], ["Saldo Móvil", saldoMovil]] as const) {
+      if (typeof method.enabled !== "boolean") return res.status(400).json({ error: `Indica si ${name} está habilitado` });
+    }
+    if (transfermovil.enabled && !required(transfermovil, ["cardNumber", "holderName", "bank"])) {
+      return res.status(400).json({ error: "Para activar Transfermóvil completa tarjeta, titular y banco" });
+    }
+    if (transfermovil.enabled && !/^[0-9\\s-]{12,24}$/.test(String(transfermovil.cardNumber))) {
+      return res.status(400).json({ error: "El número de tarjeta de Transfermóvil no tiene un formato válido" });
+    }
+    if (enzona.enabled && !required(enzona, ["accountNumber", "holderName"])) {
+      return res.status(400).json({ error: "Para activar EnZona completa cuenta y titular" });
+    }
+    if (saldoMovil.enabled && !required(saldoMovil, ["phone", "holderName"])) {
+      return res.status(400).json({ error: "Para activar Saldo Móvil completa teléfono y titular" });
+    }
+    if (saldoMovil.enabled && !/^[+0-9][0-9\\s-]{6,18}$/.test(String(saldoMovil.phone))) {
+      return res.status(400).json({ error: "El teléfono de Saldo Móvil no tiene un formato válido" });
+    }
     // BetPro opera en Cuba y CUP: se fuerza crypto deshabilitado incluso para clientes antiguos.
     const crypto = { ...defaultPaymentInfo().crypto, enabled: false };
-    const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
+    const value = JSON.stringify({
+      transfermovil: { ...defaultPaymentInfo().transfermovil, ...transfermovil },
+      enzona: { ...defaultPaymentInfo().enzona, ...enzona },
+      saldoMovil: { ...defaultPaymentInfo().saldoMovil, ...saldoMovil },
+      crypto,
+    });
     await db.transaction(async (tx) => {
       const existing = await tx.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
       if (existing.length > 0) {
