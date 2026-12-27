@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, usersTable, adminRolesTable, adminUserRolesTable, userTwoFactorTable, authSessionsTable, adminMfaRecoveryEventsTable, adminMfaRecoveryApprovalsTable } from "@workspace/db";
-import { encryptTwoFactorSecret, generateTotpSecret, hashPassword } from "../../artifacts/api-server/src/lib/auth";
+import { decryptTwoFactorSecret, encryptTwoFactorSecret, generateTotpSecret, hashPassword } from "../../artifacts/api-server/src/lib/auth";
 import { MfaRecoveryError, recoverSuperAdminMfa } from "../../artifacts/api-server/src/lib/admin-mfa-recovery";
 
 function totp(secret: string): string {
@@ -76,6 +76,8 @@ async function main() {
   check("todas las sesiones quedan revocadas", sessions.length === 2 && sessions.every(s => s.revokedAt && s.revocationReason === "admin_mfa_break_glass_recovery"));
   const approvals = await db.select().from(adminMfaRecoveryApprovalsTable).where(eq(adminMfaRecoveryApprovalsTable.incidentId, result.incidentId));
   check("se guardan dos hashes de autorizaciones", approvals.length === 2 && approvals.every(a => a.tokenHash !== token1 && a.tokenHash !== token2));
+  const [newFactor] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.id, twoFactor.id)).limit(1);
+  check("el secreto nuevo almacenado corresponde al autenticador verificado", Boolean(newFactor?.secretEncrypted && decryptTwoFactorSecret(newFactor.secretEncrypted) === (result.incidentId === incident1 ? secret1 : secret2)));
   const events = await db.select().from(adminMfaRecoveryEventsTable).where(eq(adminMfaRecoveryEventsTable.incidentId, result.incidentId));
   check("queda un evento con dos responsables distintos", events.length === 1 && events[0].approver1Id !== events[0].approver2Id);
 
@@ -85,10 +87,13 @@ async function main() {
     await recoverSuperAdminMfa({ ...base, incidentId: randomUUID(), newTotpSecret: again, verificationCode: totp(again) });
   } catch (error) { replayRejected = error instanceof MfaRecoveryError && error.code === "APPROVAL_ALREADY_USED"; }
   check("las autorizaciones no se pueden reutilizar", replayRejected);
-  await db.execute(sql`UPDATE admin_mfa_recovery_events SET reason = 'tampered' WHERE incident_id = ${result.incidentId}`).then(
-    () => { throw new Error("Recovery event unexpectedly mutable"); },
-    () => check("el registro de recuperación es inmutable", true),
-  );
+  let immutable = false;
+  try {
+    await db.execute(sql`UPDATE admin_mfa_recovery_events SET reason = 'tampered' WHERE incident_id = ${result.incidentId}`);
+  } catch {
+    immutable = true;
+  }
+  check("el registro de recuperación es inmutable", immutable);
   console.log("MFA recovery PostgreSQL integration: PASS");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { await pool.end().catch(() => undefined); });
