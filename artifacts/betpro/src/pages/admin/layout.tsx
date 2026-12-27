@@ -1,12 +1,13 @@
 import { Link, useLocation } from "wouter";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
-import { Users, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift } from "lucide-react";
+import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
   { label: "Dashboard", href: "/admin", icon: Home },
   { label: "Usuarios", href: "/admin/users", icon: Users },
+  { label: "Administradores", href: "/admin/staff", icon: UserCog },
   { label: "Eventos", href: "/admin/events", icon: Activity },
   { label: "Deportes", href: "/admin/sports", icon: Activity },
   { label: "Apuestas", href: "/admin/bets", icon: TrendingUp },
