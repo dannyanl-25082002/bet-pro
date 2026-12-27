@@ -15,7 +15,7 @@ La operación prevista es Cuba, en CUP, zona horaria `America/Havana` y locale `
 - Soporte.
 - Roles personalizados con permisos explícitos; la gestión de privilegios de administrador permanece reservada al superadministrador.
 
-Las comprobaciones se hacen en el backend contra PostgreSQL en cada solicitud. Las rutas genéricas de usuarios solo exponen y gestionan cuentas de usuario final; bloquear, desbloquear, restablecer contraseñas o cambiar roles de administradores queda reservado al módulo de personal del superadministrador. Ocultar enlaces en el frontend no se considera una barrera de seguridad.
+Las comprobaciones se hacen en el backend contra PostgreSQL en cada solicitud. Las rutas genéricas de usuarios solo exponen y gestionan cuentas de usuario final; bloquear, desbloquear, restablecer contraseñas o cambiar roles de administradores queda reservado al módulo de personal del superadministrador. La navegación del panel consulta los permisos efectivos y muestra únicamente las áreas autorizadas, manteniendo la protección real en backend.
 
 ## Permisos y áreas protegidas
 
@@ -71,12 +71,12 @@ El workflow CI contiene:
 - recorrido de extremo a extremo con PostgreSQL real;
 - prueba de reconocimiento de una base creada desde `database_init.sql`.
 
-Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, creación/edición de roles personalizados, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos, auditoría de esas operaciones y separación entre gestión de usuarios finales y cuentas administrativas.
+Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, creación/edición de roles personalizados, protección concurrente del último superadministrador, permisos efectivos de navegación, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos, auditoría de esas operaciones y separación entre gestión de usuarios finales y cuentas administrativas.
 
 ## Pendiente antes de cerrar la fase
 
 - CI completamente verde sobre el último commit de la rama, incluyendo PostgreSQL real, base baseline y Docker.
-- Pruebas de integración adicionales para asignación/edición de roles personalizados y protección concurrente del último superadministrador.
+- Añadir pruebas de carrera adicionales para asignación de permisos personalizados y bloqueo concurrente de administradores (además de la degradación concurrente del último superadministrador ya cubierta).
 - Migrar las rutas administrativas heredadas de usuarios, eventos y liquidación de apuestas al mismo patrón de auditoría transaccional; esas rutas aún usan el helper best-effort que registra fallos en logs, pero no revierte el cambio de negocio.
 - Revisión final de permisos de rutas y experiencia de navegación para cada rol.
 - Verificar la configuración de entorno y el procedimiento de bootstrap en un entorno aislado antes de cualquier operación real.
