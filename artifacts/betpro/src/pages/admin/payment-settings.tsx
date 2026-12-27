@@ -7,21 +7,19 @@ import { useToast } from "@/hooks/use-toast";
 import AdminLayout from "./layout";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { CreditCard, Smartphone, Wallet, Bitcoin } from "lucide-react";
+import { CreditCard, Smartphone, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type PaymentForm = {
   transfermovil: { enabled: boolean; cardNumber: string; holderName: string; bank: string; instructions: string };
   enzona: { enabled: boolean; accountNumber: string; holderName: string; instructions: string };
   saldoMovil: { enabled: boolean; phone: string; holderName: string; carrier: string; instructions: string };
-  crypto: { enabled: boolean; btcAddress: string; usdtTrc20: string; usdtErc20: string; instructions: string };
 };
 
 const DEFAULTS: PaymentForm = {
   transfermovil: { enabled: false, cardNumber: "", holderName: "", bank: "", instructions: "Realiza la transferencia al número de tarjeta indicado y guarda el comprobante." },
   enzona: { enabled: false, accountNumber: "", holderName: "", instructions: "Paga desde tu app EnZona al número de cuenta indicado." },
   saldoMovil: { enabled: false, phone: "", holderName: "", carrier: "ETECSA", instructions: "Envía el saldo al número de teléfono indicado." },
-  crypto: { enabled: false, btcAddress: "", usdtTrc20: "", usdtErc20: "", instructions: "Envía la cantidad exacta a la dirección indicada y proporciona el hash de la transacción." },
 };
 
 export default function AdminPaymentSettings() {
@@ -37,7 +35,6 @@ export default function AdminPaymentSettings() {
         transfermovil: { ...DEFAULTS.transfermovil, ...d.transfermovil },
         enzona: { ...DEFAULTS.enzona, ...d.enzona },
         saldoMovil: { ...DEFAULTS.saldoMovil, ...d.saldoMovil },
-        crypto: { ...DEFAULTS.crypto, ...d.crypto },
       });
     }
   }, [data]);
@@ -60,8 +57,8 @@ export default function AdminPaymentSettings() {
     <AdminLayout>
       <div className="space-y-6 max-w-2xl">
         <div>
-          <h1 className="text-2xl font-black">Configuración de Métodos de Pago</h1>
-          <p className="text-muted-foreground text-sm mt-1">Define los datos de cada método. Los usuarios verán estos datos al depositar.</p>
+          <h1 className="text-2xl font-black">Métodos de depósito y retiro</h1>
+          <p className="text-muted-foreground text-sm mt-1">Configura aquí las cuentas receptoras. Los usuarios verán los métodos activos al solicitar un depósito; los retiros siguen sujetos a saldo por método y aprobación administrativa.</p>
         </div>
 
         <form onSubmit={handleSave} className="space-y-6">
@@ -176,41 +173,9 @@ export default function AdminPaymentSettings() {
             </div>
           </div>
 
-          {/* CRYPTO */}
-          <div className="bg-card border border-yellow-500/20 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 bg-yellow-500/10 rounded-lg flex items-center justify-center">
-                  <Bitcoin className="w-4 h-4 text-yellow-400" />
-                </div>
-                <div>
-                  <h2 className="font-bold text-base">Criptomonedas</h2>
-                  <p className="text-xs text-muted-foreground">Bitcoin y USDT — único método externo</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">{form.crypto.enabled ? "Activo" : "Inactivo"}</span>
-                <Switch checked={form.crypto.enabled} onCheckedChange={v => setField("crypto", "enabled", v)} />
-              </div>
-            </div>
-            <div className={cn("space-y-3", !form.crypto.enabled && "opacity-50 pointer-events-none")}>
-              <div className="space-y-1">
-                <Label>Dirección Bitcoin (BTC)</Label>
-                <Input value={form.crypto.btcAddress} onChange={e => setField("crypto", "btcAddress", e.target.value)} placeholder="bc1q..." className="font-mono text-sm" />
-              </div>
-              <div className="space-y-1">
-                <Label>Dirección USDT — Red TRC20 (TRON)</Label>
-                <Input value={form.crypto.usdtTrc20} onChange={e => setField("crypto", "usdtTrc20", e.target.value)} placeholder="T..." className="font-mono text-sm" />
-              </div>
-              <div className="space-y-1">
-                <Label>Dirección USDT — Red ERC20 (Ethereum)</Label>
-                <Input value={form.crypto.usdtErc20} onChange={e => setField("crypto", "usdtErc20", e.target.value)} placeholder="0x..." className="font-mono text-sm" />
-              </div>
-              <div className="space-y-1">
-                <Label>Instrucciones para el usuario</Label>
-                <Textarea rows={2} value={form.crypto.instructions} onChange={e => setField("crypto", "instructions", e.target.value)} />
-              </div>
-            </div>
+          <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-1">
+            <h2 className="font-semibold text-sm">Criptomonedas no habilitadas</h2>
+            <p className="text-xs text-muted-foreground">La operación actual de BetPro está limitada a Cuba. Los depósitos y retiros cripto permanecen desactivados.</p>
           </div>
 
           <Button type="submit" disabled={updatePaymentInfo.isPending} className="w-full">
