@@ -262,7 +262,18 @@ export async function syncFootballProvider() {
   const to = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   try {
     const sport = await upsertFootballSport();
-    const fixtures = await apiGet<Fixture>("/fixtures", { from, to, timezone: "UTC" });
+    // API-Football validates from/to as dependent filters (league + season).
+    // date is supported across all competitions, so query the 8-day window
+    // one UTC day at a time and stay within the persisted daily request budget.
+    const fixtureDays = Array.from({ length: 8 }, (_, index) =>
+      new Date(now.getTime() + index * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    );
+    const fixtures: Fixture[] = [];
+    for (const date of fixtureDays) {
+      const dailyFixtures = await apiGet<Fixture>("/fixtures", { date, timezone: "UTC" });
+      fixtures.push(...dailyFixtures);
+      if (fixtures.length >= MAX_FIXTURES_PER_SYNC) break;
+    }
     const imported: Array<{ fixtureId: number; eventId: number; status: "upcoming" | "live" | "suspended" }> = [];
     for (const fixture of fixtures.slice(0, MAX_FIXTURES_PER_SYNC)) {
       if (!fixture?.fixture?.id || !fixture?.league?.id || !fixture?.teams?.home?.id || !fixture?.teams?.away?.id) continue;
