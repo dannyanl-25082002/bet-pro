@@ -6,28 +6,28 @@ import { validateIdParam, parseId, cleanString } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
 import { writeAudit } from "../lib/audit";
-import { getFootballProviderStatus, syncFootballProvider } from "../lib/api-football";
+
 
 const router = Router();
 router.param("id", validateIdParam);
 
-// Estado del proveedor y sincronización manual: solo personal con permiso de gestión deportiva.
+// API-Football queda retirado del flujo operativo. Se conserva el endpoint de estado
+// para clientes antiguos, pero no se realizan llamadas ni se modifican cuotas.
 router.get("/provider/status", requirePermission("events.manage"), async (_req, res) => {
-  try { return res.json(await getFootballProviderStatus()); }
-  catch (err) { return res.status(500).json({ error: "No se pudo consultar el estado del proveedor" }); }
+  return res.json({
+    provider: "API-Football",
+    configured: false,
+    enabled: false,
+    status: "retired",
+    message: "Proveedor retirado. La sincronización multideporte se gestionará desde /api/providers.",
+  });
 });
 
-router.post("/provider/sync", requirePermission("events.manage"), async (req, res) => {
-  try {
-    const result = await syncFootballProvider();
-    return res.json({ message: "Sincronización completada", ...result, status: await getFootballProviderStatus() });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "";
-    if (message === "API_FOOTBALL_KEY_MISSING") return res.status(503).json({ error: "API_FOOTBALL_KEY no está configurada en el backend" });
-    if (message === "API_FOOTBALL_DAILY_BUDGET_REACHED") return res.status(429).json({ error: "Se alcanzó el presupuesto diario de solicitudes de API-Football" });
-    req.log.error({ err }, "API-Football sync failed");
-    return res.status(502).json({ error: "El proveedor deportivo no respondió correctamente. Revisa el estado y vuelve a intentarlo más tarde." });
-  }
+router.post("/provider/sync", requirePermission("events.manage"), async (_req, res) => {
+  return res.status(410).json({
+    error: "API_FOOTBALL_PROVIDER_RETIRED",
+    message: "API-Football ya no está habilitado. No se han enviado solicitudes al proveedor.",
+  });
 });
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
