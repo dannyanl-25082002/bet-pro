@@ -170,7 +170,7 @@ router.get("/admin/age-verification/pending", requireAdmin, async (req, res) => 
   try {
     const result = await db.execute(sql`SELECT id, username, email,
       terms_accepted_at AS "termsAcceptedAt", created_at AS "createdAt"
-      FROM users WHERE age_verified_at IS NULL AND role = 'user'
+      FROM users WHERE age_verification_status = 'pending' AND age_verified_at IS NULL AND role = 'user'
       ORDER BY created_at ASC LIMIT 200`);
     return res.json({ data: result.rows });
   } catch (err) {
@@ -189,8 +189,9 @@ router.post("/admin/users/:id/age-verification", requireAdmin, async (req, res) 
       return res.status(400).json({ error: "Debes registrar un motivo de revisión de entre 10 y 500 caracteres" });
     }
     const result = await db.transaction(async (tx) => {
-      const updated = await tx.execute(sql`UPDATE users SET age_verified_at = ${verified ? new Date() : null}, updated_at = now()
-        WHERE id = ${userId} AND role = 'user' RETURNING id, age_verified_at`);
+      const updated = await tx.execute(sql`UPDATE users SET age_verified_at = ${verified ? new Date() : null},
+        age_verification_status = ${verified ? "verified" : "rejected"}, updated_at = now()
+        WHERE id = ${userId} AND role = 'user' RETURNING id, age_verified_at, age_verification_status`);
       if (!updated.rows.length) return null;
       await tx.execute(sql`INSERT INTO responsible_gaming_audit (user_id, actor_user_id, action, details)
         VALUES (${userId}, ${req.userId}, 'admin_review',
@@ -198,7 +199,7 @@ router.post("/admin/users/:id/age-verification", requireAdmin, async (req, res) 
       return updated.rows[0] as { id: number; age_verified_at: Date | null };
     });
     if (!result) return res.status(404).json({ error: "Usuario no encontrado" });
-    return res.json({ userId: result.id, ageVerifiedAt: result.age_verified_at });
+    return res.json({ userId: result.id, ageVerifiedAt: result.age_verified_at, status: result.age_verification_status });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "No se pudo registrar la revisión de edad" });
