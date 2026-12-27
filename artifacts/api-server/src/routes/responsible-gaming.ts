@@ -29,6 +29,9 @@ function parseFutureDate(value: unknown): Date | null | undefined {
 }
 function serialize(row: Record<string, unknown> | undefined) {
   const value = row ?? {};
+  const exclusions = [value.self_excluded_until, value.legacy_self_excluded_until]
+    .filter(Boolean).map(item => new Date(String(item))).filter(item => Number.isFinite(item.getTime()));
+  const effectiveExclusion = exclusions.sort((a, b) => a.getTime() - b.getTime()).at(-1) ?? null;
   return {
     dailyLossLimit: value.daily_loss_limit == null ? null : Number(value.daily_loss_limit),
     weeklyLossLimit: value.weekly_loss_limit == null ? null : Number(value.weekly_loss_limit),
@@ -37,14 +40,16 @@ function serialize(row: Record<string, unknown> | undefined) {
     weeklyDepositLimit: value.weekly_deposit_limit == null ? null : Number(value.weekly_deposit_limit),
     monthlyDepositLimit: value.monthly_deposit_limit == null ? null : Number(value.monthly_deposit_limit),
     coolOffUntil: value.cool_off_until && new Date(String(value.cool_off_until)).getTime() > Date.now() ? value.cool_off_until : null,
-    selfExcludedUntil: value.self_excluded_until && new Date(String(value.self_excluded_until)).getTime() > Date.now() ? value.self_excluded_until : null,
+    selfExcludedUntil: effectiveExclusion && effectiveExclusion.getTime() > Date.now() ? effectiveExclusion : null,
     selfExclusionPermanent: Boolean(value.self_exclusion_permanent),
   };
 }
 
 router.get("/", requireAuth, async (req, res) => {
   try {
-    const result = await db.execute(sql`SELECT * FROM responsible_gaming_controls WHERE user_id = ${req.userId} LIMIT 1`);
+    const result = await db.execute(sql`SELECT c.*, u.self_excluded_until AS legacy_self_excluded_until
+      FROM users u LEFT JOIN responsible_gaming_controls c ON c.user_id = u.id
+      WHERE u.id = ${req.userId} LIMIT 1`);
     return res.json(serialize(result.rows[0] as Record<string, unknown> | undefined));
   } catch (err) {
     req.log.error(err);
@@ -72,12 +77,16 @@ router.patch("/", requireAuth, async (req, res) => {
     }
 
     const result = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const userResult = await tx.execute(sql`SELECT id, self_excluded_until FROM users WHERE id = ${req.userId} FOR UPDATE`);
+      const userState = userResult.rows[0] as { id: number; self_excluded_until: Date | null } | undefined;
+      if (!userState) throw new Error("Usuario no encontrado");
       const currentResult = await tx.execute(sql`SELECT * FROM responsible_gaming_controls WHERE user_id = ${req.userId} FOR UPDATE`);
       const current = currentResult.rows[0] as Record<string, unknown> | undefined;
       const now = Date.now();
       const currentCoolOff = current?.cool_off_until ? new Date(String(current.cool_off_until)) : null;
-      const currentExclusion = current?.self_excluded_until ? new Date(String(current.self_excluded_until)) : null;
+      const exclusionDates = [current?.self_excluded_until, userState.self_excluded_until]
+        .filter(Boolean).map(value => new Date(String(value))).filter(value => Number.isFinite(value.getTime()));
+      const currentExclusion = exclusionDates.sort((a, b) => a.getTime() - b.getTime()).at(-1) ?? null;
       const currentPermanent = Boolean(current?.self_exclusion_permanent);
       if (currentPermanent && body.selfExclusionPermanent === false) {
         throw new Error("No se puede revertir una autoexclusión permanente.");
@@ -120,9 +129,13 @@ router.patch("/", requireAuth, async (req, res) => {
         updated_at = now()`);
       const action = permanent || exclusion ? (currentExclusion || currentPermanent ? "self_exclusion_extended" : "self_exclusion_started")
         : nextCoolOff && (!currentCoolOff || nextCoolOff.getTime() > currentCoolOff.getTime()) ? "cool_off_started" : "limits_updated";
+      await tx.execute(sql`UPDATE users SET self_excluded_until = ${permanent ? null : nextExclusion}, updated_at = now()
+        WHERE id = ${req.userId}`);
       await tx.execute(sql`INSERT INTO responsible_gaming_audit (user_id, actor_user_id, action, details)
         VALUES (${req.userId}, ${req.userId}, ${action}, ${JSON.stringify({ limits: values, coolOffUntil: nextCoolOff, selfExcludedUntil: nextExclusion, selfExclusionPermanent: permanent })}::jsonb)`);
-      const updated = await tx.execute(sql`SELECT * FROM responsible_gaming_controls WHERE user_id = ${req.userId}`);
+      const updated = await tx.execute(sql`SELECT c.*, u.self_excluded_until AS legacy_self_excluded_until
+        FROM responsible_gaming_controls c JOIN users u ON u.id = c.user_id
+        WHERE c.user_id = ${req.userId}`);
       return updated.rows[0] as Record<string, unknown>;
     });
     return res.json(serialize(result));
@@ -140,11 +153,12 @@ router.get("/admin/overview", requireAdmin, async (req, res) => {
       c.daily_loss_limit AS "dailyLossLimit", c.weekly_loss_limit AS "weeklyLossLimit",
       c.monthly_loss_limit AS "monthlyLossLimit", c.daily_deposit_limit AS "dailyDepositLimit",
       c.weekly_deposit_limit AS "weeklyDepositLimit", c.monthly_deposit_limit AS "monthlyDepositLimit",
-      c.cool_off_until AS "coolOffUntil", c.self_excluded_until AS "selfExcludedUntil",
+      c.cool_off_until AS "coolOffUntil", GREATEST(c.self_excluded_until, u.self_excluded_until) AS "selfExcludedUntil",
       c.self_exclusion_permanent AS "selfExclusionPermanent", c.updated_at AS "updatedAt"
       FROM responsible_gaming_controls c JOIN users u ON u.id = c.user_id
       WHERE c.self_exclusion_permanent = true OR c.self_excluded_until > now()
-        OR c.cool_off_until > now() ORDER BY c.updated_at DESC LIMIT 200`);
+        OR u.self_excluded_until > now() OR c.cool_off_until > now()
+      ORDER BY c.updated_at DESC LIMIT 200`);
     return res.json({ data: result.rows });
   } catch (err) {
     req.log.error(err);
