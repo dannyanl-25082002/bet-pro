@@ -20,7 +20,7 @@ export function recordHttpRequest(method: string, route: string, statusCode: num
   const safeMethod = /^[A-Z]{1,12}$/.test(method) ? method : "OTHER";
   const routeSegments = route.split("/");
   const hasDynamicValue = routeSegments.some((segment) =>
-    /^\\d+$/.test(segment) ||
+    /^\d+$/.test(segment) ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(segment)
   );
   const safeRoute =

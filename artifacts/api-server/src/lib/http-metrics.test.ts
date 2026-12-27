@@ -11,6 +11,16 @@ test("exports bounded route labels, counters and latency buckets in Prometheus f
   assert.ok(output.includes('betpro_http_request_duration_seconds_bucket{method="GET",route="/metrics-test",status_class="2xx",le="+Inf"} 1'));
 });
 
+test("normalizes numeric and UUID path segments to prevent metric cardinality growth", () => {
+  recordHttpRequest("GET", "/users/12345", 200, 10);
+  recordHttpRequest("GET", "/bets/550e8400-e29b-41d4-a716-446655440000", 200, 10);
+  const output = renderPrometheusMetrics();
+
+  assert.ok(output.includes('method="GET",route="unmatched",status_class="2xx"'));
+  assert.ok(!output.includes('/users/12345'));
+  assert.ok(!output.includes('550e8400-e29b-41d4-a716-446655440000'));
+});
+
 test("normalizes unbounded route labels and invalid methods", () => {
   recordHttpRequest("GET /secret/123", "/secret/123?token=private", 500, 0);
   const output = renderPrometheusMetrics();
