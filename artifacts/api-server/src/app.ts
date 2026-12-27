@@ -38,7 +38,7 @@ app.use((req, res, next) => {
     const routePath = typeof req.route?.path === "string"
       ? `${req.baseUrl}${req.route.path}`
       : "unmatched";
-    if (routePath !== "/metrics" && routePath !== "/healthz" && routePath !== "/readyz") {
+    if (routePath !== "/api/metrics" && routePath !== "/api/healthz" && routePath !== "/api/readyz") {
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
       recordHttpRequest(req.method, routePath, res.statusCode, durationMs);
     }

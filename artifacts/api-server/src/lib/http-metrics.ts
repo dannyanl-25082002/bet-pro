@@ -46,7 +46,7 @@ export function renderPrometheusMetrics(): string {
     "# HELP betpro_http_requests_total Total HTTP requests by method, route and status class.",
     "# TYPE betpro_http_requests_total counter",
     "# HELP betpro_http_request_duration_seconds HTTP request duration in seconds.",
-    "# TYPE betpro_http_request_duration_seconds summary",
+    "# TYPE betpro_http_request_duration_seconds histogram",
   ];
   for (const metric of requests.values()) {
     const labels = `method="${escapeLabel(metric.method)}",route="${escapeLabel(metric.route)}",status_class="${escapeLabel(metric.statusClass)}"`;
