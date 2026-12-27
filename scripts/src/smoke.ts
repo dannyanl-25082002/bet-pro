@@ -375,6 +375,35 @@ async function main() {
   const admin: string = verifiedAdmin.data?.accessToken;
   check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
   if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
+
+  log("\\n3a. RBAC y separación de funciones financieras");
+  check("un administrador general no puede consultar la gestión de personal",
+    (await api("GET", "/api/admin/staff", { token: admin })).status === 403);
+  check("un administrador general no puede cambiar el umbral reservado al superadministrador",
+    (await api("GET", "/api/admin/withdrawal-approval-settings", { token: admin })).status === 403);
+
+  const selfDepositResult = await db.execute(sql`INSERT INTO deposits (user_id, amount, method, from_phone, reference)
+    VALUES (${adminUserId}, 1, 'transfermovil', '5355550000', ${`SELFDEP${stamp}`}) RETURNING id`);
+  const selfDepositId = Number((selfDepositResult.rows[0] as { id: number }).id);
+  const selfDepositReview = await api("POST", `/api/deposits/${selfDepositId}/review`, {
+    token: admin, body: { action: "approved" },
+  });
+  check("un administrador no puede aprobar su propio depósito",
+    selfDepositReview.status === 403 && selfDepositReview.data?.code === "SELF_FINANCIAL_REVIEW_FORBIDDEN",
+    selfDepositReview.data);
+  await db.execute(sql`DELETE FROM deposits WHERE id = ${selfDepositId}`);
+
+  const selfWithdrawalResult = await db.execute(sql`INSERT INTO withdrawals (user_id, amount, method, to_phone, holder_name)
+    VALUES (${adminUserId}, 1, 'transfermovil', '5355550000', 'Smoke Admin') RETURNING id`);
+  const selfWithdrawalId = Number((selfWithdrawalResult.rows[0] as { id: number }).id);
+  const selfWithdrawalReview = await api("POST", `/api/withdrawals/${selfWithdrawalId}/review`, {
+    token: admin, body: { action: "completed" },
+  });
+  check("un administrador no puede aprobar su propio retiro",
+    selfWithdrawalReview.status === 403 && selfWithdrawalReview.data?.code === "SELF_FINANCIAL_REVIEW_FORBIDDEN",
+    selfWithdrawalReview.data);
+  await db.execute(sql`DELETE FROM withdrawals WHERE id = ${selfWithdrawalId}`);
+
   const adminSessions = await api("GET", "/api/auth/sessions", { token: admin });
   check("la verificación 2FA crea una sesión persistente marcada como actual",
     adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
