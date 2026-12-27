@@ -219,12 +219,22 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
       const [locked] = await tx.select().from(withdrawalsTable)
         .where(eq(withdrawalsTable.id, w.id)).for("update").limit(1);
       if (!locked || locked.status !== "pending") return null;
+      // Serialize policy changes with the superadmin settings endpoint so a stale
+      // threshold cannot waive a second approval during a concurrent review.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12003)`);
+      const [lockedThresholdSetting] = await tx.select({ value: settingsTable.value }).from(settingsTable)
+        .where(eq(settingsTable.key, "withdrawal_second_approval_threshold")).limit(1);
+      const lockedConfiguredThreshold = lockedThresholdSetting
+        ? Number(lockedThresholdSetting.value)
+        : Number(process.env.WITHDRAWAL_SECOND_APPROVAL_THRESHOLD ?? 0);
+      const lockedThreshold = Number.isFinite(lockedConfiguredThreshold) && lockedConfiguredThreshold > 0
+        ? lockedConfiguredThreshold : 0;
       const lockedNeedsSecondApproval = requiresSecondWithdrawalApproval({
         action,
         persistedRequirement: locked.secondApprovalRequired,
         firstApproverId: locked.reviewedBy,
         amount: Number(locked.amount),
-        threshold,
+        threshold: lockedThreshold,
       });
       // If the approval policy or first approval changed after the initial read, do not
       // let a stale request complete the withdrawal. The administrator must retry.
