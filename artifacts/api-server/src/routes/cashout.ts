@@ -66,10 +66,12 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
   try {
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
-      const replay = await tx.execute(sql`SELECT resource_id FROM financial_request_idempotency
+      const replay = await tx.execute(sql`SELECT fingerprint, resource_id FROM financial_request_idempotency
         WHERE idempotency_key = ${idempotencyKey} AND user_id = ${req.userId} AND request_type = 'cashout'`);
       if (replay.rows.length) {
-        const existingId = Number((replay.rows[0] as { resource_id: number }).resource_id);
+        const replayRow = replay.rows[0] as { fingerprint: string; resource_id: number };
+        if (replayRow.fingerprint !== requestFingerprint) throw new Error("CASHOUT_IDEMPOTENCY_REUSED");
+        const existingId = Number(replayRow.resource_id);
         const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, existingId), eq(betsTable.userId, req.userId!))).limit(1);
         if (existing) return { bet: existing, replayed: true };
       }
@@ -151,6 +153,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
       CASHOUT_QUOTE_CHANGED: "El importe cambió. Solicita una nueva cotización.",
     };
     if (conflictMessages[message]) return res.status(409).json({ error: conflictMessages[message], code: message });
+    if (message === "CASHOUT_IDEMPOTENCY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya se usó para otra solicitud", code: message });
     if (message.startsWith("CASHOUT_")) return res.status(409).json({ error: "No se pudo completar el Cash Out por una inconsistencia de saldo.", code: message });
     return res.status(500).json({ error: "No se pudo completar el Cash Out" });
   }
