@@ -485,7 +485,7 @@ async function main() {
       token: superAdminToken,
       body: {
         name: "CI Second Superadmin",
-        username: `ci-superadmin-second-${stamp}`,
+        username: `ci2-${stamp}`,
         email: `ci-superadmin-second-${stamp}@example.test`,
         phone: "5355550005",
         password: "SecondBootstrap123!",
