@@ -71,13 +71,13 @@ El workflow CI contiene:
 - recorrido de extremo a extremo con PostgreSQL real;
 - prueba de reconocimiento de una base creada desde `database_init.sql`.
 
-Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos y separación entre gestión de usuarios finales y cuentas administrativas.
+Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, creación/edición de roles personalizados, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos, auditoría de esas operaciones y separación entre gestión de usuarios finales y cuentas administrativas.
 
 ## Pendiente antes de cerrar la fase
 
 - CI completamente verde sobre el último commit de la rama, incluyendo PostgreSQL real, base baseline y Docker.
 - Pruebas de integración adicionales para asignación/edición de roles personalizados y protección concurrente del último superadministrador.
-- Cerrar la revisión de atomicidad y recuperación ante fallos de auditoría en las operaciones críticas.
+- Migrar las rutas administrativas heredadas de usuarios, eventos y liquidación de apuestas al mismo patrón de auditoría transaccional; esas rutas aún usan el helper best-effort que registra fallos en logs, pero no revierte el cambio de negocio.
 - Revisión final de permisos de rutas y experiencia de navegación para cada rol.
 - Verificar la configuración de entorno y el procedimiento de bootstrap en un entorno aislado antes de cualquier operación real.
 
