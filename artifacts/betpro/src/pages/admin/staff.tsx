@@ -16,6 +16,7 @@ export default function AdminStaffPage() {
   const [roleKey, setRoleKey] = useState("");
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   const [roleDrafts, setRoleDrafts] = useState<Record<number, string[]>>({});
+  const [withdrawalThreshold, setWithdrawalThreshold] = useState("0");
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -26,15 +27,17 @@ export default function AdminStaffPage() {
     setLoading(true);
     setError("");
     try {
-      const [staffResult, roleResult, permissionResult] = await Promise.all([
+      const [staffResult, roleResult, permissionResult, thresholdResult] = await Promise.all([
         customFetch<{ data: Staff[] }>("/api/admin/staff"),
         customFetch<{ data: AdminRole[] }>("/api/admin/staff/roles"),
         customFetch<{ data: Permission[] }>("/api/admin/staff/permissions"),
+        customFetch<{ secondApprovalThreshold: number }>("/api/admin/withdrawal-approval-settings"),
       ]);
       setStaff(staffResult.data);
       setRoles(roleResult.data);
       setPermissions(permissionResult.data.filter(p => p.key !== "admins.manage"));
       setRoleDrafts(Object.fromEntries(roleResult.data.filter(r => !r.isSystem).map(r => [r.id, r.permissions])));
+      setWithdrawalThreshold(String(thresholdResult.secondApprovalThreshold));
     } catch (err) {
       setError((err as Error).message || "No se pudo cargar el personal. Esta sección requiere permisos de superadministrador y MFA.");
     } finally {
@@ -74,6 +77,20 @@ export default function AdminStaffPage() {
     } catch (err) { setError((err as Error).message || "No se pudo cambiar el rol"); }
   }
 
+
+
+  async function saveWithdrawalThreshold(event: FormEvent) {
+    event.preventDefault(); setSaving(true); setError(""); setMessage("");
+    try {
+      const threshold = Number(withdrawalThreshold);
+      await customFetch("/api/admin/withdrawal-approval-settings", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secondApprovalThreshold: threshold }),
+      });
+      setMessage("Umbral de segunda aprobación actualizado.");
+    } catch (err) { setError((err as Error).message || "No se pudo actualizar el umbral"); }
+    finally { setSaving(false); }
+  }
 
   async function createRole(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(""); setMessage("");
@@ -162,6 +179,18 @@ export default function AdminStaffPage() {
               </table>
             </div>
           )}
+        </section>
+
+
+        <section className="rounded-xl border border-border bg-card p-4">
+          <h2 className="font-bold">Control de retiros de importe alto</h2>
+          <p className="mt-1 text-xs text-muted-foreground">Los retiros iguales o superiores al umbral necesitan dos aprobaciones de administradores distintos. Un valor de cero desactiva la segunda aprobación automática.</p>
+          <form onSubmit={saveWithdrawalThreshold} className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">Umbral en CUP
+              <input type="number" min="0" max="1000000000" step="0.01" required className="w-48 rounded-md border border-border bg-background p-2 text-sm text-foreground" value={withdrawalThreshold} onChange={e => setWithdrawalThreshold(e.target.value)} />
+            </label>
+            <button disabled={saving} className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50">Guardar umbral</button>
+          </form>
         </section>
 
         <section className="rounded-xl border border-border bg-card p-4 space-y-4">
