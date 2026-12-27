@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { financeBuckets, isPeriod, periodRange } from "../lib/report-periods";
 
 const router = Router();
@@ -12,7 +12,7 @@ const money = (value: unknown) => Math.round(num(value) * 100) / 100;
 const ts = (date: Date) => sql`${date.toISOString()}::timestamp`;
 
 // GET /api/reports/summary
-router.get("/summary", requireAdmin, async (req, res) => {
+router.get("/summary", requirePermission("reports.view"), async (req, res) => {
   try {
     const { period = "daily", date } = req.query;
     if (!isPeriod(period)) return res.status(400).json({ error: "period debe ser daily, monthly o yearly" });
@@ -46,7 +46,7 @@ router.get("/summary", requireAdmin, async (req, res) => {
 
 // GET /api/reports/users
 // "Activos" = usuarios que apostaron en el periodo (antes se contaban los registrados en el periodo).
-router.get("/users", requireAdmin, async (req, res) => {
+router.get("/users", requirePermission("reports.view"), async (req, res) => {
   try {
     const now = new Date();
     const today = periodRange("daily", now).start;
@@ -75,7 +75,7 @@ router.get("/users", requireAdmin, async (req, res) => {
 });
 
 // GET /api/reports/finances: una consulta agrupada por tabla en lugar de decenas de lecturas completas.
-router.get("/finances", requireAdmin, async (req, res) => {
+router.get("/finances", requirePermission("reports.view"), async (req, res) => {
   try {
     const { period = "monthly" } = req.query;
     const effective = period === "daily" || period === "yearly" ? period : "monthly";
