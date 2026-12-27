@@ -152,4 +152,43 @@ router.get("/admin/overview", requireAdmin, async (req, res) => {
   }
 });
 
+router.get("/admin/age-verification/pending", requireAdmin, async (req, res) => {
+  try {
+    const result = await db.execute(sql`SELECT id, username, email,
+      terms_accepted_at AS "termsAcceptedAt", created_at AS "createdAt"
+      FROM users WHERE age_verified_at IS NULL AND role = 'user'
+      ORDER BY created_at ASC LIMIT 200`);
+    return res.json({ data: result.rows });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron consultar las verificaciones pendientes" });
+  }
+});
+
+router.post("/admin/users/:id/age-verification", requireAdmin, async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    const { verified, reason } = req.body ?? {};
+    if (!Number.isSafeInteger(userId) || userId <= 0) return res.status(400).json({ error: "ID de usuario no válido" });
+    if (typeof verified !== "boolean") return res.status(400).json({ error: "verified debe ser booleano" });
+    if (typeof reason !== "string" || reason.trim().length < 10 || reason.trim().length > 500) {
+      return res.status(400).json({ error: "Debes registrar un motivo de revisión de entre 10 y 500 caracteres" });
+    }
+    const result = await db.transaction(async (tx) => {
+      const updated = await tx.execute(sql`UPDATE users SET age_verified_at = ${verified ? new Date() : null}, updated_at = now()
+        WHERE id = ${userId} AND role = 'user' RETURNING id, age_verified_at`);
+      if (!updated.rows.length) return null;
+      await tx.execute(sql`INSERT INTO responsible_gaming_audit (user_id, actor_user_id, action, details)
+        VALUES (${userId}, ${req.userId}, 'admin_review',
+          ${JSON.stringify({ type: "age_verification", verified, reason: reason.trim() })}::jsonb)`);
+      return updated.rows[0] as { id: number; age_verified_at: Date | null };
+    });
+    if (!result) return res.status(404).json({ error: "Usuario no encontrado" });
+    return res.json({ userId: result.id, ageVerifiedAt: result.age_verified_at });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo registrar la revisión de edad" });
+  }
+});
+
 export default router;
