@@ -92,6 +92,9 @@ router.post("/", requireAuth, async (req, res) => {
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(409).json({ error: "Esta referencia o transacción ya fue registrada en otro depósito" });
     req.log.error(err);
+    const dbErrorMessage = (err as { message?: string; cause?: { message?: string } } | null)?.cause?.message
+      ?? (err as { message?: string } | null)?.message ?? "";
+    if (dbErrorMessage.startsWith("RESPONSIBLE_GAMING_")) return res.status(403).json({ error: "Tu cuenta o tus límites de juego responsable no permiten este depósito." });
     return res.status(500).json({ error: "Error interno" });
   }
 });
