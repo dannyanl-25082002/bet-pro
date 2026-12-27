@@ -45,6 +45,7 @@ import AdminManualResolution from "@/pages/admin/manual-resolution";
 import AdminAgeVerificationPage from "@/pages/admin/age-verification";
 import AdminResponsibleGamingPage from "@/pages/admin/responsible-gaming";
 import AdminPromotionsPage from "@/pages/admin/promotions";
+import AdminStaffPage from "@/pages/admin/staff";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -112,6 +113,7 @@ function Router() {
       <Route path="/admin/age-verification">{() => <PrivateRoute component={AdminAgeVerificationPage} adminOnly />}</Route>
       <Route path="/admin/responsible-gaming">{() => <PrivateRoute component={AdminResponsibleGamingPage} adminOnly />}</Route>
       <Route path="/admin/promotions">{() => <PrivateRoute component={AdminPromotionsPage} adminOnly />}</Route>
+      <Route path="/admin/staff">{() => <PrivateRoute component={AdminStaffPage} adminOnly />}</Route>
       <Route component={NotFound} />
     </Switch>
   );

@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { db, usersTable, userTwoFactorTable, authSessionsTable } from "@workspace/db";
+import { db, usersTable, userTwoFactorTable, authSessionsTable, adminUserRolesTable, adminRolesTable, adminRolePermissionsTable, adminPermissionsTable } from "@workspace/db";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { verifyAccessToken } from "../lib/auth";
 import { isTokenRevoked } from "../lib/security";
@@ -74,11 +74,17 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
  * (/api/auth/2fa/*) hasta que lo active. Actívalo cuando todos los admins ya tengan 2FA configurado.
  */
 async function adminMissingRequiredTwoFactor(req: Request): Promise<boolean> {
-  if (process.env.REQUIRE_ADMIN_2FA !== "true") return false;
   if (req.originalUrl.startsWith("/api/auth/2fa")) return false;
   const [record] = await db.select({ enabled: userTwoFactorTable.enabled }).from(userTwoFactorTable)
     .where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
-  return !record?.enabled;
+  if (record?.enabled) return false;
+  if (process.env.REQUIRE_ADMIN_2FA === "true") return true;
+  const superAdminRole = await db.select({ userId: adminUserRolesTable.userId })
+    .from(adminUserRolesTable)
+    .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+    .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminRolesTable.key, "super_admin")))
+    .limit(1);
+  return superAdminRole.length > 0;
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
@@ -98,5 +104,65 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
       return;
     }
     next();
+  });
+}
+
+/** Verifica permisos contra PostgreSQL en cada solicitud; nunca confía en permisos enviados por el cliente. */
+export function requirePermission(permission: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    void requireAuth(req, res, async () => {
+      try {
+        if (req.userRole !== "admin") {
+          res.status(403).json({ error: "Acceso denegado" });
+          return;
+        }
+        const rows = await db.select({ permission: adminPermissionsTable.key })
+          .from(adminUserRolesTable)
+          .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+          .innerJoin(adminRolePermissionsTable, eq(adminRolePermissionsTable.roleId, adminRolesTable.id))
+          .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
+          .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminPermissionsTable.key, permission)))
+          .limit(1);
+        if (rows.length === 0) {
+          res.status(403).json({ error: "No tienes permiso para realizar esta acción", code: "PERMISSION_DENIED" });
+          return;
+        }
+        if (await adminMissingRequiredTwoFactor(req)) {
+          res.status(403).json({ error: "Debes activar la verificación en dos pasos para usar el panel de administración", code: "TWO_FACTOR_SETUP_REQUIRED" });
+          return;
+        }
+        next();
+      } catch (err) {
+        req.log?.error(err);
+        res.status(500).json({ error: "Error interno" });
+      }
+    });
+  };
+}
+
+/** Solo un usuario asignado explícitamente al rol de superadministrador puede administrar personal y privilegios. */
+export function requireSuperAdmin(req: Request, res: Response, next: NextFunction): void {
+  void requireAuth(req, res, async () => {
+    try {
+      const rows = await db.select({ userId: adminUserRolesTable.userId })
+        .from(adminUserRolesTable)
+        .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+        .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminRolesTable.key, "super_admin")))
+        .limit(1);
+      if (rows.length === 0) {
+        res.status(403).json({ error: "Se requiere el rol de superadministrador", code: "SUPER_ADMIN_REQUIRED" });
+        return;
+      }
+      const [twoFactor] = await db.select({ enabled: userTwoFactorTable.enabled }).from(userTwoFactorTable)
+        .where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
+      if (!twoFactor?.enabled) {
+        res.status(403).json({ error: "El superadministrador debe activar la verificación en dos pasos antes de administrar la plataforma", code: "SUPER_ADMIN_2FA_REQUIRED" });
+        return;
+      }
+      next();
+    } catch (err) {
+      req.log?.error(err);
+      res.status(500).json({ error: "Error interno" });
+    }
   });
 }

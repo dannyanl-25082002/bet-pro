@@ -1,9 +1,9 @@
 import { Router } from "express";
-import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable } from "@workspace/db";
+import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable, adminUserRolesTable, adminRolePermissionsTable, adminPermissionsTable } from "@workspace/db";
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
-import { logAudit } from "../lib/audit";
+import { writeAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { parsePaging, escapeLike } from "../lib/paging";
 import { parseRegistration, validatePassword } from "../lib/auth-validation";
@@ -15,6 +15,22 @@ import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
 router.param("id", validateIdParam);
+
+// Permisos efectivos del administrador autenticado para filtrar la navegación del panel.
+// La seguridad real sigue en cada endpoint protegido por requirePermission.
+router.get("/access/permissions", requireAdmin, async (req, res) => {
+  try {
+    const rows = await db.select({ key: adminPermissionsTable.key })
+      .from(adminUserRolesTable)
+      .innerJoin(adminRolePermissionsTable, eq(adminUserRolesTable.roleId, adminRolePermissionsTable.roleId))
+      .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
+      .where(eq(adminUserRolesTable.userId, req.userId!));
+    return res.json({ permissions: [...new Set(rows.map(row => row.key))] });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron consultar los permisos administrativos" });
+  }
+});
 
 function formatUser(u: typeof usersTable.$inferSelect) {
   return { id: u.id, name: u.name, username: u.username, email: u.email, phone: u.phone, role: u.role, status: u.status, balance: parseFloat(u.balance), retainedBalance: parseFloat(u.retainedBalance), emailVerified: Boolean(u.emailVerifiedAt), createdAt: u.createdAt };
@@ -34,17 +50,10 @@ function isUniqueViolation(err: unknown): boolean {
   return e?.code === "23505" || e?.cause?.code === "23505";
 }
 
-/** ¿Queda otro administrador activo además de este? Evita dejar la plataforma sin admins. */
-async function otherActiveAdminExists(excludeUserId: number): Promise<boolean> {
-  const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"), sql`${usersTable.id} <> ${excludeUserId}`));
-  return row.count > 0;
-}
-
 const defaultBettingSettings = DEFAULT_BETTING_SETTINGS;
 
 // GET /api/admin/dashboard
-router.get("/dashboard", requireAdmin, async (req, res) => {
+router.get("/dashboard", requirePermission("dashboard.view"), async (req, res) => {
   try {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const todayStart = sql`${today.toISOString()}::timestamp`;
@@ -89,11 +98,11 @@ router.get("/dashboard", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/users
-router.get("/users", requireAdmin, async (req, res) => {
+router.get("/users", requirePermission("users.read"), async (req, res) => {
   try {
     const { search, status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
-    const filters: SQL[] = [];
+    const filters: SQL[] = [eq(usersTable.role, "user")];
     if (typeof search === "string" && search.trim()) {
       const pattern = `%${escapeLike(search.trim())}%`;
       filters.push(or(ilike(usersTable.name, pattern), ilike(usersTable.email, pattern), ilike(usersTable.username, pattern))!);
@@ -113,10 +122,10 @@ router.get("/users", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users
-router.post("/users", requireAdmin, async (req, res) => {
+router.post("/users", requirePermission("users.manage"), async (req, res) => {
   try {
     const role = req.body?.role ?? "user";
-    if (role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    if (role !== "user") return res.status(403).json({ error: "La creación de administradores requiere el flujo exclusivo de superadministrador" });
     const parsed = parseRegistration({ ...req.body, acceptTerms: true });
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { name, username, email, phone, password } = parsed.value;
@@ -124,8 +133,11 @@ router.post("/users", requireAdmin, async (req, res) => {
       .where(or(sql`lower(${usersTable.email}) = ${email}`, sql`lower(${usersTable.username}) = ${username.toLowerCase()}`)).limit(1);
     if (duplicate.length > 0) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
     const passwordHash = await hashPassword(password);
-    const [user] = await db.insert(usersTable).values({ name, username, email, phone, passwordHash, role, emailVerifiedAt: new Date() }).returning();
-    await logAudit({ action: "create_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: `Usuario creado: ${email} (${role})` });
+    const user = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(usersTable).values({ name, username, email, phone, passwordHash, role, emailVerifiedAt: new Date() }).returning();
+      await writeAudit(tx, { action: "create_user", entityType: "user", entityId: created.id, performedBy: req.userId!, details: `Usuario creado: ${email} (${role})` });
+      return created;
+    });
     return res.status(201).json(formatUser(user));
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
@@ -135,11 +147,12 @@ router.post("/users", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/users/:id
-router.get("/users/:id", requireAdmin, async (req, res) => {
+router.get("/users/:id", requirePermission("users.read"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (user.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
 
     const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
 
@@ -161,33 +174,31 @@ router.get("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/admin/users/:id
-router.patch("/users/:id", requireAdmin, async (req, res) => {
+router.patch("/users/:id", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
     const { name, phone, role, status } = req.body ?? {};
-    if (role !== undefined && role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    if (role !== undefined) return res.status(403).json({ error: "Los privilegios administrativos no se modifican desde la gestión genérica de usuarios" });
     if (status !== undefined && status !== "active" && status !== "blocked") return res.status(400).json({ error: "Estado no válido" });
     if (name !== undefined && (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 80)) return res.status(400).json({ error: "El nombre debe tener entre 2 y 80 caracteres" });
     if (phone !== undefined && (typeof phone !== "string" || !/^[+\d][\d\s-]{5,19}$/.test(phone.trim()))) return res.status(400).json({ error: "El teléfono no es válido" });
 
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    // Un admin no puede quitarse el rol ni bloquearse a sí mismo, ni dejar la plataforma sin administradores activos.
-    const losesAdmin = target.role === "admin" && ((role !== undefined && role !== "admin") || status === "blocked");
-    if (losesAdmin) {
-      if (userId === req.userId) return res.status(400).json({ error: "No puedes quitarte el rol de admin ni bloquear tu propia cuenta" });
-      if (!(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
-    }
-
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
+    // La gestión genérica se limita a usuarios finales.
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (name !== undefined) updates.name = name.trim();
     if (phone !== undefined) updates.phone = phone.trim();
-    if (role !== undefined) updates.role = role;
     if (status !== undefined) updates.status = status;
-    const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+    const user = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "update_user", entityType: "user", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (status === "blocked") await revokeAllSessions(userId, "account_blocked");
-    await logAudit({ action: "update_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     return res.json(formatUser(user));
   } catch (err) {
     req.log.error(err);
@@ -196,15 +207,14 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/admin/users/:id
-router.delete("/users/:id", requireAdmin, async (req, res) => {
+router.delete("/users/:id", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
     if (userId === req.userId) return res.status(400).json({ error: "No puedes eliminar tu propia cuenta" });
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
-
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
     // Un usuario con historial (apuestas, dinero, soporte o auditoría) no se borra: se bloquea. Así no se pierde el rastro contable.
     const history = await db.execute(sql`SELECT
       (SELECT count(*) FROM bets WHERE user_id = ${userId}) +
@@ -224,8 +234,8 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
       await tx.execute(sql`DELETE FROM user_payment_balances WHERE user_id = ${userId}`);
       await tx.execute(sql`DELETE FROM user_two_factor WHERE user_id = ${userId}`);
       await tx.execute(sql`DELETE FROM users WHERE id = ${userId}`);
+      await writeAudit(tx, { action: "delete_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: `Usuario eliminado: ${target.email}` });
     });
-    await logAudit({ action: "delete_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: `Usuario eliminado: ${target.email}` });
     return res.json({ message: "Usuario eliminado" });
   } catch (err) {
     req.log.error(err);
@@ -234,7 +244,7 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/balance
-router.post("/users/:id/balance", requireAdmin, async (req, res) => {
+router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), async (req, res) => {
   try {
     const { amount, type, method } = req.body ?? {};
     const idempotencyKey = req.get("Idempotency-Key")?.trim();
@@ -249,8 +259,10 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
     if (type !== "add" && type !== "subtract") return res.status(400).json({ error: "Tipo de ajuste inválido" });
     if (!PAYMENT_METHODS.includes(method as PaymentMethod)) return res.status(400).json({ error: "El método de origen es requerido para mantener el saldo separado" });
 
+    if (userId === req.userId) return res.status(403).json({ error: "No puedes ajustar tu propio saldo", code: "SELF_BALANCE_ADJUSTMENT_FORBIDDEN" });
     const [targetUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!targetUser) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (targetUser.role === "admin") return res.status(403).json({ error: "No se pueden ajustar saldos de cuentas administrativas desde la gestión de usuarios" });
     await getPaymentBalances(userId);
     const signedAmount = (type === "add" ? adjustmentAmount : -adjustmentAmount).toFixed(2);
     const operationKey = `admin-adjustment:${req.userId}:${idempotencyKey}`;
@@ -304,6 +316,10 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
           amount: signedAmount,
           metadata: { direction: type, reason, method, performedBy: req.userId },
         });
+        await tx.insert(auditLogTable).values({
+          action: "adjust_balance", entityType: "user", entityId: userId,
+          performedBy: req.userId!, details: `${type} ${amount}: ${reason}`,
+        });
         return false;
       });
     } catch (error) {
@@ -315,7 +331,6 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
     }
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-    if (!replayed) await logAudit({ action: "adjust_balance", entityType: "user", entityId: userId, performedBy: req.userId!, details: `${type} $${amount}: ${reason}` });
     if (!replayed) await createNotification({ userId, type: "system", title: "Saldo ajustado", message: `Tu saldo fue ajustado por el administrador. Razón: ${reason}`, email: true });
 
     const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
@@ -327,17 +342,20 @@ router.post("/users/:id/balance", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/block
-router.post("/users/:id/block", requireAdmin, async (req, res) => {
+router.post("/users/:id/block", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
     if (userId === req.userId) return res.status(400).json({ error: "No puedes bloquear tu propia cuenta" });
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
-    await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
+    });
     await revokeAllSessions(userId, "account_blocked");
-    await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
     return res.json({ message: "Usuario bloqueado correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -346,11 +364,18 @@ router.post("/users/:id/block", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/unblock
-router.post("/users/:id/unblock", requireAdmin, async (req, res) => {
+router.post("/users/:id/unblock", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
-    await db.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId));
-    await logAudit({ action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const [target] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se desbloquean desde el módulo de superadministrador" });
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
+    });
     return res.json({ message: "Usuario desbloqueado correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -359,19 +384,24 @@ router.post("/users/:id/unblock", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/users/:id/reset-password
-router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
+router.post("/users/:id/reset-password", requirePermission("users.manage"), async (req, res) => {
   try {
     const { newPassword } = req.body ?? {};
     const passwordError = validatePassword(newPassword);
     if (passwordError) return res.status(400).json({ error: passwordError });
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const [target] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las contraseñas administrativas solo se gestionan desde el módulo de superadministrador" });
     const passwordHash = await hashPassword(newPassword);
     // Se cierran las sesiones abiertas de esa cuenta.
-    const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
-    if (!updated) return res.status(404).json({ error: "Usuario no encontrado" });
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
+    });
     await revokeAllSessions(userId, "admin_password_reset");
-    await logAudit({ action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
     return res.json({ message: "Contraseña restablecida correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -381,7 +411,7 @@ router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
 
 // GET /api/admin/pending-selections
 // Selecciones de eventos ya liquidados que el sistema no pudo resolver solo y esperan decisión de un admin.
-router.get("/pending-selections", requireAdmin, async (req, res) => {
+router.get("/pending-selections", requirePermission("bets.read"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query);
     const where = and(eq(betSelectionsTable.status, "pending"), eq(eventsTable.status, "finished"));
@@ -410,7 +440,7 @@ router.get("/pending-selections", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/deposits
-router.get("/deposits", requireAdmin, async (req, res) => {
+router.get("/deposits", requirePermission("finance.deposits.review"), async (req, res) => {
   try {
     const { status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -435,7 +465,7 @@ router.get("/deposits", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/withdrawals
-router.get("/withdrawals", requireAdmin, async (req, res) => {
+router.get("/withdrawals", requirePermission("finance.withdrawals.review"), async (req, res) => {
   try {
     const { status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -458,7 +488,7 @@ router.get("/withdrawals", requireAdmin, async (req, res) => {
 
 // GET /api/admin/settlement-audit
 // Evidencia append-only de cierres de eventos, resoluciones manuales y liquidaciones forzadas.
-router.get("/settlement-audit", requireAdmin, async (req, res) => {
+router.get("/settlement-audit", requirePermission("audit.view"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query);
     const entityType = typeof req.query.entityType === "string" ? req.query.entityType : undefined;
@@ -481,7 +511,7 @@ router.get("/settlement-audit", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/bets
-router.get("/bets", requireAdmin, async (req, res) => {
+router.get("/bets", requirePermission("bets.read"), async (req, res) => {
   try {
     const { userId, status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
@@ -507,7 +537,7 @@ router.get("/bets", requireAdmin, async (req, res) => {
 });
 
 // POST /api/admin/bets/:id/settle
-router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
+router.post("/bets/:id/settle", requirePermission("bets.settle"), async (req, res) => {
   try {
     const betId = parseInt(req.params.id as string);
     const { status, notes } = req.body;
@@ -536,7 +566,10 @@ router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
     const settlement = await settleBetFunding(
       betId, bet.userId, amount, status as "won" | "lost" | "cancelled",
       status === "won" ? potentialWin : 0, reason,
-      { resolvePendingSelections: true, performedBy: req.userId!, source: "admin_manual" },
+      {
+        resolvePendingSelections: true, performedBy: req.userId!, source: "admin_manual",
+        auditAction: `settle_bet_${status}`, auditDetails: reason,
+      },
     );
     if (settlement === "already") return res.status(409).json({ error: "Apuesta ya fue liquidada" });
 
@@ -546,7 +579,6 @@ router.post("/bets/:id/settle", requireAdmin, async (req, res) => {
       await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta cancelada", message: `Tu apuesta #${betId} fue cancelada y el monto reembolsado.` });
     }
 
-    await logAudit({ action: `settle_bet_${status}`, entityType: "bet", entityId: betId, performedBy: req.userId!, details: reason });
     const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
     return res.json({ ...updated!, amount: parseFloat(updated!.amount), potentialWin: parseFloat(updated!.potentialWin), totalOdds: parseFloat(updated!.totalOdds), actualWin: updated!.actualWin ? parseFloat(updated!.actualWin) : null });
   } catch (err) {
@@ -565,7 +597,7 @@ function defaultPaymentInfo() {
 }
 
 // GET /api/admin/payment-info
-router.get("/payment-info", requireAdmin, async (req, res) => {
+router.get("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
     if (!setting) return res.json(defaultPaymentInfo());
@@ -577,17 +609,19 @@ router.get("/payment-info", requireAdmin, async (req, res) => {
 });
 
 // PUT /api/admin/payment-info
-router.put("/payment-info", requireAdmin, async (req, res) => {
+router.put("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
     const { transfermovil, enzona, saldoMovil, crypto } = req.body;
     const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
-    const existing = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
-    if (existing.length > 0) {
-      await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "payment_info"));
-    } else {
-      await db.insert(settingsTable).values({ key: "payment_info", value });
-    }
-    await logAudit({ action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+    await db.transaction(async (tx) => {
+      const existing = await tx.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
+      if (existing.length > 0) {
+        await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "payment_info"));
+      } else {
+        await tx.insert(settingsTable).values({ key: "payment_info", value });
+      }
+      await writeAudit(tx, { action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+    });
     return res.json({ transfermovil, enzona, saldoMovil, crypto });
   } catch (err) {
     req.log.error(err);
@@ -595,7 +629,7 @@ router.put("/payment-info", requireAdmin, async (req, res) => {
   }
 });
 
-router.get("/betting-settings", requireAdmin, async (req, res) => {
+router.get("/betting-settings", requirePermission("settings.manage"), async (req, res) => {
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
     return res.json(parseBettingSettings(setting?.value));
@@ -605,7 +639,7 @@ router.get("/betting-settings", requireAdmin, async (req, res) => {
   }
 });
 
-router.put("/betting-settings", requireAdmin, async (req, res) => {
+router.put("/betting-settings", requirePermission("settings.manage"), async (req, res) => {
   try {
     const next = {
       minStake: Number(req.body.minStake),
@@ -618,10 +652,12 @@ router.put("/betting-settings", requireAdmin, async (req, res) => {
       return res.status(400).json({ error: "Los límites configurados no son válidos" });
     }
     const value = JSON.stringify(next);
-    const [existing] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
-    if (existing) await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "betting_settings"));
-    else await db.insert(settingsTable).values({ key: "betting_settings", value });
-    await logAudit({ action: "update_betting_settings", entityType: "settings", performedBy: req.userId!, details: value });
+    await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
+      if (existing) await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "betting_settings"));
+      else await tx.insert(settingsTable).values({ key: "betting_settings", value });
+      await writeAudit(tx, { action: "update_betting_settings", entityType: "settings", performedBy: req.userId!, details: value });
+    });
     return res.json(next);
   } catch (err) {
     req.log.error(err);
@@ -630,7 +666,7 @@ router.put("/betting-settings", requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/audit-log
-router.get("/audit-log", requireAdmin, async (req, res) => {
+router.get("/audit-log", requirePermission("audit.view"), async (req, res) => {
   try {
     const { page, limit, offset } = parsePaging(req.query, { defaultLimit: 50, maxLimit: 200 });
     const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(auditLogTable);

@@ -1,9 +1,8 @@
 import { Router } from "express";
-import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable } from "@workspace/db";
+import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable, auditLogTable } from "@workspace/db";
 import { and, eq, ne, desc, sql, inArray, getTableColumns } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { createNotification } from "../lib/notifications";
-import { logAudit } from "../lib/audit";
 import { getPaymentBalances } from "../lib/funds";
 import { parseDepositInput } from "../lib/deposit-validation";
 import { validateIdParam } from "../lib/input";
@@ -121,7 +120,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 });
 
 // POST /api/deposits/:id/review
-router.post("/:id/review", requireAdmin, async (req, res) => {
+router.post("/:id/review", requirePermission("finance.deposits.review"), async (req, res) => {
   try {
     const { action, adminNotes } = req.body;
     if (!["approved", "rejected", "more_info"].includes(action)) return res.status(400).json({ error: "Acción inválida" });
@@ -129,6 +128,7 @@ router.post("/:id/review", requireAdmin, async (req, res) => {
     if (!Number.isInteger(depositId)) return res.status(400).json({ error: "ID de depósito no válido" });
     const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, depositId)).limit(1);
     if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
+    if (deposit.userId === req.userId) return res.status(403).json({ error: "No puedes revisar tu propia solicitud financiera", code: "SELF_FINANCIAL_REVIEW_FORBIDDEN" });
     // "more_info" sigue abierto: tras pedir información el admin debe poder aprobar o rechazar.
     if (deposit.status !== "pending" && deposit.status !== "more_info") return res.status(400).json({ error: "Depósito ya fue procesado" });
     if (action === "approved") await getPaymentBalances(deposit.userId);
@@ -148,6 +148,10 @@ router.post("/:id/review", requireAdmin, async (req, res) => {
         await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.amount, description: `Depósito #${deposit.id} aprobado` });
         await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.amount, metadata: { method: deposit.method } });
       }
+      await tx.insert(auditLogTable).values({
+        action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id,
+        performedBy: req.userId!, details: adminNotes || "",
+      });
       return updatedDeposit;
     });
     if (!reviewResult) return res.status(400).json({ error: "Depósito ya fue procesado" });
@@ -161,7 +165,6 @@ router.post("/:id/review", requireAdmin, async (req, res) => {
       await createNotification({ userId: deposit.userId, type: "deposit", title: "Información requerida", message: `Se necesita más información sobre tu depósito. ${adminNotes || ""}`, email: true });
     }
 
-    await logAudit({ action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id, performedBy: req.userId!, details: adminNotes || "" });
     return res.json(await getUserDeposit(updated));
   } catch (err) {
     req.log.error(err);

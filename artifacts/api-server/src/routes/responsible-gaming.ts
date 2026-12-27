@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 
 const router = Router();
 const LIMIT_FIELDS = [
@@ -147,7 +147,7 @@ router.patch("/", requireAuth, async (req, res) => {
   }
 });
 
-router.get("/admin/overview", requireAdmin, async (req, res) => {
+router.get("/admin/overview", requirePermission("dashboard.view"), async (req, res) => {
   try {
     const result = await db.execute(sql`SELECT u.id AS "userId", u.username, u.email,
       c.daily_loss_limit AS "dailyLossLimit", c.weekly_loss_limit AS "weeklyLossLimit",
@@ -166,7 +166,7 @@ router.get("/admin/overview", requireAdmin, async (req, res) => {
   }
 });
 
-router.get("/admin/age-verification/pending", requireAdmin, async (req, res) => {
+router.get("/admin/age-verification/pending", requirePermission("responsible_gaming.manage"), async (req, res) => {
   try {
     const result = await db.execute(sql`SELECT id, username, email,
       terms_accepted_at AS "termsAcceptedAt", created_at AS "createdAt"
@@ -179,7 +179,7 @@ router.get("/admin/age-verification/pending", requireAdmin, async (req, res) => 
   }
 });
 
-router.post("/admin/users/:id/age-verification", requireAdmin, async (req, res) => {
+router.post("/admin/users/:id/age-verification", requirePermission("responsible_gaming.manage"), async (req, res) => {
   try {
     const userId = Number(req.params.id);
     const { verified, reason } = req.body ?? {};

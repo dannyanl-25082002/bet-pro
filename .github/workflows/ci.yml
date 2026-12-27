@@ -59,6 +59,7 @@ jobs:
       PORT: "3000"
       NODE_ENV: test
       CI_ADMIN_PASSWORD: CiAdmin12345x
+      SUPERADMIN_BOOTSTRAP_TOKEN: ci-only-superadmin-bootstrap-token-2026-betpro-test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -89,6 +90,8 @@ jobs:
           API_URL: http://localhost:3000
           ADMIN_EMAIL: admin@betpro.cu
           ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
+      - name: Prueba de recuperación MFA break-glass con PostgreSQL
+        run: pnpm --filter @workspace/scripts run mfa-recovery-smoke
       - name: Log de la API
         if: always()
         run: cat api.log

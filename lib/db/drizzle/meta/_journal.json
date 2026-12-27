@@ -99,6 +99,27 @@
       "when": 1798317000000,
       "tag": "0013_cashout_idempotency_type",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798319000000,
+      "tag": "0014_admin_rbac",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798319100000,
+      "tag": "0015_withdrawal_dual_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798319200000,
+      "tag": "0016_admin_mfa_break_glass",
+      "breakpoints": true
     }
   ]
 }

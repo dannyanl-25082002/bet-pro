@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { encryptTwoFactorSecret, generateTotpSecret } from "../../artifacts/api-server/src/lib/auth";
+import { encryptTwoFactorSecret, generateTotpSecret, hashPassword } from "../../artifacts/api-server/src/lib/auth";
 import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
@@ -41,6 +41,7 @@ interface ApiResult<T = any> {
 
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
+let ciSuperAdminToken: string | undefined;
 
 async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
@@ -342,6 +343,8 @@ async function main() {
   const adminLookup = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${ADMIN_EMAIL}) LIMIT 1`);
   const adminUserId = Number((adminLookup.rows[0] as { id: number } | undefined)?.id);
   if (!adminUserId) throw new Error("No se encontró la cuenta ADMIN_EMAIL para probar 2FA");
+  // Las cuentas administrativas creadas por el entorno de CI reciben un rol explícito en RBAC.
+  await db.execute(sql`INSERT INTO admin_user_roles (user_id, role_id) SELECT ${adminUserId}, id FROM admin_roles WHERE key = 'general_admin' ON CONFLICT DO NOTHING`);
   const previousTwoFactor = await db.execute(sql`SELECT enabled, secret_encrypted, pending_secret_encrypted,
       last_used_counter, updated_at
     FROM user_two_factor WHERE user_id = ${adminUserId} LIMIT 1`);
@@ -373,6 +376,301 @@ async function main() {
   const admin: string = verifiedAdmin.data?.accessToken;
   check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
   if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
+
+  // Fuerza un fallo de auditoría mediante una restricción temporal en PostgreSQL.
+  // NOT VALID evita revisar filas históricas, pero bloquea cualquier nueva fila que incumpla la condición.
+  const rollbackEmail = `ci-audit-rollback-${stamp}@example.test`;
+  await db.execute(sql`ALTER TABLE audit_log ADD CONSTRAINT ci_reject_admin_audit_check
+    CHECK (action <> 'create_user' OR details NOT LIKE '%ci-audit-rollback%') NOT VALID`);
+  let rollbackCreate: ApiResult;
+  try {
+    rollbackCreate = await api("POST", "/api/admin/users", {
+      token: admin,
+      body: {
+        name: "CI Audit Rollback", username: `ci-ar-${stamp}`,
+        email: rollbackEmail, phone: "5355550007", password: "AuditRollback123!", acceptTerms: true,
+      },
+    });
+  } finally {
+    await db.execute(sql`ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS ci_reject_admin_audit_check`);
+  }
+  const rolledBackUser = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${rollbackEmail}) LIMIT 1`);
+  check("un fallo de auditoría revierte la creación de usuario en la misma transacción",
+    rollbackCreate!.status === 500 && rolledBackUser.rows.length === 0,
+    { status: rollbackCreate!.status, remainingRows: rolledBackUser.rows.length });
+
+  log("\\n3.1 Bootstrap del superadministrador");
+  if (process.env.CI === "true" && process.env.SUPERADMIN_BOOTSTRAP_TOKEN) {
+    const bootstrapBody = {
+      name: "CI Superadministrator",
+      username: `ci-superadmin-${stamp}`,
+      email: `ci-superadmin-${stamp}@example.test`,
+      phone: "5355550004",
+      password: "BootstrapSmoke123!",
+      acceptTerms: true,
+    };
+    const bootstrapHeaders = { "X-Superadmin-Bootstrap-Token": process.env.SUPERADMIN_BOOTSTRAP_TOKEN };
+    const [bootstrapA, bootstrapB] = await Promise.all([
+      api("POST", "/api/admin/bootstrap/super-admin", { body: bootstrapBody, headers: bootstrapHeaders }),
+      api("POST", "/api/admin/bootstrap/super-admin", { body: bootstrapBody, headers: bootstrapHeaders }),
+    ]);
+    const bootstrapCreated = [bootstrapA, bootstrapB].find(result => result.status === 201);
+    const bootstrapConflict = [bootstrapA, bootstrapB].find(result => result.status === 409);
+    const superAdminId = Number(bootstrapCreated?.data?.user?.id);
+    check("dos bootstrap concurrentes crean un único superadministrador",
+      !!superAdminId && bootstrapConflict?.status === 409,
+      { first: bootstrapA, second: bootstrapB });
+    if (!superAdminId) throw new Error("No se pudo crear el superadministrador de prueba");
+
+    const firstSuperLogin = await api("POST", "/api/auth/login", {
+      body: { email: bootstrapBody.email, password: bootstrapBody.password },
+    });
+    const beforeMfa = await api("GET", "/api/admin/staff", { token: firstSuperLogin.data?.accessToken });
+    const beforeMfaDashboard = await api("GET", "/api/admin/dashboard", { token: firstSuperLogin.data?.accessToken });
+    check("el superadministrador sin MFA no puede usar rutas administrativas",
+      firstSuperLogin.status === 200 && !!firstSuperLogin.data?.accessToken &&
+      beforeMfa.status === 403 && beforeMfa.data?.code === "SUPER_ADMIN_2FA_REQUIRED" &&
+      beforeMfaDashboard.status === 403 && beforeMfaDashboard.data?.code === "TWO_FACTOR_SETUP_REQUIRED",
+      { staff: beforeMfa.data, dashboard: beforeMfaDashboard.data });
+
+    const setupMfa = await api("POST", "/api/auth/2fa/setup", { token: firstSuperLogin.data.accessToken });
+    const superTotpSecret = setupMfa.data?.secret as string;
+    const verifiedSetup = await api("POST", "/api/auth/2fa/verify-setup", {
+      token: firstSuperLogin.data.accessToken, body: { code: totpCode(superTotpSecret) },
+    });
+    const oldSessionAfterMfa = await api("GET", "/api/admin/dashboard", { token: firstSuperLogin.data.accessToken });
+    check("activar MFA invalida la sesión anterior y obliga a iniciar sesión otra vez",
+      setupMfa.status === 200 && verifiedSetup.status === 200 && verifiedSetup.data?.reauthenticate === true &&
+      oldSessionAfterMfa.status === 401,
+      { setup: setupMfa.status, verify: verifiedSetup.status, oldSession: oldSessionAfterMfa.status });
+
+    const superLoginChallenge = await api("POST", "/api/auth/login", {
+      body: { email: bootstrapBody.email, password: bootstrapBody.password },
+    });
+    const superVerified = await api("POST", "/api/auth/2fa/verify", {
+      body: { tempToken: superLoginChallenge.data?.tempToken, code: verifiedSetup.data?.recoveryCodes?.[0] },
+    });
+    const superAdminToken: string = superVerified.data?.accessToken;
+    ciSuperAdminToken = superAdminToken;
+    check("el superadministrador puede iniciar sesión con MFA",
+      superLoginChallenge.data?.twoFactorRequired === true && superVerified.status === 200 && !!superAdminToken,
+      superVerified.data);
+    const staffAccess = await api("GET", "/api/admin/staff", { token: superAdminToken });
+    check("el superadministrador con MFA accede a la gestión de personal",
+      staffAccess.status === 200 && Array.isArray(staffAccess.data?.data),
+      staffAccess.data);
+    const superPermissions = await api("GET", "/api/admin/access/permissions", { token: superAdminToken });
+    check("el superadministrador recibe todos sus permisos efectivos para la navegación",
+      superPermissions.status === 200 && superPermissions.data?.permissions?.includes("admins.manage"),
+      superPermissions.data);
+
+    const customRoleKey = `ci_support_${stamp}`;
+    const customRoleCreate = await api("POST", "/api/admin/staff/roles", {
+      token: superAdminToken,
+      body: { key: customRoleKey, name: "CI Support Role", permissions: ["support.manage"] },
+    });
+    const customRoleId = Number(customRoleCreate.data?.id);
+    check("el superadministrador puede crear un rol personalizado",
+      customRoleCreate.status === 201 && Number.isSafeInteger(customRoleId), customRoleCreate.data);
+    const customRoleUpdate = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+      token: superAdminToken, body: { permissions: ["support.manage", "users.read"] },
+    });
+    check("el superadministrador puede editar permisos de un rol personalizado",
+      customRoleUpdate.status === 200 && customRoleUpdate.data?.permissions?.length === 2,
+      customRoleUpdate.data);
+
+    // Carrera real PostgreSQL: escrituras simultáneas sobre un rol deben serializarse
+    // y nunca dejar permisos parcialmente borrados/insertados.
+    const concurrentPermissionSets = Array.from({ length: 12 }, (_, index) =>
+      index % 2 === 0 ? ["support.manage"] : ["support.manage", "users.read"]);
+    const concurrentPermissionWrites = await Promise.all(concurrentPermissionSets.map(permissions =>
+      api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions },
+      })));
+    const finalPermissionRows = await db.execute(sql`SELECT p.key FROM admin_role_permissions rp
+      JOIN admin_permissions p ON p.id = rp.permission_id
+      WHERE rp.role_id = ${customRoleId} ORDER BY p.key`);
+    const finalPermissionKeys = (finalPermissionRows.rows as Array<{ key: string }>).map(row => row.key);
+    const completePermissionSet =
+      JSON.stringify(finalPermissionKeys) === JSON.stringify(["support.manage"]) ||
+      JSON.stringify(finalPermissionKeys) === JSON.stringify(["support.manage", "users.read"]);
+    const concurrentPermissionAudit = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+      WHERE entity_id = ${customRoleId} AND action = 'update_admin_role_permissions'`);
+    check("12 revocaciones/asignaciones concurrentes de permisos terminan sin estado parcial",
+      concurrentPermissionWrites.every(result => result.status === 200) && completePermissionSet &&
+      Number((concurrentPermissionAudit.rows[0] as { count: number }).count) === 13,
+      { statuses: concurrentPermissionWrites.map(result => result.status), finalPermissionKeys, auditCount: concurrentPermissionAudit.rows[0] });
+
+    const customStaffEmail = `ci-custom-staff-${stamp}@example.test`;
+    const customStaffCreate = await api("POST", "/api/admin/staff", {
+      token: superAdminToken,
+      body: {
+        name: "CI Custom Role Staff", username: `ci-custom-${stamp}`, email: customStaffEmail,
+        phone: "5355550006", password: "CustomStaff123!", acceptTerms: true, roleKey: customRoleKey,
+      },
+    });
+    const customStaffId = Number(customStaffCreate.data?.id);
+    check("se puede asignar un rol personalizado a un administrador",
+      customStaffCreate.status === 201 && Number.isSafeInteger(customStaffId), customStaffCreate.data);
+    if (Number.isSafeInteger(customStaffId)) {
+      // La revocación debe surtir efecto en la siguiente petición, incluso usando el mismo access token.
+      await db.execute(sql`UPDATE users SET email_verified_at = NOW() WHERE id = ${customStaffId}`);
+      const grantRead = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions: ["users.read", "support.manage"] },
+      });
+      const customStaffLogin = await api("POST", "/api/auth/login", {
+        body: { email: customStaffEmail, password: "CustomStaff123!" },
+      });
+      const customStaffToken = customStaffLogin.data?.accessToken;
+      const beforeRevocation = await api("GET", "/api/admin/users", { token: customStaffToken });
+      const revokeRead = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions: ["support.manage"] },
+      });
+      const afterRevocation = await api("GET", "/api/admin/users", { token: customStaffToken });
+      check("revocar users.read bloquea inmediatamente la siguiente petición del mismo administrador",
+        grantRead.status === 200 && !!customStaffToken && beforeRevocation.status === 200 &&
+        revokeRead.status === 200 && afterRevocation.status === 403,
+        { login: customStaffLogin.status, before: beforeRevocation.status, after: afterRevocation.status });
+
+      const assignmentTargets = Array.from({ length: 10 }, (_, index) =>
+        index % 2 === 0 ? customRoleKey : "support_admin");
+      const concurrentAssignments = await Promise.all(assignmentTargets.map(roleKey =>
+        api("PATCH", `/api/admin/staff/${customStaffId}/role`, {
+          token: superAdminToken, body: { roleKey },
+        })));
+      const assignedRows = await db.execute(sql`SELECT r.key FROM admin_user_roles ur
+        JOIN admin_roles r ON r.id = ur.role_id WHERE ur.user_id = ${customStaffId}`);
+      const assignmentAudit = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+        WHERE entity_id = ${customStaffId} AND action = 'change_admin_role'`);
+      check("10 cambios concurrentes de rol dejan una sola asignación válida y cada cambio auditado",
+        concurrentAssignments.every(result => result.status === 200) &&
+        assignedRows.rows.length === 1 &&
+        [customRoleKey, "support_admin"].includes(String((assignedRows.rows[0] as { key: string } | undefined)?.key)) &&
+        Number((assignmentAudit.rows[0] as { count: number }).count) === 10,
+        { statuses: concurrentAssignments.map(result => result.status), assignedRows: assignedRows.rows, auditCount: assignmentAudit.rows[0] });
+      await api("POST", `/api/admin/staff/${customStaffId}/block`, { token: superAdminToken });
+    }
+    const forbiddenCustomRole = await api("POST", "/api/admin/staff/roles", {
+      token: superAdminToken,
+      body: { key: `ci_privileged_${stamp}`, name: "CI Privileged Role", permissions: ["admins.manage"] },
+    });
+    check("un rol personalizado no puede recibir admins.manage",
+      forbiddenCustomRole.status === 400, forbiddenCustomRole.data);
+    const systemRoleRows = await db.execute(sql`SELECT id FROM admin_roles WHERE key = 'super_admin' LIMIT 1`);
+    const systemRoleId = Number((systemRoleRows.rows[0] as { id: number }).id);
+    const immutableSystemRole = await api("PUT", `/api/admin/staff/roles/${systemRoleId}/permissions`, {
+      token: superAdminToken, body: { permissions: ["dashboard.view"] },
+    });
+    check("los roles del sistema no pueden modificarse",
+      immutableSystemRole.status === 409, immutableSystemRole.data);
+    const roleAuditRows = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+      WHERE entity_id = ${customRoleId} AND action IN ('create_admin_role','update_admin_role_permissions')`);
+    check("crear y editar roles queda auditado",
+      Number((roleAuditRows.rows[0] as { count: number }).count) === 16, roleAuditRows.rows[0]);
+
+    const disableSuperMfa = await api("POST", "/api/auth/2fa/disable", {
+      token: superAdminToken, body: { password: bootstrapBody.password, code: totpCode(superTotpSecret) },
+    });
+    check("el superadministrador no puede desactivar MFA",
+      disableSuperMfa.status === 403 && disableSuperMfa.data?.code === "SUPER_ADMIN_MFA_REQUIRED",
+      disableSuperMfa.data);
+
+    const secondSuperAdminCreate = await api("POST", "/api/admin/staff", {
+      token: superAdminToken,
+      body: {
+        name: "CI Second Superadmin",
+        username: `ci2-${stamp}`,
+        email: `ci-superadmin-second-${stamp}@example.test`,
+        phone: "5355550005",
+        password: "SecondBootstrap123!",
+        acceptTerms: true,
+        roleKey: "super_admin",
+      },
+    });
+    const secondSuperAdminId = Number(secondSuperAdminCreate.data?.id);
+    check("el superadministrador puede crear otro superadministrador",
+      secondSuperAdminCreate.status === 201 && Number.isSafeInteger(secondSuperAdminId),
+      secondSuperAdminCreate.data);
+    const secondSuperTotp = generateTotpSecret();
+    await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
+      VALUES (${secondSuperAdminId}, true, ${encryptTwoFactorSecret(secondSuperTotp)}, NOW())`);
+    const secondSuperLogin = await api("POST", "/api/auth/login", {
+      body: { email: `ci-superadmin-second-${stamp}@example.test`, password: "SecondBootstrap123!" },
+    });
+    const secondSuperVerified = await api("POST", "/api/auth/2fa/verify", {
+      body: { tempToken: secondSuperLogin.data?.tempToken, code: totpCode(secondSuperTotp) },
+    });
+    const secondSuperToken: string = secondSuperVerified.data?.accessToken;
+    check("el segundo superadministrador inicia sesión con MFA",
+      secondSuperLogin.data?.twoFactorRequired === true && secondSuperVerified.status === 200 && !!secondSuperToken,
+      secondSuperVerified.data);
+    const [demoteFirst, demoteSecond] = await Promise.all([
+      api("PATCH", `/api/admin/staff/${secondSuperAdminId}/role`, {
+        token: superAdminToken, body: { roleKey: "general_admin" },
+      }),
+      api("PATCH", `/api/admin/staff/${superAdminId}/role`, {
+        token: secondSuperToken, body: { roleKey: "general_admin" },
+      }),
+    ]);
+    const successfulDemotions = [demoteFirst, demoteSecond].filter(result => result.status === 200).length;
+    const activeSuperAdmins = await db.execute(sql`SELECT u.id FROM admin_user_roles ur
+      JOIN admin_roles r ON r.id = ur.role_id JOIN users u ON u.id = ur.user_id
+      WHERE r.key = 'super_admin' AND u.status = 'active'`);
+    check("dos degradaciones concurrentes nunca eliminan al último superadministrador",
+      successfulDemotions === 1 && activeSuperAdmins.rows.length === 1,
+      { first: demoteFirst.status, second: demoteSecond.status, remaining: activeSuperAdmins.rows });
+    if (Number((activeSuperAdmins.rows[0] as { id: number } | undefined)?.id) === secondSuperAdminId) {
+      ciSuperAdminToken = secondSuperToken;
+    } else {
+      ciSuperAdminToken = superAdminToken;
+    }
+
+    const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
+      FROM admin_user_roles ur JOIN admin_roles r ON r.id = ur.role_id WHERE r.key = 'super_admin'`);
+    const bootstrapAudit = await db.execute(sql`SELECT id FROM audit_log
+      WHERE action = 'bootstrap_super_admin' AND entity_id = ${superAdminId} LIMIT 1`);
+    check("el bootstrap deja un único superadministrador y un registro auditable",
+      Number((superAdminCount.rows[0] as { count: number }).count) === 1 && bootstrapAudit.rows.length === 1,
+      { count: superAdminCount.rows[0], auditRows: bootstrapAudit.rows.length });
+  } else {
+    check("el bootstrap permanece deshabilitado sin secreto de servidor",
+      (await api("POST", "/api/admin/bootstrap/super-admin", { body: {} })).status === 503);
+  }
+
+  log("\\n3a. RBAC y separación de funciones financieras");
+  check("un administrador general no puede consultar la gestión de personal",
+    (await api("GET", "/api/admin/staff", { token: admin })).status === 403);
+  check("un administrador general no puede cambiar el umbral reservado al superadministrador",
+    (await api("GET", "/api/admin/withdrawal-approval-settings", { token: admin })).status === 403);
+  const generalPermissions = await api("GET", "/api/admin/access/permissions", { token: admin });
+  check("el administrador general recibe solo sus permisos asignados",
+    generalPermissions.status === 200 &&
+    generalPermissions.data?.permissions?.includes("finance.withdrawals.review") &&
+    !generalPermissions.data?.permissions?.includes("admins.manage"),
+    generalPermissions.data);
+
+  const selfDepositResult = await db.execute(sql`INSERT INTO deposits (user_id, amount, method, from_phone, reference)
+    VALUES (${adminUserId}, 1, 'transfermovil', '5355550000', ${`SELFDEP${stamp}`}) RETURNING id`);
+  const selfDepositId = Number((selfDepositResult.rows[0] as { id: number }).id);
+  const selfDepositReview = await api("POST", `/api/deposits/${selfDepositId}/review`, {
+    token: admin, body: { action: "approved" },
+  });
+  check("un administrador no puede aprobar su propio depósito",
+    selfDepositReview.status === 403 && selfDepositReview.data?.code === "SELF_FINANCIAL_REVIEW_FORBIDDEN",
+    selfDepositReview.data);
+  await db.execute(sql`DELETE FROM deposits WHERE id = ${selfDepositId}`);
+
+  const selfWithdrawalResult = await db.execute(sql`INSERT INTO withdrawals (user_id, amount, method, to_phone, holder_name)
+    VALUES (${adminUserId}, 1, 'transfermovil', '5355550000', 'Smoke Admin') RETURNING id`);
+  const selfWithdrawalId = Number((selfWithdrawalResult.rows[0] as { id: number }).id);
+  const selfWithdrawalReview = await api("POST", `/api/withdrawals/${selfWithdrawalId}/review`, {
+    token: admin, body: { action: "completed" },
+  });
+  check("un administrador no puede aprobar su propio retiro",
+    selfWithdrawalReview.status === 403 && selfWithdrawalReview.data?.code === "SELF_FINANCIAL_REVIEW_FORBIDDEN",
+    selfWithdrawalReview.data);
+  await db.execute(sql`DELETE FROM withdrawals WHERE id = ${selfWithdrawalId}`);
+
   const adminSessions = await api("GET", "/api/auth/sessions", { token: admin });
   check("la verificación 2FA crea una sesión persistente marcada como actual",
     adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
@@ -666,6 +964,100 @@ async function main() {
     log("  · (se omite: no queda saldo retirable)");
   }
 
+  log("\n7a. Doble aprobación financiera");
+  const previousThresholdRows = await db.execute(sql`SELECT value FROM settings WHERE key = 'withdrawal_second_approval_threshold' LIMIT 1`);
+  const previousThreshold = (previousThresholdRows.rows[0] as { value: string } | undefined)?.value;
+  const financeAdminEmail = `smoke-finance-${stamp}@example.test`;
+  const financeAdminPassword = "FinanceSmoke123x";
+  const financeAdminHash = await hashPassword(financeAdminPassword);
+  const financeAdminResult = await db.execute(sql`INSERT INTO users
+    (name, username, email, phone, password_hash, role, status, email_verified_at, terms_accepted_at)
+    VALUES ('Smoke Finance Admin', ${`smoke-finance-${stamp}`}, ${financeAdminEmail}, '5355550002',
+      ${financeAdminHash}, 'admin', 'active', NOW(), NOW()) RETURNING id`);
+  const financeAdminId = Number((financeAdminResult.rows[0] as { id: number }).id);
+  await db.execute(sql`INSERT INTO admin_user_roles (user_id, role_id)
+    SELECT ${financeAdminId}, id FROM admin_roles WHERE key = 'finance_admin' ON CONFLICT DO NOTHING`);
+  const financeTotpSecret = generateTotpSecret();
+  await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
+    VALUES (${financeAdminId}, true, ${encryptTwoFactorSecret(financeTotpSecret)}, NOW())`);
+  const financeLogin = await api("POST", "/api/auth/login", {
+    body: { email: financeAdminEmail, password: financeAdminPassword },
+  });
+  const financeVerified = financeLogin.data?.tempToken
+    ? await api("POST", "/api/auth/2fa/verify", {
+        body: { tempToken: financeLogin.data.tempToken, code: totpCode(financeTotpSecret) },
+      })
+    : financeLogin;
+  const financeAdminToken: string = financeVerified.data?.accessToken;
+  check("el administrador financiero inicia sesión con MFA y obtiene su sesión",
+    financeVerified.status === 200 && !!financeAdminToken && financeAdminId !== adminUserId,
+    financeVerified.data);
+  if (!financeAdminToken) throw new Error("No se pudo autenticar al administrador financiero de prueba");
+
+  const dualApprovalUserResult = await db.execute(sql`INSERT INTO users
+    (name, username, email, phone, password_hash, role, status, email_verified_at, terms_accepted_at, balance, retained_balance)
+    VALUES ('Smoke Dual Approval User', ${`smoke-dual-${stamp}`}, ${`smoke-dual-${stamp}@example.test`},
+      '5355550003', ${await hashPassword("DualApproval123x")}, 'user', 'active', NOW(), NOW(), 0, 1)
+    RETURNING id`);
+  const dualApprovalUserId = Number((dualApprovalUserResult.rows[0] as { id: number }).id);
+  await db.execute(sql`INSERT INTO user_payment_balances (user_id, method, available_balance, retained_balance)
+    VALUES (${dualApprovalUserId}, 'transfermovil', 0, 1)`);
+  const dualWithdrawalResult = await db.execute(sql`INSERT INTO withdrawals
+    (user_id, amount, method, to_phone, holder_name, status)
+    VALUES (${dualApprovalUserId}, 1, 'transfermovil', '5355550003', 'Smoke Dual Approval', 'pending')
+    RETURNING id`);
+  const dualWithdrawalId = Number((dualWithdrawalResult.rows[0] as { id: number }).id);
+
+  try {
+    await db.execute(sql`INSERT INTO settings (key, value) VALUES ('withdrawal_second_approval_threshold', '1.00')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    const firstApproval = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: admin, body: { action: "completed", adminNotes: "Primera aprobación de prueba" },
+    });
+    check("la primera aprobación deja el retiro pendiente de un segundo administrador",
+      firstApproval.status === 202 && firstApproval.data?.approvalState === "awaiting_second_approval" &&
+      firstApproval.data?.reviewedBy === adminUserId && firstApproval.data?.secondApprovalRequired === true,
+      firstApproval.data);
+    const sameApprover = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: admin, body: { action: "completed" },
+    });
+    check("el primer aprobador no puede completar la segunda aprobación",
+      sameApprover.status === 403, sameApprover.data);
+    const genericAdminBlock = await api("POST", `/api/admin/users/${financeAdminId}/block`, { token: admin });
+    check("un administrador general no puede bloquear cuentas administrativas",
+      genericAdminBlock.status === 403, genericAdminBlock.data);
+    const genericAdminReset = await api("POST", `/api/admin/users/${financeAdminId}/reset-password`, {
+      token: admin, body: { newPassword: "ResetSmoke123x" },
+    });
+    check("un administrador general no puede restablecer contraseñas administrativas",
+      genericAdminReset.status === 403, genericAdminReset.data);
+    const secondApproval = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: financeAdminToken, body: { action: "completed", adminNotes: "Segunda aprobación de prueba" },
+    });
+    check("un administrador financiero distinto completa el retiro",
+      secondApproval.status === 200 && secondApproval.data?.reviewedBy === adminUserId &&
+      secondApproval.data?.secondApprovedBy === financeAdminId &&
+      secondApproval.data?.status === "completed",
+      secondApproval.data);
+    const dualApprovalAuditRows = await db.execute(sql`SELECT action FROM audit_log
+      WHERE entity_id = ${dualWithdrawalId}
+        AND action IN ('withdrawal_first_approval','withdrawal_second_approval_completed')`);
+    check("ambas aprobaciones financieras quedan auditadas dentro de sus transacciones",
+      dualApprovalAuditRows.rows.length === 2, dualApprovalAuditRows.rows);
+  } finally {
+    if (previousThreshold !== undefined) {
+      await db.execute(sql`UPDATE settings SET value = ${previousThreshold} WHERE key = 'withdrawal_second_approval_threshold'`);
+    } else {
+      await db.execute(sql`DELETE FROM settings WHERE key = 'withdrawal_second_approval_threshold'`);
+    }
+    if (ciSuperAdminToken) {
+      await api("POST", `/api/admin/staff/${financeAdminId}/block`, { token: ciSuperAdminToken });
+    } else {
+      await db.execute(sql`UPDATE users SET status = 'blocked', updated_at = NOW() WHERE id = ${financeAdminId}`);
+    }
+    await api("POST", `/api/admin/users/${dualApprovalUserId}/block`, { token: admin });
+  }
+
   log("\n8. Conciliación");
   const reconciliation = await api("GET", "/api/admin/reconciliation", { token: admin });
   check("informe financiero de conciliación responde y es de solo lectura", reconciliation.status === 200 && reconciliation.data?.readOnly === true && typeof reconciliation.data?.usersChecked === "number", reconciliation.data);
@@ -735,8 +1127,8 @@ async function main() {
   check("admin resta 5 y el saldo vuelve al original", subtracted.status === 200 && Math.abs(subtracted.data?.balance - balanceBefore) < 0.005, subtracted.data);
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
   check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
-  check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 400);
-  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 400);
+  check("la gestión genérica rechaza cambios de privilegios (403)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 403);
+  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 403);
   const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
   check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
   const dashboard = await api("GET", "/api/admin/dashboard", { token: admin });

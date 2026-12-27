@@ -1,11 +1,11 @@
 import { Router } from "express";
 import { db, marketsTable, oddsTable, eventsTable } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
-import { logAudit } from "../lib/audit";
+import { writeAudit } from "../lib/audit";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -55,7 +55,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/markets
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const eventId = parseId(req.body?.eventId);
     const name = cleanString(req.body?.name, 1, 100);
@@ -81,9 +81,9 @@ router.post("/", requireAdmin, async (req, res) => {
         const [row] = await tx.insert(oddsTable).values({ marketId: market.id, label: odd.label, value: odd.value.toFixed(2) }).returning();
         oddsRows.push({ ...row, value: parseFloat(row.value) });
       }
+      await writeAudit(tx, { action: "create_market", entityType: "market", entityId: market.id, performedBy: req.userId!, details: `Evento ${eventId}: ${name} (${oddsRows.length} cuotas)` });
       return { ...market, odds: oddsRows };
     });
-    await logAudit({ action: "create_market", entityType: "market", entityId: result.id, performedBy: req.userId!, details: `Evento ${eventId}: ${name} (${result.odds.length} cuotas)` });
     return res.status(201).json(result);
   } catch (err) {
     if (handleDbError(err, res)) return;
@@ -93,7 +93,7 @@ router.post("/", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/markets/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const marketId = parseId(req.params.id)!;
     const { name, isActive, isLocked } = req.body ?? {};
@@ -109,9 +109,12 @@ router.patch("/:id", requireAdmin, async (req, res) => {
       updates[key] = value;
     }
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No hay cambios que aplicar" });
-    const [market] = await db.update(marketsTable).set(updates).where(eq(marketsTable.id, marketId)).returning();
+    const market = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(marketsTable).set(updates).where(eq(marketsTable.id, marketId)).returning();
+      if (updated) await writeAudit(tx, { action: "update_market", entityType: "market", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (!market) return res.status(404).json({ error: "Mercado no encontrado" });
-    await logAudit({ action: "update_market", entityType: "market", entityId: market.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     const odds = await db.select().from(oddsTable).where(eq(oddsTable.marketId, market.id));
     return res.json(formatMarket(market, odds));
   } catch (err) {
@@ -122,7 +125,7 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/odds/:id
-router.patch("/odds/:id", requireAdmin, async (req, res) => {
+router.patch("/odds/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const oddsId = parseId(req.params.id)!;
     const { value, isActive } = req.body ?? {};
@@ -137,10 +140,15 @@ router.patch("/odds/:id", requireAdmin, async (req, res) => {
       updates.isActive = isActive;
     }
     if (Object.keys(updates).length === 1) return res.status(400).json({ error: "No hay cambios que aplicar" });
-    const [before] = await db.select().from(oddsTable).where(eq(oddsTable.id, oddsId)).limit(1);
-    if (!before) return res.status(404).json({ error: "Cuota no encontrada" });
-    const [odd] = await db.update(oddsTable).set(updates).where(eq(oddsTable.id, oddsId)).returning();
-    await logAudit({ action: "update_odds", entityType: "odd", entityId: odd.id, performedBy: req.userId!, details: `${before.label}: ${before.value} → ${odd.value}${isActive !== undefined ? `, activa=${isActive}` : ""}` });
+    const result = await db.transaction(async (tx) => {
+      const [before] = await tx.select().from(oddsTable).where(eq(oddsTable.id, oddsId)).for("update").limit(1);
+      if (!before) return null;
+      const [odd] = await tx.update(oddsTable).set(updates).where(eq(oddsTable.id, oddsId)).returning();
+      await writeAudit(tx, { action: "update_odds", entityType: "odd", entityId: odd.id, performedBy: req.userId!, details: `${before.label}: ${before.value} → ${odd.value}${isActive !== undefined ? `, activa=${isActive}` : ""}` });
+      return odd;
+    });
+    if (!result) return res.status(404).json({ error: "Cuota no encontrada" });
+    const odd = result;
     return res.json({ ...odd, value: parseFloat(odd.value) });
   } catch (err) {
     if (handleDbError(err, res)) return;

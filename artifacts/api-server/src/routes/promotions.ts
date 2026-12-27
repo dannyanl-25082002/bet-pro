@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { logAudit } from "../lib/audit";
 
 const router = Router();
@@ -51,7 +51,7 @@ router.post("/redeem", requireAuth, async (req, res) => {
   }
 });
 
-router.get("/", requireAdmin, async (req, res) => {
+router.get("/", requirePermission("promotions.manage"), async (req, res) => {
   try {
     const result = await db.execute(sql`SELECT p.*, count(r.id)::int AS redemption_count
       FROM promotions p LEFT JOIN promotion_redemptions r ON r.promotion_id = p.id
@@ -63,7 +63,7 @@ router.get("/", requireAdmin, async (req, res) => {
   }
 });
 
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("promotions.manage"), async (req, res) => {
   const code = normalizeCode(req.body?.code);
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 500) : "";
@@ -93,7 +93,7 @@ router.post("/", requireAdmin, async (req, res) => {
   }
 });
 
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("promotions.manage"), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0 || typeof req.body?.isActive !== "boolean") return res.status(400).json({ error: "Identificador o estado no válido" });
   try {

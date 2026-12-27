@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { db, sportsTable, leaguesTable, teamsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
+import { writeAudit } from "../lib/audit";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -28,7 +29,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/sports
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const name = cleanString(req.body?.name, 1, 60);
     const slug = cleanString(req.body?.slug, 1, 60);
@@ -37,7 +38,11 @@ router.post("/", requireAdmin, async (req, res) => {
     if (!name || !slug || !icon) return res.status(400).json({ error: "name, slug e icon son requeridos" });
     if (!/^[a-z0-9-]+$/.test(slug)) return res.status(400).json({ error: "El slug solo admite minúsculas, números y guiones" });
     if (typeof isActive !== "boolean") return res.status(400).json({ error: "isActive debe ser verdadero o falso" });
-    const [sport] = await db.insert(sportsTable).values({ name, slug, icon, isActive }).returning();
+    const sport = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(sportsTable).values({ name, slug, icon, isActive }).returning();
+      await writeAudit(tx, { action: "create_sport", entityType: "sport", entityId: created.id, performedBy: req.userId!, details: created.name });
+      return created;
+    });
     return res.status(201).json(sport);
   } catch (err) {
     if (handleDbError(err, res)) return;
@@ -59,7 +64,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // PATCH /api/sports/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const { name, icon, isActive } = req.body ?? {};
     const updates: Record<string, unknown> = {};
@@ -78,7 +83,11 @@ router.patch("/:id", requireAdmin, async (req, res) => {
       updates.isActive = isActive;
     }
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No hay cambios que aplicar" });
-    const [sport] = await db.update(sportsTable).set(updates).where(eq(sportsTable.id, parseId(req.params.id)!)).returning();
+    const sport = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(sportsTable).set(updates).where(eq(sportsTable.id, parseId(req.params.id)!)).returning();
+      if (updated) await writeAudit(tx, { action: "update_sport", entityType: "sport", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (!sport) return res.status(404).json({ error: "Deporte no encontrado" });
     return res.json(sport);
   } catch (err) {
@@ -89,9 +98,13 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/sports/:id
-router.delete("/:id", requireAdmin, async (req, res) => {
+router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
-    await db.delete(sportsTable).where(eq(sportsTable.id, parseId(req.params.id)!));
+    const sportId = parseId(req.params.id)!;
+    await db.transaction(async (tx) => {
+      await tx.delete(sportsTable).where(eq(sportsTable.id, sportId));
+      await writeAudit(tx, { action: "delete_sport", entityType: "sport", entityId: sportId, performedBy: req.userId!, details: "Deporte eliminado" });
+    });
     return res.json({ message: "Deporte eliminado" });
   } catch (err) {
     if (handleDbError(err, res, "delete")) return;

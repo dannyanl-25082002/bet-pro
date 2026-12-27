@@ -3,9 +3,11 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 
 async function seed() {
-  // El seed crea datos de demostración: no debe ejecutarse por accidente contra la base de producción.
-  if (process.env.NODE_ENV === "production" && process.env.ALLOW_SEED !== "1") {
-    console.error("Seed bloqueado en producción. Para crear el administrador usa: pnpm --filter @workspace/scripts run create-admin");
+  // Este seed crea datos ficticios y solo puede ejecutarse en bases explícitamente no productivas.
+  // No existe un override que permita habilitarlo en producción.
+  const seedEnvironment = process.env.NODE_ENV;
+  if (seedEnvironment !== "development" && seedEnvironment !== "test") {
+    console.error("Seed bloqueado: define NODE_ENV=development o NODE_ENV=test y usa una base de datos aislada. Para inicializar el superadministrador utiliza el bootstrap seguro.");
     process.exit(1);
   }
   console.log("Seeding database...");

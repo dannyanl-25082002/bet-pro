@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { db, leaguesTable, sportsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOptionalUrl } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
+import { writeAudit } from "../lib/audit";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -33,7 +34,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/leagues
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const name = cleanString(req.body?.name, 1, 100);
     const sportId = parseId(req.body?.sportId);
@@ -41,7 +42,11 @@ router.post("/", requireAdmin, async (req, res) => {
     const logoUrl = parseOptionalUrl(req.body?.logoUrl);
     if (!name || !sportId || !country) return res.status(400).json({ error: "name, sportId y country son requeridos" });
     if (logoUrl === null) return res.status(400).json({ error: "La URL del logo no es válida (debe empezar por http:// o https://)" });
-    const [league] = await db.insert(leaguesTable).values({ name, sportId, country, logoUrl }).returning();
+    const league = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(leaguesTable).values({ name, sportId, country, logoUrl }).returning();
+      await writeAudit(tx, { action: "create_league", entityType: "league", entityId: created.id, performedBy: req.userId!, details: created.name });
+      return created;
+    });
     const [sport] = await db.select().from(sportsTable).where(eq(sportsTable.id, sportId)).limit(1);
     return res.status(201).json({ ...league, sport });
   } catch (err) {
@@ -52,7 +57,7 @@ router.post("/", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/leagues/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const updates: Record<string, unknown> = {};
     const { name, country, logoUrl, isActive } = req.body ?? {};
@@ -76,7 +81,11 @@ router.patch("/:id", requireAdmin, async (req, res) => {
       updates.isActive = isActive;
     }
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No hay cambios que aplicar" });
-    const [league] = await db.update(leaguesTable).set(updates).where(eq(leaguesTable.id, parseId(req.params.id)!)).returning();
+    const league = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(leaguesTable).set(updates).where(eq(leaguesTable.id, parseId(req.params.id)!)).returning();
+      if (updated) await writeAudit(tx, { action: "update_league", entityType: "league", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (!league) return res.status(404).json({ error: "Liga no encontrada" });
     const [sport] = await db.select().from(sportsTable).where(eq(sportsTable.id, league.sportId)).limit(1);
     return res.json({ ...league, sport });
@@ -88,9 +97,13 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // DELETE /api/leagues/:id
-router.delete("/:id", requireAdmin, async (req, res) => {
+router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
-    await db.delete(leaguesTable).where(eq(leaguesTable.id, parseId(req.params.id)!));
+    const leagueId = parseId(req.params.id)!;
+    await db.transaction(async (tx) => {
+      await tx.delete(leaguesTable).where(eq(leaguesTable.id, leagueId));
+      await writeAudit(tx, { action: "delete_league", entityType: "league", entityId: leagueId, performedBy: req.userId!, details: "Liga eliminada" });
+    });
     return res.json({ message: "Liga eliminada" });
   } catch (err) {
     if (handleDbError(err, res, "delete")) return;
