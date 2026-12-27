@@ -625,6 +625,22 @@ async function main() {
   const finances = await api("GET", "/api/reports/finances?period=monthly", { token: admin });
   check("el reporte financiero devuelve 12 meses", finances.status === 200 && Array.isArray(finances.data) && finances.data.length === 12, finances.data);
 
+  const legacyExclusionUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const legacyExclusion = await api("PATCH", "/api/users/responsible-settings", {
+    token, body: { selfExcludedUntil: legacyExclusionUntil },
+  });
+  check("la ruta de perfil registra una autoexclusión heredada",
+    legacyExclusion.status === 200 && !!legacyExclusion.data?.selfExcludedUntil, legacyExclusion.data);
+  const unifiedControls = await api("GET", "/api/responsible-gaming", { token });
+  check("la API unificada refleja la autoexclusión heredada",
+    unifiedControls.status === 200 && !!unifiedControls.data?.selfExcludedUntil, unifiedControls.data);
+  const legacyCancel = await api("PATCH", "/api/users/responsible-settings", {
+    token, body: { selfExcludedUntil: null },
+  });
+  check("la ruta heredada tampoco permite cancelar una autoexclusión activa", legacyCancel.status === 409, legacyCancel.data);
+  const legacyAudit = await db.execute(sql`SELECT id FROM responsible_gaming_audit WHERE user_id = ${userId} AND action = 'self_exclusion_started' LIMIT 1`);
+  check("la ruta heredada registra la autoexclusión en auditoría", legacyAudit.rows.length === 1, legacyAudit.rows);
+
   log("\n9. Seguridad de la sesión");
   const unblockedList = await api("GET", "/api/bets?limit=1000000", { token });
   check("el límite de página se acota a 100", unblockedList.status === 200 && unblockedList.data?.limit === 100, unblockedList.data?.limit);
