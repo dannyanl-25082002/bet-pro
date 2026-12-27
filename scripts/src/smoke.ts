@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { encryptTwoFactorSecret, generateTotpSecret } from "../../artifacts/api-server/src/lib/auth";
 import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
@@ -10,7 +11,7 @@ import { hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit-
  * Uso (SOLO contra desarrollo o staging: liquida un evento real de la base):
  *   API_URL=http://localhost:3000 ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm --filter @workspace/scripts run smoke
  *
- * El admin debe ser una cuenta SIN 2FA. Sale con código 1 si alguna comprobación falla.
+ * El smoke activa un secreto 2FA de prueba en el admin y valida el desafío completo.
  */
 const BASE = (process.env.API_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "";
@@ -86,6 +87,31 @@ async function refreshWithCookie(cookie: string): Promise<{ status: number; data
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function base32Decode(value: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let buffer = 0;
+  const output: number[] = [];
+  for (const char of value) {
+    const index = alphabet.indexOf(char);
+    if (index < 0) throw new Error("Secreto TOTP inválido");
+    buffer = (buffer << 5) | index;
+    bits += 5;
+    if (bits >= 8) { output.push((buffer >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(output);
+}
+
+function totpCode(secret: string, timestamp = Date.now()): string {
+  const counterBuffer = Buffer.alloc(8);
+  counterBuffer.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30_000)));
+  const digest = createHmac("sha1", base32Decode(secret)).update(counterBuffer).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary = ((digest[offset] & 0x7f) << 24) | ((digest[offset + 1] & 0xff) << 16) |
+    ((digest[offset + 2] & 0xff) << 8) | (digest[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
 const cents = (value: number) => Math.round(value * 100);
 // Misma regla que el servidor: cuota total y pago redondeados a 2 decimales, mitad hacia arriba.
 const expectedPayout = (stake: number, odds: number) => Math.floor((cents(stake) * cents(odds) + 50) / 100) / 100;
@@ -301,12 +327,29 @@ async function main() {
 
   check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
 
-  log("\n3. Administrador");
-  const adminLogin = await api("POST", "/api/auth/login", { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  if (adminLogin.data?.twoFactorRequired) throw new Error("La cuenta admin tiene 2FA: usa una sin 2FA para el smoke test");
-  const admin: string = adminLogin.data?.accessToken;
-  check("login de admin", adminLogin.status === 200 && !!admin, adminLogin.data);
-  if (!admin) throw new Error("Sin sesión de admin no se puede continuar");
+  log("\n3. Administrador y autenticación 2FA");
+  const adminLookup = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${ADMIN_EMAIL}) LIMIT 1`);
+  const adminUserId = Number((adminLookup.rows[0] as { id: number } | undefined)?.id);
+  if (!adminUserId) throw new Error("No se encontró la cuenta ADMIN_EMAIL para probar 2FA");
+  const testTotpSecret = generateTotpSecret();
+  await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, last_used_counter, updated_at)
+    VALUES (${adminUserId}, true, ${encryptTwoFactorSecret(testTotpSecret)}, NULL, now())
+    ON CONFLICT (user_id) DO UPDATE SET enabled = true, secret_encrypted = EXCLUDED.secret_encrypted,
+      pending_secret_encrypted = NULL, last_used_counter = NULL, updated_at = now()`);
+  const adminChallenge = await api("POST", "/api/auth/login", { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  check("login de admin con 2FA devuelve desafío temporal y no crea access token", adminChallenge.status === 200 &&
+    adminChallenge.data?.twoFactorRequired === true && !!adminChallenge.data?.tempToken && !adminChallenge.data?.accessToken, adminChallenge.data);
+  if (!adminChallenge.data?.tempToken) throw new Error("No se obtuvo el desafío 2FA para el admin");
+  const verifiedAdmin = await api("POST", "/api/auth/2fa/verify", {
+    body: { tempToken: adminChallenge.data.tempToken, code: totpCode(testTotpSecret) },
+  });
+  const admin: string = verifiedAdmin.data?.accessToken;
+  check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
+  if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
+  const adminSessions = await api("GET", "/api/auth/sessions", { token: admin });
+  check("la verificación 2FA crea una sesión persistente marcada como actual",
+    adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
+    adminSessions.data);
 
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
