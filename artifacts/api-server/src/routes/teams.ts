@@ -5,6 +5,7 @@ import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOptionalUrl } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
+import { writeAudit } from "../lib/audit";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -44,7 +45,11 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     if (!name || !sportId || !country) return res.status(400).json({ error: "name, sportId y country son requeridos" });
     if (req.body?.leagueId !== undefined && req.body.leagueId !== null && leagueId === null) return res.status(400).json({ error: "leagueId no es válido" });
     if (logoUrl === null) return res.status(400).json({ error: "La URL del logo no es válida (debe empezar por http:// o https://)" });
-    const [team] = await db.insert(teamsTable).values({ name, sportId, leagueId, country, logoUrl }).returning();
+    const team = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(teamsTable).values({ name, sportId, leagueId, country, logoUrl }).returning();
+      await writeAudit(tx, { action: "create_team", entityType: "team", entityId: created.id, performedBy: req.userId!, details: created.name });
+      return created;
+    });
     return res.status(201).json(team);
   } catch (err) {
     if (handleDbError(err, res)) return;
@@ -78,7 +83,11 @@ router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
       updates.isActive = isActive;
     }
     if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No hay cambios que aplicar" });
-    const [team] = await db.update(teamsTable).set(updates).where(eq(teamsTable.id, parseId(req.params.id)!)).returning();
+    const team = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(teamsTable).set(updates).where(eq(teamsTable.id, parseId(req.params.id)!)).returning();
+      if (updated) await writeAudit(tx, { action: "update_team", entityType: "team", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (!team) return res.status(404).json({ error: "Equipo no encontrado" });
     return res.json(team);
   } catch (err) {
