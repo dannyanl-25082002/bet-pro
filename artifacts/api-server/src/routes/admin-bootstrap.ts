@@ -52,7 +52,7 @@ router.post("/super-admin", async (req, res) => {
 
       const passwordHash = await hashPassword(password);
       const [user] = await tx.insert(usersTable).values({
-        name, username, email, phone, passwordHash, role: "admin",
+        name, username, email, phone, passwordHash, role: "admin", termsAcceptedAt: new Date(),
       }).returning({ id: usersTable.id, email: usersTable.email });
 
       await tx.insert(adminUserRolesTable).values({ userId: user.id, roleId: role.id, assignedBy: user.id });
