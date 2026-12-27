@@ -737,7 +737,7 @@ async function main() {
   check("admin resta 5 y el saldo vuelve al original", subtracted.status === 200 && Math.abs(subtracted.data?.balance - balanceBefore) < 0.005, subtracted.data);
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
   check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
-  check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 403);
+  check("la gestión genérica rechaza cambios de privilegios (403)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 403);
   check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 403);
   const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
   check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
