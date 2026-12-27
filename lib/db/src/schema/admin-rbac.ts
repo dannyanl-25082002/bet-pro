@@ -1,11 +1,11 @@
-import { pgTable, serial, integer, text, timestamp, primaryKey, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, timestamp, boolean, primaryKey, index } from "drizzle-orm/pg-core";
 import { usersTable } from "./users";
 
 export const adminRolesTable = pgTable("admin_roles", {
   id: serial("id").primaryKey(),
   key: text("key").notNull().unique(),
   name: text("name").notNull(),
-  isSystem: text("is_system").notNull().default("true"),
+  isSystem: boolean("is_system").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
