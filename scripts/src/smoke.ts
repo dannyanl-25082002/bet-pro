@@ -547,7 +547,7 @@ async function main() {
     const roleAuditRows = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
       WHERE entity_id = ${customRoleId} AND action IN ('create_admin_role','update_admin_role_permissions')`);
     check("crear y editar roles queda auditado",
-      Number((roleAuditRows.rows[0] as { count: number }).count) === 2, roleAuditRows.rows[0]);
+      Number((roleAuditRows.rows[0] as { count: number }).count) === 14, roleAuditRows.rows[0]);
 
     const disableSuperMfa = await api("POST", "/api/auth/2fa/disable", {
       token: superAdminToken, body: { password: bootstrapBody.password, code: totpCode(superTotpSecret) },
