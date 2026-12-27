@@ -513,6 +513,24 @@ async function main() {
     check("se puede asignar un rol personalizado a un administrador",
       customStaffCreate.status === 201 && Number.isSafeInteger(customStaffId), customStaffCreate.data);
     if (Number.isSafeInteger(customStaffId)) {
+      // La revocación debe surtir efecto en la siguiente petición, incluso usando el mismo access token.
+      const grantRead = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions: ["users.read", "support.manage"] },
+      });
+      const customStaffLogin = await api("POST", "/api/auth/login", {
+        body: { email: customStaffEmail, password: "CustomStaff123!" },
+      });
+      const customStaffToken = customStaffLogin.data?.accessToken;
+      const beforeRevocation = await api("GET", "/api/admin/users", { token: customStaffToken });
+      const revokeRead = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions: ["support.manage"] },
+      });
+      const afterRevocation = await api("GET", "/api/admin/users", { token: customStaffToken });
+      check("revocar users.read bloquea inmediatamente la siguiente petición del mismo administrador",
+        grantRead.status === 200 && !!customStaffToken && beforeRevocation.status === 200 &&
+        revokeRead.status === 200 && afterRevocation.status === 403,
+        { login: customStaffLogin.status, before: beforeRevocation.status, after: afterRevocation.status });
+
       const assignmentTargets = Array.from({ length: 10 }, (_, index) =>
         index % 2 === 0 ? customRoleKey : "support_admin");
       const concurrentAssignments = await Promise.all(assignmentTargets.map(roleKey =>
@@ -547,7 +565,7 @@ async function main() {
     const roleAuditRows = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
       WHERE entity_id = ${customRoleId} AND action IN ('create_admin_role','update_admin_role_permissions')`);
     check("crear y editar roles queda auditado",
-      Number((roleAuditRows.rows[0] as { count: number }).count) === 14, roleAuditRows.rows[0]);
+      Number((roleAuditRows.rows[0] as { count: number }).count) === 16, roleAuditRows.rows[0]);
 
     const disableSuperMfa = await api("POST", "/api/auth/2fa/disable", {
       token: superAdminToken, body: { password: bootstrapBody.password, code: totpCode(superTotpSecret) },
