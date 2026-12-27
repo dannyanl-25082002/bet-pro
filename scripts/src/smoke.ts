@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { encryptTwoFactorSecret, generateTotpSecret } from "../../artifacts/api-server/src/lib/auth";
+import { encryptTwoFactorSecret, generateTotpSecret, hashPassword } from "../../artifacts/api-server/src/lib/auth";
 import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
@@ -695,6 +695,83 @@ async function main() {
     check("tras completar, lo retenido vuelve a 0", wallet?.retainedBalance === 0, wallet);
   } else {
     log("  · (se omite: no queda saldo retirable)");
+  }
+
+  log("\n7a. Doble aprobación financiera");
+  const previousThresholdRows = await db.execute(sql`SELECT value FROM settings WHERE key = 'withdrawal_second_approval_threshold' LIMIT 1`);
+  const previousThreshold = (previousThresholdRows.rows[0] as { value: string } | undefined)?.value;
+  const financeAdminEmail = `smoke-finance-${stamp}@example.test`;
+  const financeAdminPassword = "FinanceSmoke123x";
+  const financeAdminHash = await hashPassword(financeAdminPassword);
+  const financeAdminResult = await db.execute(sql`INSERT INTO users
+    (name, username, email, phone, password_hash, role, status, email_verified_at, terms_accepted_at)
+    VALUES ('Smoke Finance Admin', ${`smoke-finance-${stamp}`}, ${financeAdminEmail}, '5355550002',
+      ${financeAdminHash}, 'admin', 'active', NOW(), NOW()) RETURNING id`);
+  const financeAdminId = Number((financeAdminResult.rows[0] as { id: number }).id);
+  await db.execute(sql`INSERT INTO admin_user_roles (user_id, role_id)
+    SELECT ${financeAdminId}, id FROM admin_roles WHERE key = 'finance_admin' ON CONFLICT DO NOTHING`);
+  const financeTotpSecret = generateTotpSecret();
+  await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
+    VALUES (${financeAdminId}, true, ${encryptTwoFactorSecret(financeTotpSecret)}, NOW())`);
+  const financeLogin = await api("POST", "/api/auth/login", {
+    body: { email: financeAdminEmail, password: financeAdminPassword },
+  });
+  const financeVerified = financeLogin.data?.tempToken
+    ? await api("POST", "/api/auth/2fa/verify", {
+        body: { tempToken: financeLogin.data.tempToken, code: totpCode(financeTotpSecret) },
+      })
+    : financeLogin;
+  const financeAdminToken: string = financeVerified.data?.accessToken;
+  check("el administrador financiero inicia sesión con MFA y obtiene su sesión",
+    financeVerified.status === 200 && !!financeAdminToken && financeAdminId !== adminUserId,
+    financeVerified.data);
+  if (!financeAdminToken) throw new Error("No se pudo autenticar al administrador financiero de prueba");
+
+  const dualApprovalUserResult = await db.execute(sql`INSERT INTO users
+    (name, username, email, phone, password_hash, role, status, email_verified_at, terms_accepted_at, balance, retained_balance)
+    VALUES ('Smoke Dual Approval User', ${`smoke-dual-${stamp}`}, ${`smoke-dual-${stamp}@example.test`},
+      '5355550003', ${await hashPassword("DualApproval123x")}, 'user', 'active', NOW(), NOW(), 0, 1)
+    RETURNING id`);
+  const dualApprovalUserId = Number((dualApprovalUserResult.rows[0] as { id: number }).id);
+  await db.execute(sql`INSERT INTO user_payment_balances (user_id, method, available_balance, retained_balance)
+    VALUES (${dualApprovalUserId}, 'transfermovil', 0, 1)`);
+  const dualWithdrawalResult = await db.execute(sql`INSERT INTO withdrawals
+    (user_id, amount, method, to_phone, holder_name, status)
+    VALUES (${dualApprovalUserId}, 1, 'transfermovil', '5355550003', 'Smoke Dual Approval', 'pending')
+    RETURNING id`);
+  const dualWithdrawalId = Number((dualWithdrawalResult.rows[0] as { id: number }).id);
+
+  try {
+    await db.execute(sql`INSERT INTO settings (key, value) VALUES ('withdrawal_second_approval_threshold', '1.00')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    const firstApproval = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: admin, body: { action: "completed", adminNotes: "Primera aprobación de prueba" },
+    });
+    check("la primera aprobación deja el retiro pendiente de un segundo administrador",
+      firstApproval.status === 202 && firstApproval.data?.approvalState === "awaiting_second_approval" &&
+      firstApproval.data?.reviewedBy === adminUserId && firstApproval.data?.secondApprovalRequired === true,
+      firstApproval.data);
+    const sameApprover = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: admin, body: { action: "completed" },
+    });
+    check("el primer aprobador no puede completar la segunda aprobación",
+      sameApprover.status === 403, sameApprover.data);
+    const secondApproval = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
+      token: financeAdminToken, body: { action: "completed", adminNotes: "Segunda aprobación de prueba" },
+    });
+    check("un administrador financiero distinto completa el retiro",
+      secondApproval.status === 200 && secondApproval.data?.reviewedBy === adminUserId &&
+      secondApproval.data?.secondApprovedBy === financeAdminId &&
+      secondApproval.data?.status === "completed",
+      secondApproval.data);
+  } finally {
+    if (previousThreshold !== undefined) {
+      await db.execute(sql`UPDATE settings SET value = ${previousThreshold} WHERE key = 'withdrawal_second_approval_threshold'`);
+    } else {
+      await db.execute(sql`DELETE FROM settings WHERE key = 'withdrawal_second_approval_threshold'`);
+    }
+    await api("POST", `/api/admin/users/${financeAdminId}/block`, { token: admin });
+    await api("POST", `/api/admin/users/${dualApprovalUserId}/block`, { token: admin });
   }
 
   log("\n8. Conciliación");
