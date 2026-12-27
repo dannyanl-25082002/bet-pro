@@ -97,7 +97,7 @@ export default function AdminSports() {
             </Button>
             <Button variant="outline" onClick={() => { provider.refetch(); refetch(); }}>Actualizar estado</Button>
           </div>
-          <p className="text-xs text-muted-foreground">La sincronización automática se ejecuta cada 2 horas y limita las consultas de cuotas para respetar el plan gratuito. El proveedor puede no ofrecer cuotas para todos los partidos. Los eventos finalizados o cancelados quedan suspendidos para revisión y liquidación administrativa; nunca se liquidan apuestas automáticamente.</p>
+          <p className="text-xs text-muted-foreground">La sincronización automática se ejecuta cada 3 horas y limita las consultas de cuotas para respetar el plan gratuito. El proveedor puede no ofrecer cuotas para todos los partidos. Los eventos finalizados o cancelados quedan suspendidos para revisión y liquidación administrativa; nunca se liquidan apuestas automáticamente.</p>
         </section>
 
         <section className="space-y-3">
