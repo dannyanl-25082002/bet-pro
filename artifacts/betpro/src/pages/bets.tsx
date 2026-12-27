@@ -91,9 +91,9 @@ export default function BetsPage() {
                     <p className="font-bold text-primary">{Number(bet.totalOdds).toFixed(2)}x</p>
                   </div>
                   <div className="text-right">
-                    {bet.status === "won" ? (
+                    {bet.status === "won" || bet.status === "cashed_out" ? (
                       <>
-                        <p className="text-sm text-muted-foreground">Ganado</p>
+                        <p className="text-sm text-muted-foreground">{bet.status === "cashed_out" ? "Cash Out" : "Ganado"}</p>
                         <p className="font-bold text-primary">${Number(bet.actualWin).toFixed(2)}</p>
                       </>
                     ) : (
