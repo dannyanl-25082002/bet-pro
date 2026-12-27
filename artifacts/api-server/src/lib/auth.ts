@@ -10,9 +10,13 @@ const JWT_REFRESH_SECRET = resolveSecret("JWT_REFRESH_SECRET", process.env.JWT_R
 const ACCESS_EXPIRES = "15m";
 const REFRESH_EXPIRES = "7d";
 const TWO_FACTOR_EXPIRES = "5m";
-const ENCRYPTION_KEY = crypto.createHash("sha256")
+// Clave dedicada para TOTP. La clave legacy se conserva solo para descifrar secretos ya almacenados.
+const LEGACY_ENCRYPTION_KEY = crypto.createHash("sha256")
   .update(resolveSecret("SESSION_SECRET", process.env.SESSION_SECRET || process.env.JWT_SECRET, "betpro-dev-only-two-factor-key", NODE_ENV))
   .digest();
+const ENCRYPTION_KEY = process.env.MFA_ENCRYPTION_KEY
+  ? crypto.createHash("sha256").update(resolveSecret("MFA_ENCRYPTION_KEY", process.env.MFA_ENCRYPTION_KEY, "", NODE_ENV)).digest()
+  : LEGACY_ENCRYPTION_KEY;
 
 export function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 12);
@@ -66,9 +70,18 @@ export function decryptTwoFactorSecret(value: string): string {
   const iv = raw.subarray(0, 12);
   const tag = raw.subarray(12, 28);
   const encrypted = raw.subarray(28);
-  const decipher = crypto.createDecipheriv("aes-256-gcm", ENCRYPTION_KEY, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  const decryptWith = (key: Buffer) => {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  };
+  try {
+    return decryptWith(ENCRYPTION_KEY);
+  } catch (primaryError) {
+    if (ENCRYPTION_KEY.equals(LEGACY_ENCRYPTION_KEY)) throw primaryError;
+    // Lectura compatible durante la rotación; los secretos nuevos se cifran con la clave dedicada.
+    return decryptWith(LEGACY_ENCRYPTION_KEY);
+  }
 }
 
 export function generateTotpSecret(): string {
