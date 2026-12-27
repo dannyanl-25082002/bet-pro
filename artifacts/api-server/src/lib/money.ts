@@ -21,3 +21,12 @@ export function payoutFor(stake: number | string, totalOdds: number | string): n
   const cents = (toCents(stake) * toCents(totalOdds) + 50n) / 100n; // mitad hacia arriba
   return Number(cents) / 100;
 }
+
+/** Aplica una mejora promocional al pago bruto, redondeando una sola vez a centavos. */
+export function applyOddsBoost(payout: number | string, boostPercent: number | string): number {
+  const baseCents = toCents(payout);
+  const boostBasisPoints = BigInt(Math.round(Number(boostPercent) * 100));
+  if (boostBasisPoints < 0n) throw new RangeError("La mejora promocional no puede ser negativa");
+  const boostedCents = (baseCents * (10_000n + boostBasisPoints) + 5_000n) / 10_000n;
+  return Number(boostedCents) / 100;
+}
