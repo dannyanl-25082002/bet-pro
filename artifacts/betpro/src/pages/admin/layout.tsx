@@ -20,6 +20,7 @@ const NAV = [
   { label: "Soporte", href: "/admin/support", icon: Headset },
   { label: "Seguridad", href: "/admin/security", icon: LockKeyhole },
   { label: "Verificar edad", href: "/admin/age-verification", icon: ShieldCheck },
+  { label: "Juego responsable", href: "/admin/responsible-gaming", icon: Shield },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
