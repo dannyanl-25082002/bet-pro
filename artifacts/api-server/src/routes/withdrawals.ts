@@ -215,31 +215,38 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
       return res.status(403).json({ error: "La segunda aprobación debe realizarla un administrador diferente" });
     }
 
-    if (needsSecondApproval) {
-      const secondApproverPermission = await db.select({ id: adminPermissionsTable.id })
-        .from(adminUserRolesTable)
-        .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
-        .innerJoin(adminRolePermissionsTable, eq(adminRolePermissionsTable.roleId, adminRolesTable.id))
-        .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
-        .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminPermissionsTable.key, "finance.withdrawals.second_approve")))
-        .limit(1);
-      if (secondApproverPermission.length === 0) {
-        return res.status(403).json({ error: "No tienes permiso para la segunda aprobación de retiros", code: "SECOND_APPROVAL_PERMISSION_REQUIRED" });
-      }
-    }
-
     const reviewResult = await db.transaction(async (tx) => {
       const [locked] = await tx.select().from(withdrawalsTable)
         .where(eq(withdrawalsTable.id, w.id)).for("update").limit(1);
       if (!locked || locked.status !== "pending") return null;
-      if (needsSecondApproval && (!locked.reviewedBy || locked.reviewedBy === req.userId)) return null;
+      const lockedNeedsSecondApproval = requiresSecondWithdrawalApproval({
+        action,
+        persistedRequirement: locked.secondApprovalRequired,
+        firstApproverId: locked.reviewedBy,
+        amount: Number(locked.amount),
+        threshold,
+      });
+      // If the approval policy or first approval changed after the initial read, do not
+      // let a stale request complete the withdrawal. The administrator must retry.
+      if (lockedNeedsSecondApproval !== needsSecondApproval) return null;
+      if (lockedNeedsSecondApproval && (!locked.reviewedBy || locked.reviewedBy === req.userId)) return null;
+      if (lockedNeedsSecondApproval) {
+        const secondApproverPermission = await tx.select({ id: adminPermissionsTable.id })
+          .from(adminUserRolesTable)
+          .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+          .innerJoin(adminRolePermissionsTable, eq(adminRolePermissionsTable.roleId, adminRolesTable.id))
+          .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
+          .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminPermissionsTable.key, "finance.withdrawals.second_approve")))
+          .limit(1);
+        if (secondApproverPermission.length === 0) throw new Error("SECOND_APPROVAL_PERMISSION_REQUIRED");
+      }
       const [updatedWithdrawal] = await tx.update(withdrawalsTable)
         .set({
           status: action,
           adminNotes: typeof adminNotes === "string" ? adminNotes : null,
           reviewedAt: new Date(),
-          reviewedBy: needsSecondApproval ? locked.reviewedBy : req.userId!,
-          secondApprovedBy: needsSecondApproval ? req.userId! : null,
+          reviewedBy: lockedNeedsSecondApproval ? locked.reviewedBy : req.userId!,
+          secondApprovedBy: lockedNeedsSecondApproval ? req.userId! : null,
         })
         .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending")))
         .returning();
@@ -277,6 +284,9 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
     });
     return res.json(await enrichWithdrawal(reviewResult));
   } catch (err) {
+    if (err instanceof Error && err.message === "SECOND_APPROVAL_PERMISSION_REQUIRED") {
+      return res.status(403).json({ error: "No tienes permiso para la segunda aprobación de retiros", code: "SECOND_APPROVAL_PERMISSION_REQUIRED" });
+    }
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
   }
