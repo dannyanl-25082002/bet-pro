@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, withdrawalsTable, usersTable, userPaymentBalancesTable, transactionsTable } from "@workspace/db";
 import { and, eq, desc, sql } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { parseWithdrawalInput } from "../lib/withdrawal-validation";
 import { createNotification } from "../lib/notifications";
 import { logAudit } from "../lib/audit";
@@ -172,7 +172,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 });
 
 // POST /api/withdrawals/:id/review
-router.post("/:id/review", requireAdmin, async (req, res) => {
+router.post("/:id/review", requirePermission("finance.withdrawals.review"), async (req, res) => {
   try {
     const { action, adminNotes } = req.body;
     if (!["completed", "rejected"].includes(action)) return res.status(400).json({ error: "Acción inválida" });
