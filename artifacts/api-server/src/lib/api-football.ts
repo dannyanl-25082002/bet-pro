@@ -187,7 +187,7 @@ async function syncOdds(fixtureId: number, eventId: number, isLive: boolean) {
   const prices = winnerPrices(payload);
   if (prices.length === 0) return;
   let [market] = await db.select().from(marketsTable)
-    .where(and(eq(marketsTable.eventId, eventId), eq(marketsTable.type, "winner"))).limit(1);
+    .where(and(eq(marketsTable.eventId, eventId), eq(marketsTable.type, "winner"), eq(marketsTable.name, "Resultado del partido (API-Football)"))).limit(1);
   if (!market) {
     [market] = await db.insert(marketsTable).values({
       eventId, type: "winner", name: "Resultado del partido (API-Football)", isActive: true, isLocked: false,
