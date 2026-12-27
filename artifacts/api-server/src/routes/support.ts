@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, supportTicketsTable, supportMessagesTable, usersTable } from "@workspace/db";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
+import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { createNotification } from "../lib/notifications";
 import { validateIdParam, parseId, cleanString } from "../lib/input";
 
@@ -78,7 +78,7 @@ router.post("/tickets/:id/messages", requireAuth, async (req, res) => {
   }
 });
 
-router.get("/admin/tickets", requireAdmin, async (req, res) => {
+router.get("/admin/tickets", requirePermission("support.manage"), async (req, res) => {
   try {
     const status = req.query.status as string | undefined;
     if (status && !TICKET_STATUSES.includes(status)) return res.status(400).json({ error: "Estado no válido" });
@@ -92,7 +92,7 @@ router.get("/admin/tickets", requireAdmin, async (req, res) => {
   }
 });
 
-router.patch("/admin/tickets/:id", requireAdmin, async (req, res) => {
+router.patch("/admin/tickets/:id", requirePermission("support.manage"), async (req, res) => {
   try {
     const id = Number(req.params.id);
     const { status, priority, assignedTo } = req.body ?? {};
