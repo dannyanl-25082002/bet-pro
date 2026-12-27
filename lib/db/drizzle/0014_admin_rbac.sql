@@ -43,6 +43,7 @@ INSERT INTO admin_permissions (key, description) VALUES
  ('finance.deposits.review', 'Revisar solicitudes de depósito'),
  ('finance.withdrawals.review', 'Revisar solicitudes de retiro'),
  ('finance.withdrawals.second_approve', 'Emitir segunda aprobación de retiros'),
+ ('finance.balance.adjust', 'Ajustar manualmente el saldo de usuarios con motivo y auditoría'),
  ('reports.view', 'Consultar estadísticas e informes'),
  ('promotions.manage', 'Gestionar promociones'),
  ('support.manage', 'Gestionar solicitudes de soporte'),
@@ -68,14 +69,14 @@ ON CONFLICT DO NOTHING;
 INSERT INTO admin_role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM admin_roles r JOIN admin_permissions p ON p.key IN
  ('dashboard.view','users.read','users.manage','events.manage','bets.read','bets.settle',
-  'finance.deposits.review','finance.withdrawals.review','reports.view','promotions.manage',
+  'finance.deposits.review','finance.withdrawals.review','finance.balance.adjust','reports.view','promotions.manage',
   'support.manage','audit.view','responsible_gaming.manage','security.manage')
 WHERE r.key = 'general_admin'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO admin_role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM admin_roles r JOIN admin_permissions p ON p.key IN
- ('dashboard.view','finance.deposits.review','finance.withdrawals.review','finance.withdrawals.second_approve','reports.view','audit.view')
+ ('dashboard.view','finance.deposits.review','finance.withdrawals.review','finance.withdrawals.second_approve','finance.balance.adjust','reports.view','audit.view')
 WHERE r.key = 'finance_admin'
 ON CONFLICT DO NOTHING;
 
