@@ -116,7 +116,7 @@ router.get("/users", requireAdmin, async (req, res) => {
 router.post("/users", requireAdmin, async (req, res) => {
   try {
     const role = req.body?.role ?? "user";
-    if (role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    if (role !== "user") return res.status(403).json({ error: "La creación de administradores requiere el flujo exclusivo de superadministrador" });
     const parsed = parseRegistration({ ...req.body, acceptTerms: true });
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { name, username, email, phone, password } = parsed.value;
@@ -166,7 +166,7 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
     const { name, phone, role, status } = req.body ?? {};
-    if (role !== undefined && role !== "user" && role !== "admin") return res.status(400).json({ error: "Rol no válido" });
+    if (role !== undefined) return res.status(403).json({ error: "Los privilegios administrativos no se modifican desde la gestión genérica de usuarios" });
     if (status !== undefined && status !== "active" && status !== "blocked") return res.status(400).json({ error: "Estado no válido" });
     if (name !== undefined && (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 80)) return res.status(400).json({ error: "El nombre debe tener entre 2 y 80 caracteres" });
     if (phone !== undefined && (typeof phone !== "string" || !/^[+\d][\d\s-]{5,19}$/.test(phone.trim()))) return res.status(400).json({ error: "El teléfono no es válido" });
@@ -183,7 +183,6 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (name !== undefined) updates.name = name.trim();
     if (phone !== undefined) updates.phone = phone.trim();
-    if (role !== undefined) updates.role = role;
     if (status !== undefined) updates.status = status;
     const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
     if (status === "blocked") await revokeAllSessions(userId, "account_blocked");
