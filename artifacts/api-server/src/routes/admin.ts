@@ -93,7 +93,7 @@ router.get("/users", requirePermission("users.read"), async (req, res) => {
   try {
     const { search, status } = req.query;
     const { page, limit, offset } = parsePaging(req.query);
-    const filters: SQL[] = [];
+    const filters: SQL[] = [eq(usersTable.role, "user")];
     if (typeof search === "string" && search.trim()) {
       const pattern = `%${escapeLike(search.trim())}%`;
       filters.push(or(ilike(usersTable.name, pattern), ilike(usersTable.email, pattern), ilike(usersTable.username, pattern))!);
@@ -140,6 +140,7 @@ router.get("/users/:id", requirePermission("users.read"), async (req, res) => {
     const userId = parseInt(req.params.id as string);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (user.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
 
     const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
 
@@ -173,7 +174,8 @@ router.patch("/users/:id", requirePermission("users.manage"), async (req, res) =
 
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    // Un admin no puede quitarse el rol ni bloquearse a sí mismo, ni dejar la plataforma sin administradores activos.
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
+    // La gestión genérica se limita a usuarios finales.
     const losesAdmin = target.role === "admin" && ((role !== undefined && role !== "admin") || status === "blocked");
     if (losesAdmin) {
       if (userId === req.userId) return res.status(400).json({ error: "No puedes quitarte el rol de admin ni bloquear tu propia cuenta" });
@@ -202,8 +204,9 @@ router.delete("/users/:id", requirePermission("users.manage"), async (req, res) 
     if (userId === req.userId) return res.status(400).json({ error: "No puedes eliminar tu propia cuenta" });
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
 
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
     // Un usuario con historial (apuestas, dinero, soporte o auditoría) no se borra: se bloquea. Así no se pierde el rastro contable.
     const history = await db.execute(sql`SELECT
       (SELECT count(*) FROM bets WHERE user_id = ${userId}) +
@@ -251,6 +254,7 @@ router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), a
     if (userId === req.userId) return res.status(403).json({ error: "No puedes ajustar tu propio saldo", code: "SELF_BALANCE_ADJUSTMENT_FORBIDDEN" });
     const [targetUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!targetUser) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (targetUser.role === "admin") return res.status(403).json({ error: "No se pueden ajustar saldos de cuentas administrativas desde la gestión de usuarios" });
     await getPaymentBalances(userId);
     const signedAmount = (type === "add" ? adjustmentAmount : -adjustmentAmount).toFixed(2);
     const operationKey = `admin-adjustment:${req.userId}:${idempotencyKey}`;
@@ -334,7 +338,7 @@ router.post("/users/:id/block", requirePermission("users.manage"), async (req, r
     if (userId === req.userId) return res.status(400).json({ error: "No puedes bloquear tu propia cuenta" });
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
     await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
     await revokeAllSessions(userId, "account_blocked");
     await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
@@ -349,6 +353,10 @@ router.post("/users/:id/block", requirePermission("users.manage"), async (req, r
 router.post("/users/:id/unblock", requirePermission("users.manage"), async (req, res) => {
   try {
     const userId = parseInt(req.params.id as string);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const [target] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se desbloquean desde el módulo de superadministrador" });
     await db.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId));
     await logAudit({ action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
     return res.json({ message: "Usuario desbloqueado correctamente" });
@@ -366,6 +374,9 @@ router.post("/users/:id/reset-password", requirePermission("users.manage"), asyn
     if (passwordError) return res.status(400).json({ error: passwordError });
     const userId = parseInt(req.params.id as string);
     if (!Number.isInteger(userId)) return res.status(400).json({ error: "ID de usuario no válido" });
+    const [target] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (target.role === "admin") return res.status(403).json({ error: "Las contraseñas administrativas solo se gestionan desde el módulo de superadministrador" });
     const passwordHash = await hashPassword(newPassword);
     // Se cierran las sesiones abiertas de esa cuenta.
     const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
