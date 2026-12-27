@@ -25,7 +25,7 @@ Los informes administrativos y el dashboard incluyen los pagos de Cash Out al ca
 - El administrador puede pausar o reactivar una campaña desde el panel de promociones.
 - Los usuarios ven las campañas activas y pueden introducir el código en el boleto antes de apostar.
 - La validación, reserva del uso y asociación con la apuesta se realizan dentro de la misma transacción que registra la apuesta.
-- La promoción incrementa potential_win, no el saldo ni el importe apostado. El pago final utiliza la ganancia potencial guardada.
+- La promoción incrementa potential_win, no el saldo ni el importe apostado. Al liquidar una apuesta ganadora, el backend recupera el porcentaje de la redención asociada a esa apuesta y aplica la mejora al pago base con redondeo exacto a centavos. El mismo importe se acredita en cartera, historial y registro financiero; la liquidación no depende de que la campaña siga activa ni de cambios posteriores en su configuración.
 - El porcentaje está limitado a 100%; los límites de ganancia de la plataforma siguen aplicándose después de la mejora.
 
 No se implementan bonos de efectivo, créditos retirables, rollover ni conversión de puntos. La promoción de esta fase es exclusivamente una mejora de ganancia potencial aplicada a una apuesta elegible.
