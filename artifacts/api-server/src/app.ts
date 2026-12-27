@@ -32,7 +32,9 @@ app.use(
   }),
 );
 app.use((req, res, next) => {
-  if (req.id) res.setHeader("X-Request-Id", req.id);
+  if (typeof req.id === "string" || typeof req.id === "number") {
+    res.setHeader("X-Request-Id", String(req.id));
+  }
   const startedAt = process.hrtime.bigint();
   res.once("finish", () => {
     const routePath = typeof req.route?.path === "string"
