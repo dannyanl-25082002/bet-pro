@@ -25,8 +25,7 @@ async function eligibleBet(userId: number, betId: number) {
     .where(eq(betSelectionsTable.betId, bet.id));
   const selections = allSelections.filter(selection => selection.status === "pending");
   if (selections.length === 0 || allSelections.some(selection => selection.status === "lost")) return null;
-  const originalOdds = allSelections.map(selection => Number(selection.oddsValue));
-  const settledWinningOdds = allSelections.filter(selection => selection.status === "won").map(selection => Number(selection.oddsValue));
+  const voidedOriginalOdds = allSelections.filter(selection => selection.status === "cancelled").map(selection => Number(selection.oddsValue));
   const odds: number[] = [];
   for (const selection of selections) {
     const [odd] = await db.select().from(oddsTable).where(and(eq(oddsTable.id, selection.oddsId), eq(oddsTable.isActive, true))).limit(1);
@@ -36,7 +35,7 @@ async function eligibleBet(userId: number, betId: number) {
     if (event.status === "upcoming" && event.startTime.getTime() <= Date.now()) return null;
     odds.push(Number(odd.value));
   }
-  const offer = calculateCashoutOffer(Number(bet.potentialWin), originalOdds, settledWinningOdds, odds, CASHOUT_MARGIN_BPS);
+  const offer = calculateCashoutOffer(Number(bet.potentialWin), odds, voidedOriginalOdds, CASHOUT_MARGIN_BPS);
   return offer > 0 ? { bet, offer, odds } : null;
 }
 
@@ -98,8 +97,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
         .where(eq(betSelectionsTable.betId, betId));
       const selections = allSelections.filter(selection => selection.status === "pending");
       if (!selections.length || allSelections.some(selection => selection.status === "lost")) throw new Error("CASHOUT_BET_NOT_PENDING");
-      const originalOdds = allSelections.map(selection => Number(selection.oddsValue));
-      const settledWinningOdds = allSelections.filter(selection => selection.status === "won").map(selection => Number(selection.oddsValue));
+      const voidedOriginalOdds = allSelections.filter(selection => selection.status === "cancelled").map(selection => Number(selection.oddsValue));
       const currentOdds: number[] = [];
       for (const selection of selections) {
         const [odd] = await tx.select().from(oddsTable).where(and(eq(oddsTable.id, selection.oddsId), eq(oddsTable.isActive, true))).limit(1);
@@ -109,7 +107,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
           || (event.status === "upcoming" && event.startTime.getTime() <= Date.now())) throw new Error("CASHOUT_MARKET_CLOSED");
         currentOdds.push(Number(odd.value));
       }
-      const recalculated = calculateCashoutOffer(Number(bet.potentialWin), originalOdds, settledWinningOdds, currentOdds, CASHOUT_MARGIN_BPS);
+      const recalculated = calculateCashoutOffer(Number(bet.potentialWin), currentOdds, voidedOriginalOdds, CASHOUT_MARGIN_BPS);
       const quoted = Number(quote.offered_amount);
       if (Math.abs(recalculated - quoted) > 0.01) throw new Error("CASHOUT_QUOTE_CHANGED");
       const [claimed] = await tx.update(betsTable).set({
