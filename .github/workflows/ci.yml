@@ -22,6 +22,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verificación estática (imports, nombres sin declarar y rutas)
         run: node tools/check-static.cjs
+      - name: Verificación de cabeceras CSP y configuración frontend
+        run: node tools/check-security-headers.cjs
       - name: Tipos (TypeScript)
         run: pnpm run typecheck
       - name: Tests unitarios de la API
