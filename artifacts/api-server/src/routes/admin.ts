@@ -293,6 +293,10 @@ router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), a
           amount: signedAmount,
           metadata: { direction: type, reason, method, performedBy: req.userId },
         });
+        await tx.insert(auditLogTable).values({
+          action: "adjust_balance", entityType: "user", entityId: userId,
+          performedBy: req.userId!, details: `${type} ${amount}: ${reason}`,
+        });
         return false;
       });
     } catch (error) {
@@ -304,7 +308,6 @@ router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), a
     }
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-    if (!replayed) await logAudit({ action: "adjust_balance", entityType: "user", entityId: userId, performedBy: req.userId!, details: `${type} $${amount}: ${reason}` });
     if (!replayed) await createNotification({ userId, type: "system", title: "Saldo ajustado", message: `Tu saldo fue ajustado por el administrador. Razón: ${reason}`, email: true });
 
     const { totalDeposited, totalWithdrawn, totalWon, totalLost } = await getTransactionTotals(userId);
