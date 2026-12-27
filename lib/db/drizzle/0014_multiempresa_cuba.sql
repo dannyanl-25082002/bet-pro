@@ -1,6 +1,7 @@
 CREATE TYPE "organization_status" AS ENUM ('active','suspended');
 CREATE TYPE "organization_member_role" AS ENUM ('owner','admin','manager','finance','support','agent','member');
 CREATE TYPE "organization_member_status" AS ENUM ('invited','active','suspended');
+CREATE TYPE "jurisdiction_review_status" AS ENUM ('unverified','under_review','approved','rejected');
 
 CREATE TABLE "organizations" (
  "id" serial PRIMARY KEY,
@@ -47,6 +48,7 @@ CREATE TABLE "organization_branches" (
  "organization_id" integer NOT NULL REFERENCES "organizations"("id") ON DELETE CASCADE,
  "name" text NOT NULL,
  "code" text NOT NULL,
+ "country_code" text NOT NULL DEFAULT 'CU',
  "currency" text NOT NULL DEFAULT 'CUP',
  "timezone" text NOT NULL DEFAULT 'America/Havana',
  "locale" text NOT NULL DEFAULT 'es-CU',
@@ -54,7 +56,9 @@ CREATE TABLE "organization_branches" (
  "created_at" timestamp NOT NULL DEFAULT now(),
  "updated_at" timestamp NOT NULL DEFAULT now(),
  CONSTRAINT "organization_branches_org_code_unique" UNIQUE ("organization_id","code"),
- CONSTRAINT "organization_branches_status_check" CHECK ("status" IN ('active','closed'))
+ CONSTRAINT "organization_branches_status_check" CHECK ("status" IN ('active','closed')),
+ CONSTRAINT "organization_branches_country_check" CHECK ("country_code" = 'CU'),
+ CONSTRAINT "organization_branches_currency_check" CHECK ("currency" = 'CUP')
 );
 CREATE INDEX "organization_branches_org_idx" ON "organization_branches" ("organization_id","status");
 
@@ -68,3 +72,20 @@ WHERE o.slug='betpro-cuba' ON CONFLICT ("organization_id","user_id") DO NOTHING;
 INSERT INTO "organization_branches" ("organization_id","name","code")
 SELECT id,'Sede principal','MAIN' FROM "organizations" WHERE slug='betpro-cuba'
 ON CONFLICT ("organization_id","code") DO NOTHING;
+
+CREATE TABLE "organization_jurisdictions" (
+ "id" serial PRIMARY KEY,
+ "organization_id" integer NOT NULL REFERENCES "organizations"("id") ON DELETE CASCADE,
+ "country_code" text NOT NULL DEFAULT 'CU', "currency" text NOT NULL DEFAULT 'CUP',
+ "timezone" text NOT NULL DEFAULT 'America/Havana',
+ "review_status" "jurisdiction_review_status" NOT NULL DEFAULT 'unverified',
+ "license_reference" text, "reviewed_at" timestamp, "reviewed_by" integer REFERENCES "users"("id"),
+ "launch_enabled" boolean NOT NULL DEFAULT false, "demo_only" boolean NOT NULL DEFAULT true,
+ "created_at" timestamp NOT NULL DEFAULT now(), "updated_at" timestamp NOT NULL DEFAULT now(),
+ CONSTRAINT "organization_jurisdictions_cuba_only" CHECK ("country_code" = 'CU'),
+ CONSTRAINT "organization_jurisdictions_currency_cup_only" CHECK ("currency" = 'CUP'),
+ CONSTRAINT "organization_jurisdictions_demo_only" CHECK ("launch_enabled" = false AND "demo_only" = true),
+ CONSTRAINT "organization_jurisdictions_org_country_unique" UNIQUE ("organization_id","country_code")
+);
+CREATE INDEX "organization_jurisdictions_org_idx" ON "organization_jurisdictions" ("organization_id");
+INSERT INTO "organization_jurisdictions" ("organization_id") SELECT id FROM "organizations" WHERE slug='betpro-cuba' ON CONFLICT ("organization_id","country_code") DO NOTHING;
