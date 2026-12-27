@@ -18,5 +18,19 @@ La operación prevista se limita a Cuba, con CUP, America/Havana y es-CU. No se 
 ## Seguridad de inicialización
 El primer superadministrador debe crearse mediante un procedimiento de bootstrap seguro, de un solo uso, sin credenciales predefinidas ni contraseñas almacenadas en el repositorio. La gestión de administradores no debe depender del endpoint genérico de usuarios ni permitir autoasignación de privilegios.
 
-## Estado de esta PR
-Esta corrección elimina el diseño multiempresa y su migración no aplicada. No declara terminada la implementación de RBAC ni la separación de aprobaciones financieras: esas partes deben implementarse y probarse antes de cerrar la fase. No aplicar migraciones ni desplegar esta rama hasta que el CI y la revisión de seguridad estén verdes.
+## Implementación incorporada en esta rama
+- Esquema RBAC: roles, permisos, asignaciones usuario-rol y relaciones rol-permiso.
+- Roles de sistema: superadministrador, administrador general, financiero, eventos y soporte.
+- Permisos explícitos para usuarios, eventos, apuestas, finanzas, reportes, promociones, soporte, auditoría, configuración, seguridad y juego responsable.
+- Middleware requirePermission consulta los permisos en PostgreSQL en cada solicitud.
+- Endpoints administrativos de usuarios, finanzas, eventos, deportes, mercados, liquidaciones, reportes y promociones ya aplican permisos de dominio.
+- Bootstrap de un solo uso para crear el primer superadministrador mediante el secreto de servidor SUPERADMIN_BOOTSTRAP_TOKEN (mínimo 32 caracteres), con bloqueo transaccional para evitar inicializaciones concurrentes.
+- Los administradores existentes se asignan al rol general_admin al aplicar la migración; no se convierten automáticamente en superadministradores.
+
+## Pendiente para cerrar la fase
+- Interfaz y endpoints completos para que el superadministrador gestione administradores y asignaciones de roles.
+- Segunda aprobación de retiros por un administrador distinto, con umbral configurable.
+- Pruebas automatizadas específicas de RBAC, bootstrap concurrente, escalada de privilegios y aprobaciones financieras.
+- Revisar el resultado completo del CI y corregir cualquier fallo.
+
+La migración 0014_admin_rbac es nueva y todavía no debe aplicarse a ninguna base de datos operativa. No se insertan usuarios, apuestas, saldos, depósitos, retiros ni actividad de demostración. No desplegar ni integrar esta rama hasta superar CI y revisión de seguridad.
