@@ -2,6 +2,7 @@ services:
   - type: web
     name: betpro-api
     runtime: node
+    plan: free # Solo entorno de pruebas; el servicio puede suspenderse por inactividad.
     region: oregon
     rootDir: .
     # NODE_ENV=production hace que pnpm omita las devDependencies (esbuild, tipos), necesarias para compilar:
@@ -19,9 +20,9 @@ services:
       - key: REQUIRE_ADMIN_2FA
         value: "true"
       - key: REQUIRE_AGE_VERIFICATION
-        value: true
+        value: "true"
       - key: RUN_MIGRATIONS
-        value: true
+        value: "true"
       - key: SHUTDOWN_TIMEOUT_MS
         value: 10000
       - key: NODE_VERSION
