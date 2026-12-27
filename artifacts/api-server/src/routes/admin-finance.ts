@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { db } from "@workspace/db";
+import { db, settingsTable } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requireAdmin, requireSuperAdmin } from "../middlewares/auth.middleware";
 
 const router = Router();
 
@@ -73,6 +73,38 @@ router.get("/reconciliation", requireAdmin, async (req, res) => {
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+
+/** El umbral es global y solo el superadministrador puede modificarlo. Cero desactiva la segunda aprobación automática. */
+router.get("/withdrawal-approval-settings", requireSuperAdmin, async (req, res) => {
+  try {
+    const [setting] = await db.select({ value: settingsTable.value }).from(settingsTable)
+      .where(sql`key = 'withdrawal_second_approval_threshold'`).limit(1);
+    const value = setting ? Number(setting.value) : Number(process.env.WITHDRAWAL_SECOND_APPROVAL_THRESHOLD ?? 0);
+    return res.json({ secondApprovalThreshold: Number.isFinite(value) && value > 0 ? value : 0, currency: "CUP" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo consultar el umbral de segunda aprobación" });
+  }
+});
+
+router.put("/withdrawal-approval-settings", requireSuperAdmin, async (req, res) => {
+  try {
+    const threshold = Number(req.body?.secondApprovalThreshold);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1000000000) {
+      return res.status(400).json({ error: "El umbral debe ser un importe CUP válido, igual o mayor que cero" });
+    }
+    const key = "withdrawal_second_approval_threshold";
+    const value = threshold.toFixed(2);
+    const [existing] = await db.select({ key: settingsTable.key }).from(settingsTable).where(sql`key = ${key}`).limit(1);
+    if (existing) await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(sql`key = ${key}`);
+    else await db.insert(settingsTable).values({ key, value });
+    return res.json({ secondApprovalThreshold: threshold, currency: "CUP" });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo actualizar el umbral de segunda aprobación" });
   }
 });
 
