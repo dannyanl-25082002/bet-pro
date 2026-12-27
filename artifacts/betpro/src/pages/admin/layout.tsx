@@ -30,14 +30,26 @@ const NAV = [
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [permissions, setPermissions] = useState<string[] | null>(null);
+  const [permissionError, setPermissionError] = useState<"unauthorized" | "forbidden" | "network" | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setPermissions(null);
+    setPermissionError(null);
     customFetch<{ permissions: string[] }>("/api/admin/access/permissions")
-      .then(result => { if (active) setPermissions(result.permissions); })
-      .catch(() => { if (active) setPermissions([]); });
+      .then(result => {
+        if (!Array.isArray(result.permissions)) throw new Error("INVALID_PERMISSIONS_RESPONSE");
+        if (active) setPermissions(result.permissions);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const failure = error as { status?: number; response?: { status?: number }; statusCode?: number };
+        const status = failure?.status ?? failure?.statusCode ?? failure?.response?.status;
+        setPermissionError(status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "network");
+      });
     return () => { active = false; };
-  }, []);
+  }, [reloadKey]);
 
   const visibleNav = permissions === null
     ? NAV.filter(item => item.href === "/admin/security")
@@ -81,6 +93,38 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               </Link>
             ))}
           </div>
+          {permissions === null && !permissionError && (
+            <div className="mb-4 rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground" role="status">
+              Cargando permisos administrativos…
+            </div>
+          )}
+          {permissionError && (
+            <div className="mb-4 rounded-lg border border-destructive/40 bg-destructive/5 p-4" role="alert">
+              <p className="font-semibold text-sm">
+                {permissionError === "unauthorized" ? "La sesión administrativa ha caducado." :
+                  permissionError === "forbidden" ? "Esta cuenta no tiene acceso al panel administrativo." :
+                    "No se pudieron cargar los permisos administrativos."}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {permissionError === "unauthorized" ? "Inicia sesión de nuevo y completa la verificación de dos factores si se solicita." :
+                  permissionError === "forbidden" ? "Comprueba que la cuenta tenga un rol administrativo activo." :
+                    "El panel no ocultará silenciosamente sus secciones. Comprueba la conexión y vuelve a intentarlo."}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button type="button" onClick={() => setReloadKey(value => value + 1)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+                  Reintentar
+                </button>
+                {permissionError === "unauthorized" && (
+                  <Link href="/login"><span className="cursor-pointer rounded-md border border-border px-3 py-2 text-sm">Ir al inicio de sesión</span></Link>
+                )}
+              </div>
+            </div>
+          )}
+          {permissions !== null && permissions.length === 0 && (
+            <div className="mb-4 rounded-lg border border-border p-3 text-sm text-muted-foreground" role="status">
+              La cuenta está autenticada, pero no tiene permisos administrativos asignados.
+            </div>
+          )}
           {children}
         </main>
       </div>
