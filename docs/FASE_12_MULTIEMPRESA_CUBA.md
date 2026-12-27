@@ -14,6 +14,10 @@
 - Esta migración no convierte todavía las tablas de apuestas, carteras, depósitos, retiros y liquidaciones a tenant_id. Por tanto, no se debe afirmar aislamiento transaccional multiempresa completo ni permitir que múltiples operadores procesen dinero real.
 - Antes de operar varias empresas independientemente, cada consulta y escritura transaccional deberá incorporar tenant_id y controles de aislamiento en base de datos, APIs, tareas y reportes.
 
+## Depósitos y retiros
+- Se conservan sin cambios los flujos existentes: el usuario crea una solicitud y el personal administrativo la revisa y aprueba o rechaza.
+- No se integran pasarelas de pago ni procesamiento automático de depósitos o retiros.
+
 ## Migración
 - 0014_multiempresa_cuba.sql.
 - Aplicación pendiente de CI y revisión; no desplegar ni aplicar en producción.
