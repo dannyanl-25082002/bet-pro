@@ -1,0 +1,11 @@
+.git
+.github
+**/node_modules
+**/dist
+**/.turbo
+**/.cache
+**/.env
+**/.env.*
+!.env.example
+coverage
+artifacts/**/.vite

@@ -1,45 +1,66 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { beginDraining } from "./lib/runtime-state";
 import { runMigrations } from "./lib/migrate";
 import { pool } from "@workspace/db";
 
 const rawPort = process.env["PORT"];
-
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
-}
+if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
 
 const port = Number(rawPort);
-
-if (Number.isNaN(port) || port <= 0) {
+if (!Number.isInteger(port) || port <= 0 || port > 65_535) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+const configuredShutdownTimeout = Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 10_000);
+const shutdownTimeoutMs = Number.isInteger(configuredShutdownTimeout)
+  && configuredShutdownTimeout >= 1_000
+  && configuredShutdownTimeout <= 120_000
+  ? configuredShutdownTimeout
+  : 10_000;
 
 async function main() {
   // Las migraciones se aplican antes de escuchar: el servidor nunca atiende con un esquema desactualizado.
   if (process.env.RUN_MIGRATIONS !== "false") await runMigrations();
 
-  const server = app.listen(port, (err) => {
-    if (err) {
-      logger.error({ err }, "Error listening on port");
-      process.exit(1);
-    }
-    logger.info({ port }, "Server listening");
+  const server = app.listen(port, () => {
+    logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
   });
 
-  // Render envía SIGTERM al desplegar: se deja de aceptar peticiones y se cierran las conexiones a la base.
+  let shuttingDown = false;
   const shutdown = (signal: string) => {
-    logger.info({ signal }, "Apagando servidor");
-    const forceExit = setTimeout(() => process.exit(1), 10_000);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    beginDraining();
+    logger.info({ signal, timeoutMs: shutdownTimeoutMs }, "Graceful shutdown started");
+
+    const forceExit = setTimeout(() => {
+      logger.error({ signal, timeoutMs: shutdownTimeoutMs }, "Graceful shutdown timed out");
+      process.exit(1);
+    }, shutdownTimeoutMs);
     forceExit.unref();
-    server.close(() => {
-      pool.end().finally(() => process.exit(0));
+
+    server.close((error) => {
+      if (error) {
+        logger.error({ err: error }, "HTTP server close failed");
+        process.exitCode = 1;
+      }
+      pool.end()
+        .catch((err) => {
+          logger.error({ err }, "Database pool close failed");
+          process.exitCode = 1;
+        })
+        .finally(() => {
+          clearTimeout(forceExit);
+          logger.info({ signal }, "Graceful shutdown completed");
+        });
     });
+    // Node 22: no mantener conexiones keep-alive inactivas durante el drenaje.
+    server.closeIdleConnections();
   };
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
-  process.on("SIGINT", () => shutdown("SIGINT"));
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 process.on("unhandledRejection", (reason) => {
