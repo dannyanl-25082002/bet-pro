@@ -1,4 +1,4 @@
-CREATE TABLE responsible_gaming_controls (
+ALTER TABLE users ADD COLUMN IF NOT EXISTS age_verified_at timestamptz;\n\nCREATE TABLE responsible_gaming_controls (
   user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   daily_loss_limit numeric(18,2) CHECK (daily_loss_limit IS NULL OR daily_loss_limit > 0),
   weekly_loss_limit numeric(18,2) CHECK (weekly_loss_limit IS NULL OR weekly_loss_limit > 0),
