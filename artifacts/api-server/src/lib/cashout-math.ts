@@ -16,5 +16,5 @@ export function calculateCashoutOffer(
   // El payout original contiene todas las cuotas. Las selecciones ganadas conservan su cuota,
   // las anuladas aportan factor 1 y solo se actualizan las cuotas de las selecciones pendientes.
   const raw = (potentialWin * wonCombined * currentCombined / originalCombined) * (1 - marginBps / 10_000);
-  return Math.min(potentialWin, Math.max(0, Math.round((raw + Number.EPSILON) * 100) / 100));
+  return Math.max(0, Math.round((raw + Number.EPSILON) * 100) / 100);
 }
