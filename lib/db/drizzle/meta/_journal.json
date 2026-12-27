@@ -120,6 +120,13 @@
       "when": 1798319200000,
       "tag": "0016_admin_mfa_break_glass",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798398000000,
+      "tag": "0017_api_football_provider",
+      "breakpoints": true
     }
   ]
 }
