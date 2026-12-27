@@ -37,9 +37,9 @@ services:
       - key: SESSION_SECRET
         generateValue: true
       - key: SUPERADMIN_BOOTSTRAP_TOKEN
-        sync: false
+        generateValue: true
       - key: MFA_ENCRYPTION_KEY
-        sync: false
+        generateValue: true
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
@@ -49,16 +49,8 @@ services:
         value: 1
       # URL pública del frontend, usada en los enlaces de recuperación de contraseña. Defínela en el panel de Render.
       - key: APP_URL
-        sync: false
-      # Envío de emails con Resend (https://resend.com). Defínelas en el panel de Render.
-      - key: RESEND_API_KEY
-        sync: false
-      - key: MAIL_FROM
-        sync: false
-      # Orígenes (separados por comas) que pueden llamar a la API directamente desde un navegador.
-      # Si el frontend usa el rewrite /api/*, no hace falta.
-      - key: CORS_ORIGINS
-        sync: false
+        value: https://betpro-frontend-p3dv.onrender.com
+      # CORS_ORIGINS no es necesario: el frontend usa el rewrite /api/* del mismo origen.
 
   - type: web
     name: betpro-frontend
