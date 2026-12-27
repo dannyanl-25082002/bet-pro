@@ -93,4 +93,16 @@ router.post("/", requireAdmin, async (req, res) => {
   }
 });
 
+router.patch("/:id", requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0 || typeof req.body?.isActive !== "boolean") return res.status(400).json({ error: "Identificador o estado no válido" });
+  try {
+    const result = await db.execute(sql`UPDATE promotions SET is_active = ${req.body.isActive}
+      WHERE id = ${id} RETURNING id, code, title, is_active AS "isActive", starts_at AS "startsAt", ends_at AS "endsAt"`);
+    if (!result.rows.length) return res.status(404).json({ error: "Promoción no encontrada" });
+    await logAudit({ action: "update_promotion", entityType: "promotion", entityId: id, performedBy: req.userId!, details: JSON.stringify({ isActive: req.body.isActive }) });
+    return res.json(result.rows[0]);
+  } catch (err) { req.log.error(err); return res.status(500).json({ error: "No se pudo actualizar la promoción" }); }
+});
+
 export default router;
