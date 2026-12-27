@@ -181,6 +181,7 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
     if (!Number.isSafeInteger(withdrawalId) || withdrawalId <= 0) return res.status(400).json({ error: "ID de retiro no válido" });
     const [w] = await db.select().from(withdrawalsTable).where(eq(withdrawalsTable.id, withdrawalId)).limit(1);
     if (!w) return res.status(404).json({ error: "Retiro no encontrado" });
+    if (w.userId === req.userId) return res.status(403).json({ error: "No puedes revisar tu propia solicitud financiera", code: "SELF_FINANCIAL_REVIEW_FORBIDDEN" });
     if (w.status !== "pending") return res.status(409).json({ error: "Retiro ya fue procesado" });
 
     const [thresholdSetting] = await db.select({ value: settingsTable.value }).from(settingsTable)
