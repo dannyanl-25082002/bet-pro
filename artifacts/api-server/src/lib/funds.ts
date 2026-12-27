@@ -6,7 +6,8 @@ import { writeAudit } from "./audit";
 
 export type PaymentMethod = "transfermovil" | "enzona" | "saldo_movil" | "crypto";
 
-export const PAYMENT_METHODS: PaymentMethod[] = ["transfermovil", "enzona", "saldo_movil", "crypto"];
+// Métodos permitidos para nuevas operaciones. El enum conserva crypto solo para historial legado.
+export const PAYMENT_METHODS: PaymentMethod[] = ["transfermovil", "enzona", "saldo_movil"];
 
 type FundingAllocation = { method: PaymentMethod; amount: number };
 
