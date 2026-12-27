@@ -84,7 +84,7 @@ function safeProviderError(value: unknown): string {
   const summary = entries.slice(0, 4).map(([key, detail]) => {
     const safeKey = String(key).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "provider";
     const safeValue = String(detail ?? "unknown")
-      .replace(/(?:api[-_ ]?key|authorization|token|secret)\s*[:=]\s*[^,;\s]+/gi, "$1=[redacted]")
+      .replace(/(?:api[-_ ]?key|authorization|token|secret)\s*[:=]\s*[^,;\s]+/gi, "[redacted]")
       .replace(/[\r\n\t]+/g, " ")
       .slice(0, 140);
     return `${safeKey}:${safeValue}`;
