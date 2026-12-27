@@ -3,7 +3,7 @@ import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, w
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
 import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
-import { logAudit } from "../lib/audit";
+import { logAudit, writeAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { parsePaging, escapeLike } from "../lib/paging";
 import { parseRegistration, validatePassword } from "../lib/auth-validation";
@@ -133,8 +133,11 @@ router.post("/users", requirePermission("users.manage"), async (req, res) => {
       .where(or(sql`lower(${usersTable.email}) = ${email}`, sql`lower(${usersTable.username}) = ${username.toLowerCase()}`)).limit(1);
     if (duplicate.length > 0) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
     const passwordHash = await hashPassword(password);
-    const [user] = await db.insert(usersTable).values({ name, username, email, phone, passwordHash, role, emailVerifiedAt: new Date() }).returning();
-    await logAudit({ action: "create_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: `Usuario creado: ${email} (${role})` });
+    const user = await db.transaction(async (tx) => {
+      const [created] = await tx.insert(usersTable).values({ name, username, email, phone, passwordHash, role, emailVerifiedAt: new Date() }).returning();
+      await writeAudit(tx, { action: "create_user", entityType: "user", entityId: created.id, performedBy: req.userId!, details: `Usuario creado: ${email} (${role})` });
+      return created;
+    });
     return res.status(201).json(formatUser(user));
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(409).json({ error: "El email o el nombre de usuario ya están registrados" });
@@ -189,9 +192,13 @@ router.patch("/users/:id", requirePermission("users.manage"), async (req, res) =
     if (name !== undefined) updates.name = name.trim();
     if (phone !== undefined) updates.phone = phone.trim();
     if (status !== undefined) updates.status = status;
-    const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+    const user = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "update_user", entityType: "user", entityId: updated.id, performedBy: req.userId!, details: JSON.stringify(updates) });
+      return updated;
+    });
     if (status === "blocked") await revokeAllSessions(userId, "account_blocked");
-    await logAudit({ action: "update_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     return res.json(formatUser(user));
   } catch (err) {
     req.log.error(err);
@@ -227,8 +234,8 @@ router.delete("/users/:id", requirePermission("users.manage"), async (req, res) 
       await tx.execute(sql`DELETE FROM user_payment_balances WHERE user_id = ${userId}`);
       await tx.execute(sql`DELETE FROM user_two_factor WHERE user_id = ${userId}`);
       await tx.execute(sql`DELETE FROM users WHERE id = ${userId}`);
+      await writeAudit(tx, { action: "delete_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: `Usuario eliminado: ${target.email}` });
     });
-    await logAudit({ action: "delete_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: `Usuario eliminado: ${target.email}` });
     return res.json({ message: "Usuario eliminado" });
   } catch (err) {
     req.log.error(err);
@@ -343,9 +350,12 @@ router.post("/users/:id/block", requirePermission("users.manage"), async (req, r
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
     if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
-    await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
+    });
     await revokeAllSessions(userId, "account_blocked");
-    await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
     return res.json({ message: "Usuario bloqueado correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -361,8 +371,11 @@ router.post("/users/:id/unblock", requirePermission("users.manage"), async (req,
     const [target] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
     if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se desbloquean desde el módulo de superadministrador" });
-    await db.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId));
-    await logAudit({ action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ status: "active", updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "unblock_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario desbloqueado" });
+    });
     return res.json({ message: "Usuario desbloqueado correctamente" });
   } catch (err) {
     req.log.error(err);
@@ -383,10 +396,12 @@ router.post("/users/:id/reset-password", requirePermission("users.manage"), asyn
     if (target.role === "admin") return res.status(403).json({ error: "Las contraseñas administrativas solo se gestionan desde el módulo de superadministrador" });
     const passwordHash = await hashPassword(newPassword);
     // Se cierran las sesiones abiertas de esa cuenta.
-    const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
-    if (!updated) return res.status(404).json({ error: "Usuario no encontrado" });
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
+      if (!updated) throw new Error("USER_NOT_FOUND");
+      await writeAudit(tx, { action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
+    });
     await revokeAllSessions(userId, "admin_password_reset");
-    await logAudit({ action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
     return res.json({ message: "Contraseña restablecida correctamente" });
   } catch (err) {
     req.log.error(err);
