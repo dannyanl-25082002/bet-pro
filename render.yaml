@@ -8,10 +8,14 @@ services:
     # por eso se instala con --prod=false.
     buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/api-server run build
     startCommand: node artifacts/api-server/dist/index.mjs
-    healthCheckPath: /api/healthz
+    healthCheckPath: /api/readyz
     envVars:
       - key: NODE_ENV
         value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: SHUTDOWN_TIMEOUT_MS
+        value: 10000
       - key: NODE_VERSION
         value: 22
       - key: PORT

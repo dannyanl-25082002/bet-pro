@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { recordHttpRequest } from "./lib/http-metrics";
 import { API_CONTENT_SECURITY_POLICY, parseAllowedOrigins } from "./lib/security";
 
 const app: Express = express();
@@ -25,13 +26,27 @@ app.use(
         };
       },
       res(res) {
-        return {
-          statusCode: res.statusCode,
-        };
+        return { statusCode: res.statusCode };
       },
     },
   }),
 );
+app.use((req, res, next) => {
+  if (typeof req.id === "string" || typeof req.id === "number") {
+    res.setHeader("X-Request-Id", String(req.id));
+  }
+  const startedAt = process.hrtime.bigint();
+  res.once("finish", () => {
+    const routePath = typeof req.route?.path === "string"
+      ? `${req.baseUrl}${req.route.path}`
+      : "unmatched";
+    if (routePath !== "/api/metrics" && routePath !== "/api/healthz" && routePath !== "/api/readyz") {
+      const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+      recordHttpRequest(req.method, routePath, res.statusCode, durationMs);
+    }
+  });
+  next();
+});
 app.disable("x-powered-by");
 app.use((_req, res, next) => {
   res.setHeader("Content-Security-Policy", API_CONTENT_SECURITY_POLICY);
