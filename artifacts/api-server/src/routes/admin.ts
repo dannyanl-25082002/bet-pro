@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable } from "@workspace/db";
+import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, withdrawalsTable, betsTable, betSelectionsTable, auditLogTable, settingsTable, transactionsTable, adminUserRolesTable, adminRolePermissionsTable, adminPermissionsTable } from "@workspace/db";
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
-import { requirePermission } from "../middlewares/auth.middleware";
+import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
 import { logAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
@@ -15,6 +15,22 @@ import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
 router.param("id", validateIdParam);
+
+// Permisos efectivos del administrador autenticado para filtrar la navegación del panel.
+// La seguridad real sigue en cada endpoint protegido por requirePermission.
+router.get("/access/permissions", requireAdmin, async (req, res) => {
+  try {
+    const rows = await db.select({ key: adminPermissionsTable.key })
+      .from(adminUserRolesTable)
+      .innerJoin(adminRolePermissionsTable, eq(adminUserRolesTable.roleId, adminRolePermissionsTable.roleId))
+      .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
+      .where(eq(adminUserRolesTable.userId, req.userId!));
+    return res.json({ permissions: [...new Set(rows.map(row => row.key))] });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron consultar los permisos administrativos" });
+  }
+});
 
 function formatUser(u: typeof usersTable.$inferSelect) {
   return { id: u.id, name: u.name, username: u.username, email: u.email, phone: u.phone, role: u.role, status: u.status, balance: parseFloat(u.balance), retainedBalance: parseFloat(u.retainedBalance), emailVerified: Boolean(u.emailVerifiedAt), createdAt: u.createdAt };
