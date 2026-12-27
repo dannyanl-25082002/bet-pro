@@ -36,7 +36,7 @@ export default function CashoutAction({ betId, onDone }: { betId: number; onDone
       onDone();
     } catch (error: any) {
       toast({ title: "Cash Out rechazado", description: error?.data?.error || "La oferta expiró o la apuesta cambió.", variant: "destructive" });
-      setQuote(null);
+      if (error?.status === 409) { setQuote(null); setIdempotencyKey(null); }
     } finally { setBusy(false); }
   };
 
