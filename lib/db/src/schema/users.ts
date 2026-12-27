@@ -25,6 +25,8 @@ export const usersTable = pgTable("users", {
   resetTokenExpiry: timestamp("reset_token_expiry"),
   tokensValidAfter: timestamp("tokens_valid_after"),
   termsAcceptedAt: timestamp("terms_accepted_at"),
+  // Marca administrativa de revisión de edad; la aceptación de términos no equivale a KYC.
+  ageVerifiedAt: timestamp("age_verified_at"),
   emailVerifiedAt: timestamp("email_verified_at"),
   emailVerifyToken: text("email_verify_token"),
   emailVerifyExpiry: timestamp("email_verify_expiry"),
