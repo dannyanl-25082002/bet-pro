@@ -178,12 +178,8 @@ function winnerPrices(payload: ProviderOdd[]): Array<{ label: string; value: str
   return ["Local", "Empate", "Visitante"].map(label => mapped.find(item => item.label === label)).filter((item): item is { label: string; value: string } => Boolean(item));
 }
 
-async function syncOdds(fixtureId: number, eventId: number, isLive: boolean) {
+async function syncOdds(fixtureId: number, eventId: number) {
   const payload = await apiGet<ProviderOdd>(`/odds?fixture=${fixtureId}`);
-  if (isLive) {
-    await db.update(marketsTable).set({ isLocked: true }).where(and(eq(marketsTable.eventId, eventId), eq(marketsTable.type, "winner")));
-    return;
-  }
   const prices = winnerPrices(payload);
   if (prices.length === 0) return;
   let [market] = await db.select().from(marketsTable)
@@ -242,10 +238,15 @@ export async function syncFootballProvider() {
       const result = await upsertFixture(sport.id, fixture);
       if (result) imported.push({ fixtureId: fixture.fixture.id, eventId: result.event.id, status: result.status });
     }
-    const oddsTargets = imported.filter(item => item.status === "upcoming" || item.status === "live").slice(0, ODDS_FIXTURES_PER_SYNC);
+    // No se reutilizan cuotas prepartido durante eventos en vivo: se bloquean sus mercados.
+    for (const item of imported.filter(item => item.status === "live")) {
+      await db.update(marketsTable).set({ isLocked: true })
+        .where(and(eq(marketsTable.eventId, item.eventId), eq(marketsTable.type, "winner")));
+    }
+    const oddsTargets = imported.filter(item => item.status === "upcoming").slice(0, ODDS_FIXTURES_PER_SYNC);
     let oddsFailures = 0;
     for (const item of oddsTargets) {
-      try { await syncOdds(item.fixtureId, item.eventId, item.status === "live"); }
+      try { await syncOdds(item.fixtureId, item.eventId); }
       catch (error) {
         if (error instanceof Error && error.message === "API_FOOTBALL_DAILY_BUDGET_REACHED") throw error;
         oddsFailures += 1;
