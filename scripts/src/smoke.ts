@@ -117,6 +117,17 @@ const cents = (value: number) => Math.round(value * 100);
 const expectedPayout = (stake: number, odds: number) => Math.floor((cents(stake) * cents(odds) + 50) / 100) / 100;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
+// Conserva la configuración 2FA del administrador de pruebas para restaurarla incluso si falla el smoke.
+let adminTwoFactorSnapshot: {
+  userId: number;
+  existed: boolean;
+  enabled?: boolean;
+  secretEncrypted?: string | null;
+  pendingSecretEncrypted?: string | null;
+  lastUsedCounter?: number | null;
+  updatedAt?: Date | null;
+} | null = null;
+
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) throw new Error("Define ADMIN_EMAIL y ADMIN_PASSWORD (cuenta admin sin 2FA)");
   const stamp = Date.now();
@@ -331,6 +342,22 @@ async function main() {
   const adminLookup = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${ADMIN_EMAIL}) LIMIT 1`);
   const adminUserId = Number((adminLookup.rows[0] as { id: number } | undefined)?.id);
   if (!adminUserId) throw new Error("No se encontró la cuenta ADMIN_EMAIL para probar 2FA");
+  const previousTwoFactor = await db.execute(sql`SELECT enabled, secret_encrypted, pending_secret_encrypted,
+      last_used_counter, updated_at
+    FROM user_two_factor WHERE user_id = ${adminUserId} LIMIT 1`);
+  const previousRecord = previousTwoFactor.rows[0] as {
+    enabled: boolean; secret_encrypted: string | null; pending_secret_encrypted: string | null;
+    last_used_counter: number | null; updated_at: Date | null;
+  } | undefined;
+  adminTwoFactorSnapshot = previousRecord
+    ? {
+        userId: adminUserId, existed: true, enabled: previousRecord.enabled,
+        secretEncrypted: previousRecord.secret_encrypted,
+        pendingSecretEncrypted: previousRecord.pending_secret_encrypted,
+        lastUsedCounter: previousRecord.last_used_counter, updatedAt: previousRecord.updated_at,
+      }
+    : { userId: adminUserId, existed: false };
+
   const testTotpSecret = generateTotpSecret();
   await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, last_used_counter, updated_at)
     VALUES (${adminUserId}, true, ${encryptTwoFactorSecret(testTotpSecret)}, NULL, now())
@@ -614,4 +641,26 @@ main()
     failures++;
     console.error(`\nError inesperado: ${err instanceof Error ? err.message : err}`);
   })
-  .finally(() => process.exit(failures === 0 ? 0 : 1));
+  .finally(async () => {
+    if (adminTwoFactorSnapshot) {
+      try {
+        const snapshot = adminTwoFactorSnapshot;
+        if (snapshot.existed) {
+          await db.execute(sql`UPDATE user_two_factor SET
+            enabled = ${snapshot.enabled},
+            secret_encrypted = ${snapshot.secretEncrypted},
+            pending_secret_encrypted = ${snapshot.pendingSecretEncrypted},
+            last_used_counter = ${snapshot.lastUsedCounter},
+            updated_at = ${snapshot.updatedAt}
+            WHERE user_id = ${snapshot.userId}`);
+        } else {
+          await db.execute(sql`DELETE FROM user_two_factor WHERE user_id = ${snapshot.userId}`);
+        }
+        log("Configuración 2FA previa del administrador restaurada.");
+      } catch (restoreError) {
+        failures++;
+        console.error("No se pudo restaurar la configuración 2FA del administrador:", restoreError);
+      }
+    }
+    process.exit(failures === 0 ? 0 : 1);
+  });
