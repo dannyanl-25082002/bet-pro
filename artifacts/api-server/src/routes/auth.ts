@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { Request, Response } from "express";
 import crypto from "node:crypto";
-import { db, usersTable, userTwoFactorTable, authSessionsTable } from "@workspace/db";
+import { db, usersTable, userTwoFactorTable, authSessionsTable, authSessionAuditTable, adminUserRolesTable, adminRolesTable } from "@workspace/db";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { hashPassword, comparePassword, signAccessToken, verifyRefreshToken, signTwoFactorToken, verifyTwoFactorToken, encryptTwoFactorSecret, decryptTwoFactorSecret, generateTotpSecret, generateRecoveryCode, verifyTotp, getTotpCounter, createOtpAuthUrl } from "../lib/auth";
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
@@ -426,15 +426,35 @@ router.post("/2fa/verify-setup", requireAdmin, async (req, res) => {
     if (counter === null) return res.status(400).json({ error: "Código inválido o expirado" });
     const recoveryCodes = Array.from({ length: 8 }, generateRecoveryCode);
     const recoveryHashes = await Promise.all(recoveryCodes.map(code => hashPassword(code)));
-    await db.update(userTwoFactorTable).set({
-      enabled: true,
-      secretEncrypted: record.pendingSecretEncrypted,
-      pendingSecretEncrypted: null,
-      recoveryCodesHash: JSON.stringify(recoveryHashes),
-      lastUsedCounter: counter,
-      updatedAt: new Date(),
-    }).where(eq(userTwoFactorTable.id, record.id));
-    return res.json({ enabled: true, recoveryCodes });
+    // Activar MFA y revocar las sesiones anteriores en una sola transacción.
+    // createSession bloquea la misma fila de usuario, evitando que un login antiguo sobreviva al cambio.
+    await db.transaction(async (tx) => {
+      await tx.select({ id: usersTable.id }).from(usersTable)
+        .where(eq(usersTable.id, req.userId!)).for("update");
+      await tx.update(userTwoFactorTable).set({
+        enabled: true,
+        secretEncrypted: record.pendingSecretEncrypted,
+        pendingSecretEncrypted: null,
+        recoveryCodesHash: JSON.stringify(recoveryHashes),
+        lastUsedCounter: counter,
+        updatedAt: new Date(),
+      }).where(eq(userTwoFactorTable.id, record.id));
+      const activeSessions = await tx.select({ id: authSessionsTable.id }).from(authSessionsTable)
+        .where(and(eq(authSessionsTable.userId, req.userId!), isNull(authSessionsTable.revokedAt), gt(authSessionsTable.expiresAt, new Date())))
+        .for("update");
+      if (activeSessions.length > 0) {
+        const now = new Date();
+        await tx.update(authSessionsTable).set({ revokedAt: now, revocationReason: "two_factor_enabled" })
+          .where(and(eq(authSessionsTable.userId, req.userId!), isNull(authSessionsTable.revokedAt)));
+        await tx.insert(authSessionAuditTable).values(activeSessions.map(session => ({
+          userId: req.userId!,
+          sessionId: session.id,
+          action: "revoked_all" as const,
+          metadata: { reason: "two_factor_enabled" },
+        })));
+      }
+    });
+    return res.json({ enabled: true, recoveryCodes, reauthenticate: true });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "No se pudo activar la doble verificación" });
@@ -479,6 +499,14 @@ router.post("/2fa/verify", async (req, res) => {
 // POST /api/auth/2fa/disable
 router.post("/2fa/disable", requireAdmin, async (req, res) => {
   try {
+    const superAdminRole = await db.select({ userId: adminUserRolesTable.userId })
+      .from(adminUserRolesTable)
+      .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+      .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminRolesTable.key, "super_admin")))
+      .limit(1);
+    if (superAdminRole.length > 0) {
+      return res.status(403).json({ error: "La verificación en dos pasos es obligatoria y no puede desactivarse para el superadministrador", code: "SUPER_ADMIN_MFA_REQUIRED" });
+    }
     const { password, code } = req.body;
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
     const [record] = await db.select().from(userTwoFactorTable).where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
