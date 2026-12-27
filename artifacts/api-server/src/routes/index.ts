@@ -21,11 +21,13 @@ import adminFinanceRouter from "./admin-finance";
 import cashoutRouter from "./cashout";
 import promotionsRouter from "./promotions";
 import adminBootstrapRouter from "./admin-bootstrap";
+import adminStaffRouter from "./admin-staff";
 
 const router: IRouter = Router();
 router.use(healthRouter);
 router.use("/auth", authRouter);
 router.use("/admin/bootstrap", adminBootstrapRouter);
+router.use("/admin/staff", adminStaffRouter);
 router.use("/users", usersRouter);
 router.use("/responsible-gaming", responsibleGamingRouter);
 router.use("/wallet", walletRouter);
