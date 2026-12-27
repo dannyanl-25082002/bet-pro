@@ -4,7 +4,7 @@
 
 - POST /api/bets/:id/cashout/quote crea una cotización vinculada al usuario y a la apuesta, válida durante 15 segundos.
 - POST /api/bets/:id/cashout acepta la cotización una sola vez. La clave Idempotency-Key es obligatoria.
-- La cotización se calcula con la ganancia potencial almacenada, las cuotas originales de todas las selecciones, las cuotas originales de selecciones ya ganadas y las cuotas actuales de las pendientes. Las selecciones anuladas aportan factor neutro. Esto evita sobrevalorar combinadas parcialmente liquidadas. Se aplica un margen configurable mediante CASHOUT_MARGIN_BPS (por defecto 800 puntos básicos; máximo 3000).
+- La cotización se calcula con la ganancia potencial almacenada, las cuotas actuales de las selecciones pendientes y neutraliza las cuotas originales de selecciones anuladas. Las selecciones ya ganadas permanecen incorporadas en la ganancia potencial almacenada. Esto evita sobrevalorar combinadas parcialmente liquidadas. Se aplica un margen configurable mediante CASHOUT_MARGIN_BPS (por defecto 800 puntos básicos; máximo 3000).
 - Las solicitudes de cotización están limitadas por cuenta a 20 por minuto mediante el limitador compartido PostgreSQL; el bloqueo devuelve HTTP 429 y Retry-After.
 - La aceptación comprueba la huella y el tipo de la clave de idempotencia; una clave asociada a otra operación o payload no se puede reutilizar.
 - La ejecución vuelve a comprobar cuotas, mercados, eventos y saldo dentro de una transacción PostgreSQL. Marca la apuesta como cashed_out, cierra sus selecciones pendientes, libera el saldo retenido y acredita el importe ofrecido.
