@@ -209,4 +209,16 @@ router.put("/roles/:roleId/permissions", requireSuperAdmin, async (req, res) => 
   }
 });
 
+
+router.get("/permissions", requireSuperAdmin, async (req, res) => {
+  try {
+    const permissions = await db.select({ key: adminPermissionsTable.key, description: adminPermissionsTable.description })
+      .from(adminPermissionsTable).orderBy(adminPermissionsTable.key);
+    return res.json({ data: permissions });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron consultar los permisos disponibles" });
+  }
+});
+
 export default router;
