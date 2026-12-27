@@ -514,6 +514,7 @@ async function main() {
       customStaffCreate.status === 201 && Number.isSafeInteger(customStaffId), customStaffCreate.data);
     if (Number.isSafeInteger(customStaffId)) {
       // La revocación debe surtir efecto en la siguiente petición, incluso usando el mismo access token.
+      await db.execute(sql`UPDATE users SET email_verified_at = NOW() WHERE id = ${customStaffId}`);
       const grantRead = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
         token: superAdminToken, body: { permissions: ["users.read", "support.manage"] },
       });
