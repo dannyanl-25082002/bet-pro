@@ -54,28 +54,41 @@ router.get("/", requireAuth, async (req, res) => {
   }
 });
 
-// GET /api/bets/stats
+// GET /api/bets/stats — agregación en PostgreSQL, acotable por fechas.
 router.get("/stats", requireAuth, async (req, res) => {
   try {
-    const bets = await db.select().from(betsTable).where(eq(betsTable.userId, req.userId!));
-    const totalBets = bets.length;
-    const totalWon = bets.filter(b => b.status === "won").length;
-    const totalLost = bets.filter(b => b.status === "lost").length;
-    const totalPending = bets.filter(b => b.status === "pending").length;
-    const totalAmountBet = bets.reduce((acc, b) => acc + parseFloat(b.amount), 0);
-    const totalAmountWon = bets.filter(b => b.status === "won").reduce((acc, b) => acc + (b.actualWin ? parseFloat(b.actualWin) : 0), 0);
-    const winRate = totalBets > 0 ? (totalWon / totalBets) * 100 : 0;
-    return res.json({ totalBets, totalWon, totalLost, totalPending, totalAmountBet, totalAmountWon, winRate });
-  } catch (err) {
-    req.log.error(err);
-    return res.status(500).json({ error: "Error interno" });
-  }
+    const from = typeof req.query.from === "string" ? new Date(req.query.from) : null;
+    const to = typeof req.query.to === "string" ? new Date(req.query.to) : null;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime())) || (from && to && from >= to)) return res.status(400).json({ error: "Rango de fechas no válido" });
+    const fromValue = from?.toISOString() ?? null;
+    const toValue = to?.toISOString() ?? null;
+    const result = await db.execute(sql`SELECT count(*)::int AS total_bets,
+      count(*) FILTER (WHERE status = 'won')::int AS total_won,
+      count(*) FILTER (WHERE status = 'lost')::int AS total_lost,
+      count(*) FILTER (WHERE status = 'pending')::int AS total_pending,
+      count(*) FILTER (WHERE status = 'cashed_out')::int AS total_cashed_out,
+      COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS total_amount_bet,
+      COALESCE(SUM(actual_win) FILTER (WHERE status = 'won'), 0) AS total_amount_won,
+      COALESCE(SUM(actual_win) FILTER (WHERE status = 'cashed_out'), 0) AS total_cashout_amount
+      FROM bets WHERE user_id = ${req.userId}
+      AND (${fromValue}::timestamp IS NULL OR created_at >= ${fromValue}::timestamp)
+      AND (${toValue}::timestamp IS NULL OR created_at < ${toValue}::timestamp)`);
+    const row = result.rows[0] as Record<string, unknown>;
+    const totalBets = Number(row.total_bets ?? 0), totalWon = Number(row.total_won ?? 0);
+    const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100;
+    return res.json({ totalBets, totalWon, totalLost: Number(row.total_lost ?? 0), totalPending: Number(row.total_pending ?? 0),
+      totalCashedOut: Number(row.total_cashed_out ?? 0), totalAmountBet: money(row.total_amount_bet),
+      totalAmountWon: money(row.total_amount_won), totalCashoutAmount: money(row.total_cashout_amount),
+      winRate: totalBets > 0 ? Number(((totalWon / totalBets) * 100).toFixed(2)) : 0, from: fromValue, to: toValue });
+  } catch (err) { req.log.error(err); return res.status(500).json({ error: "Error interno" }); }
 });
 
 // POST /api/bets
 router.post("/", requireAuth, async (req, res) => {
   try {
     const { type, amount, selections } = req.body;
+    const promotionCode = typeof req.body?.promotionCode === "string" ? req.body.promotionCode.trim().toUpperCase() : "";
+    if (promotionCode && !/^[A-Z0-9_-]{3,32}$/.test(promotionCode)) return res.status(400).json({ error: "Código promocional no válido" });
     if (!type || !amount || !selections?.length) {
       return res.status(400).json({ error: "Tipo, monto y selecciones son requeridos" });
     }
@@ -109,6 +122,7 @@ router.post("/", requireAuth, async (req, res) => {
     const requestFingerprint = fingerprintFinancialRequest({
       type,
       amount: stakeAmount.toFixed(2),
+      promotionCode: promotionCode || null,
       selections: selections.map((sel: { oddsId?: unknown; oddsValue?: unknown }) => ({
         oddsId: Number(sel.oddsId),
         oddsValue: sel.oddsValue === undefined || sel.oddsValue === null ? null : Number(sel.oddsValue),
@@ -192,8 +206,8 @@ router.post("/", requireAuth, async (req, res) => {
 
     // Cuota total y ganancia con aritmética exacta en centavos: lo mostrado, lo guardado y lo pagado coinciden.
     const totalOdds = combineOdds(legOdds);
-    const potentialWin = payoutFor(stakeAmount, totalOdds);
-    if (potentialWin > Number(limits.maxPayout)) return res.status(400).json({ error: `La ganancia máxima permitida es $${Number(limits.maxPayout).toFixed(2)}` });
+    const basePotentialWin = payoutFor(stakeAmount, totalOdds);
+    if (basePotentialWin > Number(limits.maxPayout)) return res.status(400).json({ error: `La ganancia máxima permitida es ${Number(limits.maxPayout).toFixed(2)}` });
 
     await getPaymentBalances(req.userId!);
     const betResult = await db.transaction(async (tx) => {
@@ -207,6 +221,20 @@ router.post("/", requireAuth, async (req, res) => {
         const [existing] = await tx.select().from(betsTable).where(and(eq(betsTable.id, Number(row.resource_id)), eq(betsTable.userId, req.userId!))).limit(1);
         if (!existing) throw new Error("IDEMPOTENCY_RESOURCE_MISSING");
         return { bet: existing, replayed: true };
+      }
+      let potentialWin = basePotentialWin;
+      let promotion: { id: number; boost: number; pendingRedemptionId: number | null } | null = null;
+      if (promotionCode) {
+        const promoRows = await tx.execute(sql`SELECT id, odds_boost_percent, starts_at, ends_at, max_redemptions, max_per_user FROM promotions WHERE code = ${promotionCode} AND is_active = true FOR UPDATE`);
+        const promo = promoRows.rows[0] as { id: number; odds_boost_percent: string; starts_at: Date; ends_at: Date; max_redemptions: number | null; max_per_user: number } | undefined;
+        if (!promo || new Date(promo.starts_at).getTime() > Date.now() || new Date(promo.ends_at).getTime() <= Date.now()) throw new Error("PROMO_UNAVAILABLE");
+        const usage = await tx.execute(sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE user_id = ${req.userId})::int AS mine FROM promotion_redemptions WHERE promotion_id = ${promo.id}`);
+        const usageRow = usage.rows[0] as { total: number; mine: number };
+        const pendingClaim = await tx.execute(sql`SELECT id FROM promotion_redemptions WHERE promotion_id = ${promo.id} AND user_id = ${req.userId} AND bet_id IS NULL ORDER BY redeemed_at ASC LIMIT 1 FOR UPDATE`);
+        if ((promo.max_redemptions !== null && usageRow.total >= promo.max_redemptions && !pendingClaim.rows.length) || (usageRow.mine >= promo.max_per_user && !pendingClaim.rows.length)) throw new Error("PROMO_LIMIT");
+        promotion = { id: promo.id, boost: Number(promo.odds_boost_percent), pendingRedemptionId: pendingClaim.rows.length ? Number((pendingClaim.rows[0] as { id: number }).id) : null };
+        potentialWin = Math.round(basePotentialWin * (1 + promotion.boost / 100) * 100) / 100;
+        if (potentialWin > Number(limits.maxPayout)) throw new Error("PROMO_MAX_PAYOUT");
       }
       const lockedUserBets = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0) AS total FROM bets WHERE user_id = ${req.userId} AND created_at >= ${startOfDay}`);
       const lockedDayTotal = Number((lockedUserBets.rows[0] as { total: string }).total);
@@ -296,7 +324,11 @@ router.post("/", requireAuth, async (req, res) => {
         amount: String(stakeAmount),
         description: `Apuesta #${createdBet.id}`,
       });
-      await recordFinancialOperation(tx, { idempotencyKey: `bet-reserve:${createdBet.id}`, operationType: "bet_reserve", userId: req.userId!, referenceType: "bet", referenceId: createdBet.id, amount: stakeAmount.toFixed(2), metadata: { methods: allocations.map(a => a.method) } });
+      if (promotion) {
+        if (promotion.pendingRedemptionId) await tx.execute(sql`UPDATE promotion_redemptions SET bet_id = ${createdBet.id} WHERE id = ${promotion.pendingRedemptionId} AND bet_id IS NULL`);
+        else await tx.execute(sql`INSERT INTO promotion_redemptions (promotion_id, user_id, bet_id, odds_boost_percent) VALUES (${promotion.id}, ${req.userId}, ${createdBet.id}, ${promotion.boost.toFixed(2)})`);
+      }
+      await recordFinancialOperation(tx, { idempotencyKey: `bet-reserve:${createdBet.id}`, operationType: "bet_reserve", userId: req.userId!, referenceType: "bet", referenceId: createdBet.id, amount: stakeAmount.toFixed(2), metadata: { methods: allocations.map(a => a.method), promotionId: promotion?.id ?? null, oddsBoostPercent: promotion?.boost ?? 0 } });
       await tx.execute(sql`INSERT INTO financial_request_idempotency (idempotency_key, user_id, request_type, fingerprint, resource_id)
         VALUES (${requestKey}, ${req.userId}, 'bet', ${requestFingerprint}, ${createdBet.id})`);
       return { bet: createdBet, replayed: false };
@@ -320,6 +352,9 @@ router.post("/", requireAuth, async (req, res) => {
     if (err instanceof Error && err.message === "IDEMPOTENCY_RESOURCE_MISSING") return res.status(500).json({ error: "No se encontró la apuesta asociada a la clave de idempotencia" });
     if (err instanceof Error && err.message === "EXPOSURE_LIMIT") return res.status(400).json({ error: "Este evento alcanzó el límite de apuestas aceptadas. Prueba con un monto menor o más tarde." });
     if (err instanceof Error && err.message === "EVENT_CLOSED") return res.status(400).json({ error: "Uno de los eventos ya no admite apuestas" });
+    if (err instanceof Error && err.message === "PROMO_UNAVAILABLE") return res.status(400).json({ error: "El código promocional no está activo o ha vencido", code: "PROMO_UNAVAILABLE" });
+    if (err instanceof Error && err.message === "PROMO_LIMIT") return res.status(409).json({ error: "El código promocional alcanzó su límite de uso", code: "PROMO_LIMIT" });
+    if (err instanceof Error && err.message === "PROMO_MAX_PAYOUT") return res.status(400).json({ error: "La promoción supera el límite máximo de ganancia configurado", code: "PROMO_MAX_PAYOUT" });
     if (err instanceof Error && ["DAILY_LIMIT", "WEEKLY_LIMIT", "MONTHLY_LIMIT"].includes(err.message)) return res.status(400).json({ error: "La operación concurrente alcanzó tu límite de apuestas configurado." });
     if (err instanceof Error && err.message.toLowerCase().includes("saldo")) return res.status(400).json({ error: err.message });
     return res.status(500).json({ error: "Error interno" });
