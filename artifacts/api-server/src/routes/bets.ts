@@ -10,6 +10,7 @@ import { parseBettingSettings, parseStake, detectOddsChanges, exceedsExposure } 
 import { validateIdParam } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
 import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
+import { calculateWinRate } from "../lib/bet-statistics";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -67,6 +68,7 @@ router.get("/stats", requireAuth, async (req, res) => {
       count(*) FILTER (WHERE status = 'lost')::int AS total_lost,
       count(*) FILTER (WHERE status = 'pending')::int AS total_pending,
       count(*) FILTER (WHERE status = 'cashed_out')::int AS total_cashed_out,
+      count(*) FILTER (WHERE status IN ('won', 'lost'))::int AS total_decided,
       COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS total_amount_bet,
       COALESCE(SUM(actual_win) FILTER (WHERE status = 'won'), 0) AS total_amount_won,
       COALESCE(SUM(actual_win) FILTER (WHERE status = 'cashed_out'), 0) AS total_cashout_amount
@@ -75,11 +77,12 @@ router.get("/stats", requireAuth, async (req, res) => {
       AND (${toValue}::timestamp IS NULL OR created_at < ${toValue}::timestamp)`);
     const row = result.rows[0] as Record<string, unknown>;
     const totalBets = Number(row.total_bets ?? 0), totalWon = Number(row.total_won ?? 0);
+    const totalLost = Number(row.total_lost ?? 0), totalDecided = Number(row.total_decided ?? 0);
     const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100;
-    return res.json({ totalBets, totalWon, totalLost: Number(row.total_lost ?? 0), totalPending: Number(row.total_pending ?? 0),
-      totalCashedOut: Number(row.total_cashed_out ?? 0), totalAmountBet: money(row.total_amount_bet),
+    return res.json({ totalBets, totalWon, totalLost, totalPending: Number(row.total_pending ?? 0),
+      totalCashedOut: Number(row.total_cashed_out ?? 0), totalDecided, totalAmountBet: money(row.total_amount_bet),
       totalAmountWon: money(row.total_amount_won), totalCashoutAmount: money(row.total_cashout_amount),
-      winRate: totalBets > 0 ? Number(((totalWon / totalBets) * 100).toFixed(2)) : 0, from: fromValue, to: toValue });
+      winRate: calculateWinRate(totalWon, totalLost), from: fromValue, to: toValue });
   } catch (err) { req.log.error(err); return res.status(500).json({ error: "Error interno" }); }
 });
 
