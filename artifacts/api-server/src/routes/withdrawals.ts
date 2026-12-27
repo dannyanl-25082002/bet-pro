@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, withdrawalsTable, usersTable, userPaymentBalancesTable, transactionsTable } from "@workspace/db";
-import { and, eq, desc, sql } from "drizzle-orm";
+import { db, withdrawalsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable, adminUserRolesTable, adminRolesTable, adminRolePermissionsTable, adminPermissionsTable } from "@workspace/db";
+import { and, eq, desc, sql, isNull } from "drizzle-orm";
 import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { parseWithdrawalInput } from "../lib/withdrawal-validation";
 import { createNotification } from "../lib/notifications";
@@ -176,15 +176,63 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
   try {
     const { action, adminNotes } = req.body;
     if (!["completed", "rejected"].includes(action)) return res.status(400).json({ error: "Acción inválida" });
-    const withdrawalId = parseInt(req.params.id as string);
-    if (!Number.isInteger(withdrawalId)) return res.status(400).json({ error: "ID de retiro no válido" });
+    const withdrawalId = Number(req.params.id);
+    if (!Number.isSafeInteger(withdrawalId) || withdrawalId <= 0) return res.status(400).json({ error: "ID de retiro no válido" });
     const [w] = await db.select().from(withdrawalsTable).where(eq(withdrawalsTable.id, withdrawalId)).limit(1);
     if (!w) return res.status(404).json({ error: "Retiro no encontrado" });
-    if (w.status !== "pending") return res.status(400).json({ error: "Retiro ya fue procesado" });
+    if (w.status !== "pending") return res.status(409).json({ error: "Retiro ya fue procesado" });
+
+    const [thresholdSetting] = await db.select({ value: settingsTable.value }).from(settingsTable)
+      .where(eq(settingsTable.key, "withdrawal_second_approval_threshold")).limit(1);
+    const envThreshold = Number(process.env.WITHDRAWAL_SECOND_APPROVAL_THRESHOLD ?? 0);
+    const configuredThreshold = thresholdSetting ? Number(thresholdSetting.value) : envThreshold;
+    const threshold = Number.isFinite(configuredThreshold) && configuredThreshold > 0 ? configuredThreshold : 0;
+    const needsSecondApproval = action === "completed" && threshold > 0 && Number(w.amount) >= threshold;
+
+    if (needsSecondApproval && !w.reviewedBy) {
+      const [firstApproval] = await db.update(withdrawalsTable)
+        .set({ reviewedBy: req.userId!, reviewedAt: new Date(), adminNotes: typeof adminNotes === "string" ? adminNotes : null })
+        .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending"), isNull(withdrawalsTable.reviewedBy)))
+        .returning();
+      if (!firstApproval) return res.status(409).json({ error: "El retiro ya recibió una primera aprobación o fue procesado" });
+      await logAudit({ action: "withdrawal_first_approval", entityType: "withdrawal", entityId: w.id, performedBy: req.userId!, details: adminNotes || "Primera aprobación; requiere un segundo administrador" });
+      return res.status(202).json({
+        ...await enrichWithdrawal(firstApproval),
+        approvalState: "awaiting_second_approval",
+        message: "Primera aprobación registrada. Un administrador diferente con permiso de segunda aprobación debe completar el retiro.",
+      });
+    }
+
+    if (needsSecondApproval && w.reviewedBy === req.userId) {
+      return res.status(403).json({ error: "La segunda aprobación debe realizarla un administrador diferente" });
+    }
+
+    if (needsSecondApproval) {
+      const secondApproverPermission = await db.select({ id: adminPermissionsTable.id })
+        .from(adminUserRolesTable)
+        .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+        .innerJoin(adminRolePermissionsTable, eq(adminRolePermissionsTable.roleId, adminRolesTable.id))
+        .innerJoin(adminPermissionsTable, eq(adminRolePermissionsTable.permissionId, adminPermissionsTable.id))
+        .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminPermissionsTable.key, "finance.withdrawals.second_approve")))
+        .limit(1);
+      if (secondApproverPermission.length === 0) {
+        return res.status(403).json({ error: "No tienes permiso para la segunda aprobación de retiros", code: "SECOND_APPROVAL_PERMISSION_REQUIRED" });
+      }
+    }
 
     const reviewResult = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(withdrawalsTable)
+        .where(eq(withdrawalsTable.id, w.id)).for("update").limit(1);
+      if (!locked || locked.status !== "pending") return null;
+      if (needsSecondApproval && (!locked.reviewedBy || locked.reviewedBy === req.userId)) return null;
       const [updatedWithdrawal] = await tx.update(withdrawalsTable)
-        .set({ status: action, adminNotes, reviewedAt: new Date() })
+        .set({
+          status: action,
+          adminNotes: typeof adminNotes === "string" ? adminNotes : null,
+          reviewedAt: new Date(),
+          reviewedBy: needsSecondApproval ? locked.reviewedBy : req.userId!,
+          secondApprovedBy: needsSecondApproval ? req.userId! : null,
+        })
         .where(and(eq(withdrawalsTable.id, w.id), eq(withdrawalsTable.status, "pending")))
         .returning();
       if (!updatedWithdrawal) return null;
@@ -195,7 +243,7 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
           WHERE user_id = ${w.userId} AND method = ${w.method}`);
         await tx.execute(sql`UPDATE users SET retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
         await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado` });
-        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method } });
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method, firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy } });
       } else {
         await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance + ${w.amount},
@@ -206,17 +254,20 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
       }
       return updatedWithdrawal;
     });
-    if (!reviewResult) return res.status(400).json({ error: "Retiro ya fue procesado" });
-    const updated = reviewResult;
+    if (!reviewResult) return res.status(409).json({ error: "El retiro cambió de estado durante la revisión. Actualiza la lista e inténtalo de nuevo." });
 
     if (action === "completed") {
-      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro completado", message: `Tu retiro de $${parseFloat(w.amount)} ha sido procesado exitosamente.`, email: true });
+      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro completado", message: `Tu retiro de ${parseFloat(w.amount)} ha sido procesado.`, email: true });
     } else {
-      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro rechazado", message: `Tu retiro de $${parseFloat(w.amount)} fue rechazado. El saldo fue devuelto. ${adminNotes || ""}`, email: true });
+      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro rechazado", message: `Tu retiro de ${parseFloat(w.amount)} fue rechazado. El saldo fue devuelto. ${adminNotes || ""}`, email: true });
     }
 
-    await logAudit({ action: `withdrawal_${action}`, entityType: "withdrawal", entityId: w.id, performedBy: req.userId!, details: adminNotes || "" });
-    return res.json(await enrichWithdrawal(updated));
+    await logAudit({
+      action: needsSecondApproval ? "withdrawal_second_approval_completed" : `withdrawal_${action}`,
+      entityType: "withdrawal", entityId: w.id, performedBy: req.userId!,
+      details: JSON.stringify({ notes: adminNotes || "", firstApprovedBy: reviewResult.reviewedBy, secondApprovedBy: reviewResult.secondApprovedBy }),
+    });
+    return res.json(await enrichWithdrawal(reviewResult));
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
