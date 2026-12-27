@@ -59,6 +59,7 @@ jobs:
       PORT: "3000"
       NODE_ENV: test
       CI_ADMIN_PASSWORD: CiAdmin12345x
+      SUPERADMIN_BOOTSTRAP_TOKEN: ci-only-superadmin-bootstrap-token-2026-betpro-test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
