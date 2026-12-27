@@ -248,6 +248,7 @@ router.post("/users/:id/balance", requirePermission("finance.balance.adjust"), a
     if (type !== "add" && type !== "subtract") return res.status(400).json({ error: "Tipo de ajuste inválido" });
     if (!PAYMENT_METHODS.includes(method as PaymentMethod)) return res.status(400).json({ error: "El método de origen es requerido para mantener el saldo separado" });
 
+    if (userId === req.userId) return res.status(403).json({ error: "No puedes ajustar tu propio saldo", code: "SELF_BALANCE_ADJUSTMENT_FORBIDDEN" });
     const [targetUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!targetUser) return res.status(404).json({ error: "Usuario no encontrado" });
     await getPaymentBalances(userId);
