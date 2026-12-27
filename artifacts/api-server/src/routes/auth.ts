@@ -1,15 +1,16 @@
 import { Router } from "express";
 import type { Request, Response } from "express";
 import crypto from "node:crypto";
-import { db, usersTable, userTwoFactorTable } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
-import { hashPassword, comparePassword, signAccessToken, signRefreshToken, verifyRefreshToken, signTwoFactorToken, verifyTwoFactorToken, encryptTwoFactorSecret, decryptTwoFactorSecret, generateTotpSecret, generateRecoveryCode, verifyTotp, getTotpCounter, createOtpAuthUrl } from "../lib/auth";
+import { db, usersTable, userTwoFactorTable, authSessionsTable } from "@workspace/db";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { hashPassword, comparePassword, signAccessToken, verifyRefreshToken, signTwoFactorToken, verifyTwoFactorToken, encryptTwoFactorSecret, decryptTwoFactorSecret, generateTotpSecret, generateRecoveryCode, verifyTotp, getTotpCounter, createOtpAuthUrl } from "../lib/auth";
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
 import { normalizeEmail, parseRegistration, validatePassword } from "../lib/auth-validation";
 import { createRateLimiter } from "../lib/rate-limit";
 import { isTokenRevoked, parseAllowedOrigins, isTrustedRequestOrigin } from "../lib/security";
 import { buildPasswordResetEmail, buildVerifyEmail, buildEmailChangedNotice, sendEmail } from "../lib/mailer";
 import { logger } from "../lib/logger";
+import { createSession, rotateRefreshToken, revokeAllSessions, revokeSession, toSessionSummary } from "../lib/sessions";
 
 const router = Router();
 const limiter = createRateLimiter();
@@ -180,10 +181,9 @@ router.post("/register", async (req, res) => {
     const passwordHash = await hashPassword(password);
     const [user] = await db.insert(usersTable).values({ name, username, email, phone, passwordHash, termsAcceptedAt: new Date() }).returning();
     issueEmailVerification(user).catch(err => logger.error({ err }, "No se pudo enviar la verificación de correo"));
-    const accessToken = signAccessToken({ userId: user.id, role: user.role });
-    const refreshToken = signRefreshToken({ userId: user.id });
-    setRefreshCookie(res, refreshToken);
-    return res.status(201).json({ accessToken, user: formatUser(user) });
+    const session = await createSession(user, req);
+    setRefreshCookie(res, session.refreshToken);
+    return res.status(201).json({ accessToken: session.accessToken, user: formatUser(user) });
   } catch (err) {
     if (isUniqueViolation(err)) return res.status(400).json({ error: "El email o el nombre de usuario ya están registrados" });
     req.log.error(err);
@@ -224,10 +224,9 @@ router.post("/login", async (req, res) => {
         return res.json({ twoFactorRequired: true, tempToken: signTwoFactorToken({ userId: user.id, role: user.role }) });
       }
     }
-    const accessToken = signAccessToken({ userId: user.id, role: user.role });
-    const refreshToken = signRefreshToken({ userId: user.id });
-    setRefreshCookie(res, refreshToken);
-    return res.json({ accessToken, user: formatUser(user) });
+    const session = await createSession(user, req);
+    setRefreshCookie(res, session.refreshToken);
+    return res.json({ accessToken: session.accessToken, user: formatUser(user) });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
@@ -241,7 +240,13 @@ router.post("/refresh", async (req, res) => {
     if (await rateLimited(res, `refresh:${clientIp(req)}`, 300, 15 * MINUTE)) return;
     const refreshToken = req.cookies?.[REFRESH_COOKIE];
     if (typeof refreshToken !== "string" || !refreshToken) return res.status(401).json({ error: "Sesión no disponible" });
-    const payload = verifyRefreshToken(refreshToken);
+    let payload: ReturnType<typeof verifyRefreshToken>;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: "Refresh token inválido" });
+    }
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, payload.userId)).limit(1);
     if (!user || isTokenRevoked(payload.iat, user.tokensValidAfter)) {
       clearRefreshCookie(res);
@@ -251,13 +256,21 @@ router.post("/refresh", async (req, res) => {
       clearRefreshCookie(res);
       return res.status(403).json({ error: "Cuenta bloqueada. Contacta al administrador." });
     }
-    const newAccessToken = signAccessToken({ userId: user.id, role: user.role });
-    const newRefreshToken = signRefreshToken({ userId: user.id });
-    setRefreshCookie(res, newRefreshToken);
+    const rotation = await rotateRefreshToken(refreshToken, payload);
+    if (rotation.status !== "ok") {
+      clearRefreshCookie(res);
+      if (rotation.status === "reuse") {
+        logger.warn({ userId: user.id, sessionId: payload.sessionId }, "Reutilización de refresh token detectada; sesión revocada");
+      }
+      return res.status(401).json({ error: "Sesión no válida. Inicia sesión nuevamente." });
+    }
+    const newAccessToken = signAccessToken({ userId: user.id, role: user.role, sessionId: rotation.sessionId });
+    setRefreshCookie(res, rotation.refreshToken);
     return res.json({ accessToken: newAccessToken, user: formatUser(user) });
-  } catch {
-    clearRefreshCookie(res);
-    return res.status(401).json({ error: "Refresh token inválido" });
+  } catch (err) {
+    req.log.error(err);
+    // Un fallo de PostgreSQL no invalida una cookie válida: el cliente puede reintentar.
+    return res.status(503).json({ error: "No se pudo renovar la sesión temporalmente" });
   }
 });
 
@@ -265,14 +278,61 @@ router.post("/refresh", async (req, res) => {
 router.post("/logout", requireAuth, async (req, res) => {
   try {
     if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
-    await db.update(usersTable)
-      .set({ tokensValidAfter: new Date(Date.now() + 1000) })
-      .where(eq(usersTable.id, req.userId!));
+    await revokeSession(req.userId!, req.sessionId!, "logout");
     clearRefreshCookie(res);
     return res.status(204).end();
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "No se pudo cerrar la sesión" });
+  }
+});
+
+// GET /api/auth/sessions — sesiones activas del usuario autenticado.
+router.get("/sessions", requireAuth, async (req, res) => {
+  try {
+    const sessions = await db.select().from(authSessionsTable)
+      .where(and(
+        eq(authSessionsTable.userId, req.userId!),
+        isNull(authSessionsTable.revokedAt),
+        gt(authSessionsTable.expiresAt, new Date()),
+      ))
+      .orderBy(desc(authSessionsTable.lastUsedAt));
+    return res.json({ sessions: sessions.map(session => toSessionSummary(session, req.sessionId!)) });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron consultar las sesiones" });
+  }
+});
+
+// DELETE /api/auth/sessions/:sessionId — revoca una sesión concreta del propio usuario.
+router.delete("/sessions/:sessionId", requireAuth, async (req, res) => {
+  try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
+    const sessionParam = req.params.sessionId;
+    const sessionId = Array.isArray(sessionParam) ? sessionParam[0] : sessionParam;
+    if (typeof sessionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+      return res.status(400).json({ error: "Identificador de sesión inválido" });
+    }
+    const revoked = await revokeSession(req.userId!, sessionId, "user_revoked");
+    if (!revoked) return res.status(404).json({ error: "Sesión no encontrada" });
+    if (sessionId === req.sessionId) clearRefreshCookie(res);
+    return res.status(204).end();
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo revocar la sesión" });
+  }
+});
+
+// DELETE /api/auth/sessions — revoca todas las sesiones del usuario, incluida la actual.
+router.delete("/sessions", requireAuth, async (req, res) => {
+  try {
+    if (!hasTrustedOrigin(req)) return res.status(403).json({ error: "Origen no permitido" });
+    await revokeAllSessions(req.userId!, "user_revoked_all");
+    clearRefreshCookie(res);
+    return res.status(204).end();
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudieron revocar las sesiones" });
   }
 });
 
@@ -320,7 +380,8 @@ router.post("/reset-password", async (req, res) => {
     }
     const passwordHash = await hashPassword(password);
     // Al restablecer la contraseña se cierran todas las sesiones abiertas de la cuenta.
-    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date(Date.now() + 1000) }).where(eq(usersTable.id, user.id));
+    await db.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
+    await revokeAllSessions(user.id, "password_reset");
     clearRefreshCookie(res);
     return res.json({ message: "Contraseña actualizada correctamente" });
   } catch (err) {
@@ -407,8 +468,9 @@ router.post("/2fa/verify", async (req, res) => {
       return res.status(403).json({ error: "Cuenta administrativa no disponible" });
     }
     await limiter.reset(twoFactorKey);
-    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
-    return res.json({ accessToken: signAccessToken({ userId: user.id, role: user.role }), user: formatUser(user) });
+    const session = await createSession(user, req);
+    setRefreshCookie(res, session.refreshToken);
+    return res.json({ accessToken: session.accessToken, user: formatUser(user) });
   } catch {
     return res.status(401).json({ error: "Verificación inválida o expirada" });
   }
@@ -446,11 +508,12 @@ router.post("/change-password", requireAuth, async (req, res) => {
     const valid = await comparePassword(currentPassword, user.passwordHash);
     if (!valid) return res.status(400).json({ error: "Contraseña actual incorrecta" });
     const passwordHash = await hashPassword(newPassword);
-    // Se cierran las demás sesiones; esta recibe tokens nuevos para no interrumpir al usuario.
+    // Revoca todas las sesiones existentes y crea una sesión nueva para el dispositivo actual.
     await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date() }).where(eq(usersTable.id, user.id));
-    const accessToken = signAccessToken({ userId: user.id, role: user.role });
-    setRefreshCookie(res, signRefreshToken({ userId: user.id }));
-    return res.json({ message: "Contraseña actualizada correctamente", accessToken });
+    await revokeAllSessions(user.id, "password_changed");
+    const session = await createSession(user, req);
+    setRefreshCookie(res, session.refreshToken);
+    return res.json({ message: "Contraseña actualizada correctamente", accessToken: session.accessToken });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });

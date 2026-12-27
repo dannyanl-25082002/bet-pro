@@ -28,12 +28,22 @@ function renewAccessToken(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     try {
-      const res = await customFetch<{ accessToken?: string }>("/api/auth/refresh", { method: "POST" });
-      if (!res.accessToken) return null;
-      accessTokenInMemory = res.accessToken;
-      return res.accessToken;
+      const performRefresh = async () => {
+        const res = await customFetch<{ accessToken?: string }>("/api/auth/refresh", { method: "POST" });
+        if (!res.accessToken) return null;
+        accessTokenInMemory = res.accessToken;
+        return res.accessToken;
+      };
+      // El mutex en memoria coordina solicitudes de esta pestaña; Web Locks coordina
+      // pestañas del mismo origen para que no roten simultáneamente la misma cookie.
+      const lockManager = typeof navigator !== "undefined"
+        ? (navigator as Navigator & { locks?: { request<T>(name: string, callback: () => Promise<T>): Promise<T> } }).locks
+        : undefined;
+      return lockManager
+        ? await lockManager.request("betpro-refresh-token-rotation", performRefresh)
+        : await performRefresh();
     } catch (err) {
-      // Solo se cierra la sesión si el servidor la rechaza; un fallo de red no debe expulsar al usuario.
+      // Solo se cierra la sesión si el servidor la rechaza; un fallo de red/DB permite reintentar.
       const status = (err as { status?: number } | null)?.status;
       if (status === 401 || status === 403) clearSession();
       return null;

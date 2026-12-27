@@ -11,6 +11,7 @@ import { DEFAULT_BETTING_SETTINGS, parseBettingSettings, parseStake } from "../l
 import { getTransactionTotals, getPaymentBalances, settleBetFunding, type PaymentMethod, PAYMENT_METHODS } from "../lib/funds";
 import { validateIdParam, cleanString } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
+import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -185,6 +186,7 @@ router.patch("/users/:id", requireAdmin, async (req, res) => {
     if (role !== undefined) updates.role = role;
     if (status !== undefined) updates.status = status;
     const [user] = await db.update(usersTable).set(updates).where(eq(usersTable.id, userId)).returning();
+    if (status === "blocked") await revokeAllSessions(userId, "account_blocked");
     await logAudit({ action: "update_user", entityType: "user", entityId: user.id, performedBy: req.userId!, details: JSON.stringify(updates) });
     return res.json(formatUser(user));
   } catch (err) {
@@ -211,7 +213,8 @@ router.delete("/users/:id", requireAdmin, async (req, res) => {
       (SELECT count(*) FROM transactions WHERE user_id = ${userId}) +
       (SELECT count(*) FROM support_tickets WHERE user_id = ${userId}) +
       (SELECT count(*) FROM support_messages WHERE sender_id = ${userId}) +
-      (SELECT count(*) FROM audit_log WHERE performed_by = ${userId}) AS n`);
+      (SELECT count(*) FROM audit_log WHERE performed_by = ${userId}) +
+      (SELECT count(*) FROM auth_session_audit WHERE user_id = ${userId}) AS n`);
     if (Number((history.rows[0] as { n: string }).n) > 0) {
       return res.status(409).json({ error: "El usuario tiene historial y no se puede eliminar. Bloquéalo en su lugar." });
     }
@@ -333,6 +336,7 @@ router.post("/users/:id/block", requireAdmin, async (req, res) => {
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
     if (target.role === "admin" && !(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
     await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() }).where(eq(usersTable.id, userId));
+    await revokeAllSessions(userId, "account_blocked");
     await logAudit({ action: "block_user", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Usuario bloqueado" });
     return res.json({ message: "Usuario bloqueado correctamente" });
   } catch (err) {
@@ -366,6 +370,7 @@ router.post("/users/:id/reset-password", requireAdmin, async (req, res) => {
     // Se cierran las sesiones abiertas de esa cuenta.
     const [updated] = await db.update(usersTable).set({ passwordHash, tokensValidAfter: new Date(), updatedAt: new Date() }).where(eq(usersTable.id, userId)).returning({ id: usersTable.id });
     if (!updated) return res.status(404).json({ error: "Usuario no encontrado" });
+    await revokeAllSessions(userId, "admin_password_reset");
     await logAudit({ action: "reset_password", entityType: "user", entityId: userId, performedBy: req.userId!, details: "Contraseña restablecida por admin" });
     return res.json({ message: "Contraseña restablecida correctamente" });
   } catch (err) {

@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { encryptTwoFactorSecret, generateTotpSecret } from "../../artifacts/api-server/src/lib/auth";
 import { db, pool } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createRateLimiter } from "../../artifacts/api-server/src/lib/rate-limit";
@@ -10,7 +11,7 @@ import { hashRateLimitKey } from "../../artifacts/api-server/src/lib/rate-limit-
  * Uso (SOLO contra desarrollo o staging: liquida un evento real de la base):
  *   API_URL=http://localhost:3000 ADMIN_EMAIL=... ADMIN_PASSWORD=... pnpm --filter @workspace/scripts run smoke
  *
- * El admin debe ser una cuenta SIN 2FA. Sale con código 1 si alguna comprobación falla.
+ * El smoke activa un secreto 2FA de prueba en el admin y valida el desafío completo.
  */
 const BASE = (process.env.API_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "";
@@ -73,11 +74,59 @@ async function api<T = any>(method: string, path: string, options: { token?: str
   return { status: response.status, data };
 }
 
+
+async function refreshWithCookie(cookie: string): Promise<{ status: number; data: any }> {
+  const response = await fetch(`${BASE}/api/auth/refresh`, {
+    method: "POST",
+    headers: { Cookie: cookie },
+  });
+  const text = await response.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: response.status, data };
+}
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+function base32Decode(value: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let buffer = 0;
+  const output: number[] = [];
+  for (const char of value) {
+    const index = alphabet.indexOf(char);
+    if (index < 0) throw new Error("Secreto TOTP inválido");
+    buffer = (buffer << 5) | index;
+    bits += 5;
+    if (bits >= 8) { output.push((buffer >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(output);
+}
+
+function totpCode(secret: string, timestamp = Date.now()): string {
+  const counterBuffer = Buffer.alloc(8);
+  counterBuffer.writeBigUInt64BE(BigInt(Math.floor(timestamp / 30_000)));
+  const digest = createHmac("sha1", base32Decode(secret)).update(counterBuffer).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const binary = ((digest[offset] & 0x7f) << 24) | ((digest[offset + 1] & 0xff) << 16) |
+    ((digest[offset + 2] & 0xff) << 8) | (digest[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, "0");
+}
 const cents = (value: number) => Math.round(value * 100);
 // Misma regla que el servidor: cuota total y pago redondeados a 2 decimales, mitad hacia arriba.
 const expectedPayout = (stake: number, odds: number) => Math.floor((cents(stake) * cents(odds) + 50) / 100) / 100;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+// Conserva la configuración 2FA del administrador de pruebas para restaurarla incluso si falla el smoke.
+let adminTwoFactorSnapshot: {
+  userId: number;
+  existed: boolean;
+  enabled?: boolean;
+  secretEncrypted?: string | null;
+  pendingSecretEncrypted?: string | null;
+  lastUsedCounter?: number | null;
+  updatedAt?: Date | null;
+} | null = null;
 
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) throw new Error("Define ADMIN_EMAIL y ADMIN_PASSWORD (cuenta admin sin 2FA)");
@@ -213,16 +262,121 @@ async function main() {
   check("email repetido con otras mayúsculas se rechaza", duplicate.status === 400, duplicate.data);
   const me = await api("GET", "/api/users/me", { token });
   check("GET /api/users/me devuelve el usuario", me.status === 200 && me.data?.email === email, me.data);
+  const firstRefreshCookie = refreshCookie;
   const refreshed = await api("POST", "/api/auth/refresh");
-  check("refresh por cookie HttpOnly devuelve access token sin exponer refresh token", refreshed.status === 200 && !!refreshed.data?.accessToken && !refreshed.data?.refreshToken && !!refreshCookie, refreshed.data);
+  check("refresh por cookie HttpOnly rota el token y devuelve access token", refreshed.status === 200 && !!refreshed.data?.accessToken && !refreshed.data?.refreshToken && !!refreshCookie && refreshCookie !== firstRefreshCookie, refreshed.data);
+  const sessionListA = await api("GET", "/api/auth/sessions", { token });
+  const sessionA = sessionListA.data?.sessions?.[0];
+  check("la sesión de registro aparece en el listado con dispositivo y marca actual", sessionListA.status === 200 && sessionListA.data?.sessions?.length === 1 && sessionA?.current === true && !!sessionA?.id, sessionListA.data);
+
+  // Carrera real: dos peticiones presentan exactamente el mismo refresh token al mismo tiempo.
+  const loginRace = await api("POST", "/api/auth/login", { body: { email, password } });
+  const raceAccessToken: string = loginRace.data?.accessToken;
+  const raceCookie = refreshCookie;
+  const [raceA, raceB] = await Promise.all([
+    refreshWithCookie(raceCookie!),
+    refreshWithCookie(raceCookie!),
+  ]);
+  const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+  check("dos refresh concurrentes del mismo token producen exactamente un éxito y un rechazo", loginRace.status === 200 && !!raceCookie && raceStatuses[0] === 200 && raceStatuses[1] === 401, { raceA, raceB });
+  check("la carrera concurrente detecta replay y revoca la sesión/familia", (await api("GET", "/api/users/me", { token: raceAccessToken })).status === 401);
+
+  // Reutilizar el refresh token ya consumido debe revocar toda su sesión/familia.
+  refreshCookie = firstRefreshCookie;
+  const replayedRefresh = await api("POST", "/api/auth/refresh");
+  check("reutilizar un refresh token consumido responde 401", replayedRefresh.status === 401, replayedRefresh.data);
+  check("la reutilización revoca inmediatamente el access token de esa sesión", (await api("GET", "/api/users/me", { token })).status === 401);
+
+  // Dos inicios de sesión crean sesiones independientes; revocar una no afecta a la otra.
+  const loginB = await api("POST", "/api/auth/login", { body: { email, password } });
+  const tokenB: string = loginB.data?.accessToken;
+  const loginC = await api("POST", "/api/auth/login", { body: { email, password } });
+  const tokenC: string = loginC.data?.accessToken;
+  const sessionListBC = await api("GET", "/api/auth/sessions", { token: tokenC });
+  const sessionsBC = sessionListBC.data?.sessions ?? [];
+  const sessionB = sessionsBC.find((session: any) => session.current === false);
+  const sessionC = sessionsBC.find((session: any) => session.current === true);
+  check("cada login crea una sesión independiente", loginB.status === 200 && loginC.status === 200 && sessionsBC.length === 2 && !!sessionB && !!sessionC, sessionsBC);
+  const revokeB = await api("DELETE", `/api/auth/sessions/${sessionB?.id}`, { token: tokenC });
+  check("se puede revocar otra sesión del mismo usuario", revokeB.status === 204, revokeB.data);
+  check("la sesión revocada pierde acceso inmediatamente", (await api("GET", "/api/users/me", { token: tokenB })).status === 401);
+  check("revocar otro dispositivo no afecta a la sesión actual", (await api("GET", "/api/users/me", { token: tokenC })).status === 200);
+  const revokeCurrent = await api("DELETE", `/api/auth/sessions/${sessionC?.id}`, { token: tokenC });
+  check("se puede revocar también la sesión actual", revokeCurrent.status === 204);
+  check("la sesión actual revocada deja de autorizar peticiones", (await api("GET", "/api/users/me", { token: tokenC })).status === 401);
+
+  const loginD = await api("POST", "/api/auth/login", { body: { email, password } });
+  token = loginD.data?.accessToken;
+  const activeSessions = await api("GET", "/api/auth/sessions", { token });
+  check("una nueva autenticación crea una sesión limpia después de las revocaciones", loginD.status === 200 && activeSessions.status === 200 && activeSessions.data?.sessions?.length === 1 && activeSessions.data.sessions[0].current === true, activeSessions.data);
+  const revokeAll = await api("DELETE", "/api/auth/sessions", { token });
+  check("el cierre global revoca todas las sesiones (204)", revokeAll.status === 204);
+  check("el cierre global invalida inmediatamente el access token actual", (await api("GET", "/api/users/me", { token })).status === 401);
+  const loginE = await api("POST", "/api/auth/login", { body: { email, password } });
+  token = loginE.data?.accessToken;
+  check("el usuario puede crear una sesión nueva después del cierre global", loginE.status === 200 && (await api("GET", "/api/users/me", { token })).status === 200);
+
+  const sessionAudit = await db.execute(sql`SELECT action FROM auth_session_audit WHERE user_id = ${userId}`);
+  const sessionActions = sessionAudit.rows.map((row: any) => row.action);
+  check("la auditoría registra creación, rotación, reutilización y revocaciones", ["created", "refreshed", "reuse_detected", "revoked", "revoked_all"].every(action => sessionActions.includes(action)), sessionActions);
+  for (const [label, statement] of [
+    ["UPDATE", sql`UPDATE auth_session_audit SET action = 'tampered' WHERE user_id = ${userId}`],
+    ["DELETE", sql`DELETE FROM auth_session_audit WHERE user_id = ${userId}`],
+    ["TRUNCATE", sql`TRUNCATE TABLE auth_session_audit`],
+  ] as const) {
+    let sessionAuditSqlState: string | undefined;
+    try {
+      await db.execute(statement);
+    } catch (error) {
+      const failure = error as { code?: string; cause?: { code?: string } };
+      sessionAuditSqlState = failure.code ?? failure.cause?.code;
+    }
+    check(`la auditoría de sesiones bloquea ${label} con SQLSTATE 55000`, sessionAuditSqlState === "55000", sessionAuditSqlState);
+  }
+  const retainedSessionAudit = await db.execute(sql`SELECT count(*)::int AS n FROM auth_session_audit WHERE user_id = ${userId}`);
+  check("la evidencia de auditoría permanece tras los intentos de modificación", Number((retainedSessionAudit.rows[0] as { n: number }).n) > 0);
+
   check("sin token: 401", (await api("GET", "/api/wallet")).status === 401);
 
-  log("\n3. Administrador");
-  const adminLogin = await api("POST", "/api/auth/login", { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  if (adminLogin.data?.twoFactorRequired) throw new Error("La cuenta admin tiene 2FA: usa una sin 2FA para el smoke test");
-  const admin: string = adminLogin.data?.accessToken;
-  check("login de admin", adminLogin.status === 200 && !!admin, adminLogin.data);
-  if (!admin) throw new Error("Sin sesión de admin no se puede continuar");
+  log("\n3. Administrador y autenticación 2FA");
+  const adminLookup = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${ADMIN_EMAIL}) LIMIT 1`);
+  const adminUserId = Number((adminLookup.rows[0] as { id: number } | undefined)?.id);
+  if (!adminUserId) throw new Error("No se encontró la cuenta ADMIN_EMAIL para probar 2FA");
+  const previousTwoFactor = await db.execute(sql`SELECT enabled, secret_encrypted, pending_secret_encrypted,
+      last_used_counter, updated_at
+    FROM user_two_factor WHERE user_id = ${adminUserId} LIMIT 1`);
+  const previousRecord = previousTwoFactor.rows[0] as {
+    enabled: boolean; secret_encrypted: string | null; pending_secret_encrypted: string | null;
+    last_used_counter: number | null; updated_at: Date | null;
+  } | undefined;
+  adminTwoFactorSnapshot = previousRecord
+    ? {
+        userId: adminUserId, existed: true, enabled: previousRecord.enabled,
+        secretEncrypted: previousRecord.secret_encrypted,
+        pendingSecretEncrypted: previousRecord.pending_secret_encrypted,
+        lastUsedCounter: previousRecord.last_used_counter, updatedAt: previousRecord.updated_at,
+      }
+    : { userId: adminUserId, existed: false };
+
+  const testTotpSecret = generateTotpSecret();
+  await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, last_used_counter, updated_at)
+    VALUES (${adminUserId}, true, ${encryptTwoFactorSecret(testTotpSecret)}, NULL, now())
+    ON CONFLICT (user_id) DO UPDATE SET enabled = true, secret_encrypted = EXCLUDED.secret_encrypted,
+      pending_secret_encrypted = NULL, last_used_counter = NULL, updated_at = now()`);
+  const adminChallenge = await api("POST", "/api/auth/login", { body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  check("login de admin con 2FA devuelve desafío temporal y no crea access token", adminChallenge.status === 200 &&
+    adminChallenge.data?.twoFactorRequired === true && !!adminChallenge.data?.tempToken && !adminChallenge.data?.accessToken, adminChallenge.data);
+  if (!adminChallenge.data?.tempToken) throw new Error("No se obtuvo el desafío 2FA para el admin");
+  const verifiedAdmin = await api("POST", "/api/auth/2fa/verify", {
+    body: { tempToken: adminChallenge.data.tempToken, code: totpCode(testTotpSecret) },
+  });
+  const admin: string = verifiedAdmin.data?.accessToken;
+  check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
+  if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
+  const adminSessions = await api("GET", "/api/auth/sessions", { token: admin });
+  check("la verificación 2FA crea una sesión persistente marcada como actual",
+    adminSessions.status === 200 && adminSessions.data?.sessions?.some((session: any) => session.current === true && !!session.id),
+    adminSessions.data);
 
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
@@ -453,7 +607,7 @@ async function main() {
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
   check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
   check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 400);
-  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminLogin.data?.user?.id}`, { token: admin, body: { role: "user" } })).status === 400);
+  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 400);
   const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
   check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
   const dashboard = await api("GET", "/api/admin/dashboard", { token: admin });
@@ -472,7 +626,7 @@ async function main() {
   token = changed.data?.accessToken;
   check("el token nuevo funciona", (await api("GET", "/api/users/me", { token })).status === 200);
   check("la contraseña anterior ya no sirve (401)", (await api("POST", "/api/auth/login", { body: { email, password } })).status === 401);
-  check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminLogin.data?.user?.id}/block`, { token: admin })).status === 400);
+  check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminUserId}/block`, { token: admin })).status === 400);
   check("admin bloquea al usuario de prueba", (await api("POST", `/api/admin/users/${userId}/block`, { token: admin })).status === 200);
   check("el usuario bloqueado pierde acceso al instante (403)", (await api("GET", "/api/users/me", { token })).status === 403);
   check("tampoco puede renovar la sesión por cookie (403)", (await api("POST", "/api/auth/refresh")).status === 403);
@@ -487,4 +641,26 @@ main()
     failures++;
     console.error(`\nError inesperado: ${err instanceof Error ? err.message : err}`);
   })
-  .finally(() => process.exit(failures === 0 ? 0 : 1));
+  .finally(async () => {
+    if (adminTwoFactorSnapshot) {
+      try {
+        const snapshot = adminTwoFactorSnapshot;
+        if (snapshot.existed) {
+          await db.execute(sql`UPDATE user_two_factor SET
+            enabled = ${snapshot.enabled},
+            secret_encrypted = ${snapshot.secretEncrypted},
+            pending_secret_encrypted = ${snapshot.pendingSecretEncrypted},
+            last_used_counter = ${snapshot.lastUsedCounter},
+            updated_at = ${snapshot.updatedAt}
+            WHERE user_id = ${snapshot.userId}`);
+        } else {
+          await db.execute(sql`DELETE FROM user_two_factor WHERE user_id = ${snapshot.userId}`);
+        }
+        log("Configuración 2FA previa del administrador restaurada.");
+      } catch (restoreError) {
+        failures++;
+        console.error("No se pudo restaurar la configuración 2FA del administrador:", restoreError);
+      }
+    }
+    process.exit(failures === 0 ? 0 : 1);
+  });
