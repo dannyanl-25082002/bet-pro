@@ -5,7 +5,8 @@ import crypto from "node:crypto";
 async function seed() {
   // Este seed crea datos ficticios y solo puede ejecutarse en bases explícitamente no productivas.
   // No existe un override que permita habilitarlo en producción.
-  if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") {
+  const seedEnvironment = process.env.NODE_ENV;
+  if (seedEnvironment !== "development" && seedEnvironment !== "test") {
     console.error("Seed bloqueado: define NODE_ENV=development o NODE_ENV=test y usa una base de datos aislada. Para inicializar el superadministrador utiliza el bootstrap seguro.");
     process.exit(1);
   }
