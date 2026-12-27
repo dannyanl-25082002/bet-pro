@@ -98,7 +98,7 @@ async function apiGet<T>(path: string, params: Record<string, string> = {}): Pro
 
   // Construir la query con URLSearchParams evita que los filtros se pierdan
   // por concatenación manual o por caracteres especiales.
-  const url = new URL(path.replace(/^\\/+/, ""), BASE_URL + "/");
+  const url = new URL(path.startsWith("/") ? path.slice(1) : path, BASE_URL + "/");
   for (const [name, rawValue] of Object.entries(params)) {
     const value = String(rawValue ?? "").trim();
     if (!value) throw new Error(`API_FOOTBALL_INVALID_PARAMETER: ${name}`);
