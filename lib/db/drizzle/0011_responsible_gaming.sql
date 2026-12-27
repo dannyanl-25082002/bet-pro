@@ -1,4 +1,8 @@
 ALTER TABLE users ADD COLUMN IF NOT EXISTS age_verified_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS age_verification_status text NOT NULL DEFAULT 'pending';
+UPDATE users SET age_verification_status = 'verified' WHERE age_verified_at IS NOT NULL;
+ALTER TABLE users ADD CONSTRAINT users_age_verification_status_check
+  CHECK (age_verification_status IN ('pending', 'verified', 'rejected'));
 
 CREATE TABLE responsible_gaming_controls (
   user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
