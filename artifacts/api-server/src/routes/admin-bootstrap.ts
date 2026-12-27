@@ -1,10 +1,9 @@
 import { Router } from "express";
 import { timingSafeEqual } from "node:crypto";
-import { db, usersTable, adminRolesTable, adminUserRolesTable } from "@workspace/db";
+import { db, usersTable, adminRolesTable, adminUserRolesTable, auditLogTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { parseRegistration } from "../lib/auth-validation";
 import { hashPassword } from "../lib/auth";
-import { logAudit } from "../lib/audit";
 
 const router = Router();
 
@@ -59,16 +58,13 @@ router.post("/super-admin", async (req, res) => {
       }).returning({ id: usersTable.id, email: usersTable.email });
 
       await tx.insert(adminUserRolesTable).values({ userId: user.id, roleId: role.id, assignedBy: user.id });
+      await tx.insert(auditLogTable).values({
+        action: "bootstrap_super_admin", entityType: "admin_user", entityId: user.id,
+        performedBy: user.id, details: "Primer superadministrador inicializado mediante bootstrap de un solo uso",
+      });
       return user;
     });
 
-    await logAudit({
-      action: "bootstrap_super_admin",
-      entityType: "admin_user",
-      entityId: created.id,
-      performedBy: created.id,
-      details: "Primer superadministrador inicializado mediante bootstrap de un solo uso",
-    });
     return res.status(201).json({ message: "Superadministrador inicializado. Configura 2FA antes de operar.", user: created });
   } catch (err) {
     if (err instanceof Error && err.message === "SUPERADMIN_ALREADY_INITIALIZED") {
