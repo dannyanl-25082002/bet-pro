@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { beginDraining } from "./lib/runtime-state";
 import { runMigrations } from "./lib/migrate";
 import { pool } from "@workspace/db";
+import { initializeSuperAdminFromEnvironment } from "./routes/admin-bootstrap";
 
 const rawPort = process.env["PORT"];
 if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
@@ -22,6 +23,14 @@ const shutdownTimeoutMs = Number.isInteger(configuredShutdownTimeout)
 async function main() {
   // Las migraciones se aplican antes de escuchar: el servidor nunca atiende con un esquema desactualizado.
   if (process.env.RUN_MIGRATIONS !== "false") await runMigrations();
+
+  // No se expone HTTP hasta comprobar/inicializar el primer superadministrador.
+  const bootstrapStatus = await initializeSuperAdminFromEnvironment();
+  if (bootstrapStatus === "created") {
+    logger.info("Primer superadministrador creado desde variables de entorno");
+  } else if (bootstrapStatus === "already-exists") {
+    logger.info("Bootstrap omitido: ya existe un superadministrador");
+  }
 
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
