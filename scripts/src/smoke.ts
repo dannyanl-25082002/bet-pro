@@ -437,6 +437,12 @@ async function main() {
     check("el superadministrador con MFA accede a la gestión de personal",
       staffAccess.status === 200 && Array.isArray(staffAccess.data?.data),
       staffAccess.data);
+    const disableSuperMfa = await api("POST", "/api/auth/2fa/disable", {
+      token: superAdminToken, body: { password: bootstrapBody.password, code: totpCode(superTotpSecret) },
+    });
+    check("el superadministrador no puede desactivar MFA",
+      disableSuperMfa.status === 403 && disableSuperMfa.data?.code === "SUPER_ADMIN_MFA_REQUIRED",
+      disableSuperMfa.data);
     const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
       FROM admin_user_roles ur JOIN admin_roles r ON r.id = ur.role_id WHERE r.key = 'super_admin'`);
     const bootstrapAudit = await db.execute(sql`SELECT id FROM audit_log
