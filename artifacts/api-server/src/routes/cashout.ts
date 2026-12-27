@@ -109,7 +109,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
       }
       const recalculated = calculateCashoutOffer(Number(bet.potentialWin), currentOdds, voidedOriginalOdds, CASHOUT_MARGIN_BPS);
       const quoted = Number(quote.offered_amount);
-      if (Math.abs(recalculated - quoted) > 0.01) throw new Error("CASHOUT_QUOTE_CHANGED");
+      if (Math.round(recalculated * 100) !== Math.round(quoted * 100)) throw new Error("CASHOUT_QUOTE_CHANGED");
       const [claimed] = await tx.update(betsTable).set({
         status: "cashed_out", actualWin: quoted.toFixed(2), settledAt: new Date(),
         adminNotes: "Cash Out aceptado por el usuario",
