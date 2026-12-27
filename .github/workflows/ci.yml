@@ -86,12 +86,12 @@ jobs:
           SEED_ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
       - name: Recorrido de punta a punta (registro, depósito, apuesta, liquidación, retiro)
         run: pnpm --filter @workspace/scripts run smoke
-      - name: Prueba de recuperación MFA break-glass con PostgreSQL
-        run: pnpm --filter @workspace/scripts run mfa-recovery-smoke
         env:
           API_URL: http://localhost:3000
           ADMIN_EMAIL: admin@betpro.cu
           ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
+      - name: Prueba de recuperación MFA break-glass con PostgreSQL
+        run: pnpm --filter @workspace/scripts run mfa-recovery-smoke
       - name: Log de la API
         if: always()
         run: cat api.log
