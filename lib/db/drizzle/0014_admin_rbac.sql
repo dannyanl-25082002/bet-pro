@@ -75,7 +75,7 @@ ON CONFLICT DO NOTHING;
 
 INSERT INTO admin_role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM admin_roles r JOIN admin_permissions p ON p.key IN
- ('dashboard.view','finance.deposits.review','finance.withdrawals.review','reports.view','audit.view')
+ ('dashboard.view','finance.deposits.review','finance.withdrawals.review','finance.withdrawals.second_approve','reports.view','audit.view')
 WHERE r.key = 'finance_admin'
 ON CONFLICT DO NOTHING;
 
