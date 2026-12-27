@@ -43,6 +43,9 @@ const ChartContainer = React.forwardRef<
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId()
   const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`
+  const colorConfig = Object.entries(config).filter(
+    ([, itemConfig]) => itemConfig.theme || itemConfig.color
+  )
 
   return (
     <ChartContext.Provider value={{ config }}>
@@ -53,7 +56,7 @@ const ChartContainer = React.forwardRef<
           Object.fromEntries(
             colorConfig.map(([key, itemConfig]) => [
               `--color-${key}`,
-              itemConfig.theme?.dark || itemConfig.color || "currentColor",
+              itemConfig.color || itemConfig.theme?.light || itemConfig.theme?.dark || "currentColor",
             ]),
           ) as React.CSSProperties
         }
