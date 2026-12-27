@@ -387,7 +387,7 @@ async function main() {
     rollbackCreate = await api("POST", "/api/admin/users", {
       token: admin,
       body: {
-        name: "CI Audit Rollback", username: `ci-audit-rollback-${stamp}`,
+        name: "CI Audit Rollback", username: `ci-ar-${stamp}`,
         email: rollbackEmail, phone: "5355550007", password: "AuditRollback123!", acceptTerms: true,
       },
     });
