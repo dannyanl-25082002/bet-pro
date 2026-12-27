@@ -48,6 +48,7 @@ export const withdrawalsTable = pgTable("withdrawals", {
   reviewedAt: timestamp("reviewed_at"),
   reviewedBy: integer("reviewed_by").references(() => usersTable.id, { onDelete: "set null" }),
   secondApprovedBy: integer("second_approved_by").references(() => usersTable.id, { onDelete: "set null" }),
+  secondApprovalRequired: boolean("second_approval_required").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   withdrawalsUserStatusIdx: index("withdrawals_user_status_idx").on(table.userId, table.status),
