@@ -173,6 +173,11 @@ export async function revokeSession(userId: number, sessionId: string, reason: s
 
 export async function revokeAllSessions(userId: number, reason: string): Promise<number> {
   return db.transaction(async (tx) => {
+    // Serializa el cierre global con createSession, que bloquea la misma fila de usuario.
+    // Así un login concurrente no puede insertar una sesión fuera del conjunto revocado.
+    const [user] = await tx.select({ id: usersTable.id }).from(usersTable)
+      .where(eq(usersTable.id, userId)).for("update");
+    if (!user) return 0;
     const active = await tx.select({ id: authSessionsTable.id }).from(authSessionsTable)
       .where(and(eq(authSessionsTable.userId, userId), isNull(authSessionsTable.revokedAt), gt(authSessionsTable.expiresAt, new Date())));
     if (active.length === 0) return 0;
