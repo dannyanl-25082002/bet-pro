@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins, isTrustedRequestOrigin } from "./security";
+import { API_CONTENT_SECURITY_POLICY, resolveSecret, isAccessPayload, isRefreshPayload, isTwoFactorPayload, parseAllowedOrigins, isTrustedRequestOrigin } from "./security";
 import { normalizeEmail, validatePassword, parseRegistration } from "./auth-validation";
 import { hashRateLimitKey } from "./rate-limit-key";
 import { buildPasswordResetEmail } from "./mailer-template";
@@ -116,4 +116,19 @@ test("email de recuperación incluye el enlace", () => {
   assert.equal(email.to, "a@b.com");
   assert.ok(email.text.includes("https://app.test/reset-password?token=abc"));
   assert.ok(email.html.includes("https://app.test/reset-password?token=abc"));
+});
+
+
+test("API CSP: bloquea recursos, scripts, formularios y framing", () => {
+  const directives = new Map(
+    API_CONTENT_SECURITY_POLICY.split(";").map((part) => {
+      const [name, ...values] = part.trim().split(/\\s+/);
+      return [name, values];
+    }),
+  );
+  assert.deepEqual(directives.get("default-src"), ["'none'"]);
+  assert.deepEqual(directives.get("frame-ancestors"), ["'none'"]);
+  assert.deepEqual(directives.get("base-uri"), ["'none'"]);
+  assert.deepEqual(directives.get("form-action"), ["'none'"]);
+  assert.equal(directives.has("script-src"), false);
 });
