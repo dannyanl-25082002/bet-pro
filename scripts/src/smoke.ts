@@ -41,6 +41,7 @@ interface ApiResult<T = any> {
 
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
+let ciSuperAdminToken: string | undefined;
 
 async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
@@ -418,6 +419,7 @@ async function main() {
       body: { tempToken: superLoginChallenge.data?.tempToken, code: totpCode(superTotpSecret) },
     });
     const superAdminToken: string = superVerified.data?.accessToken;
+    ciSuperAdminToken = superAdminToken;
     check("el superadministrador puede iniciar sesión con MFA",
       superLoginChallenge.data?.twoFactorRequired === true && superVerified.status === 200 && !!superAdminToken,
       superVerified.data);
@@ -817,6 +819,14 @@ async function main() {
     });
     check("el primer aprobador no puede completar la segunda aprobación",
       sameApprover.status === 403, sameApprover.data);
+    const genericAdminBlock = await api("POST", `/api/admin/users/${financeAdminId}/block`, { token: admin });
+    check("un administrador general no puede bloquear cuentas administrativas",
+      genericAdminBlock.status === 403, genericAdminBlock.data);
+    const genericAdminReset = await api("POST", `/api/admin/users/${financeAdminId}/reset-password`, {
+      token: admin, body: { newPassword: "ResetSmoke123x" },
+    });
+    check("un administrador general no puede restablecer contraseñas administrativas",
+      genericAdminReset.status === 403, genericAdminReset.data);
     const secondApproval = await api("POST", `/api/withdrawals/${dualWithdrawalId}/review`, {
       token: financeAdminToken, body: { action: "completed", adminNotes: "Segunda aprobación de prueba" },
     });
@@ -831,7 +841,11 @@ async function main() {
     } else {
       await db.execute(sql`DELETE FROM settings WHERE key = 'withdrawal_second_approval_threshold'`);
     }
-    await api("POST", `/api/admin/users/${financeAdminId}/block`, { token: admin });
+    if (ciSuperAdminToken) {
+      await api("POST", `/api/admin/staff/${financeAdminId}/block`, { token: ciSuperAdminToken });
+    } else {
+      await db.execute(sql`UPDATE users SET status = 'blocked', updated_at = NOW() WHERE id = ${financeAdminId}`);
+    }
     await api("POST", `/api/admin/users/${dualApprovalUserId}/block`, { token: admin });
   }
 
