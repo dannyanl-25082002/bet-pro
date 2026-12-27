@@ -456,6 +456,59 @@ async function main() {
     check("el superadministrador puede editar permisos de un rol personalizado",
       customRoleUpdate.status === 200 && customRoleUpdate.data?.permissions?.length === 2,
       customRoleUpdate.data);
+
+    // Carrera real PostgreSQL: escrituras simultáneas sobre un rol deben serializarse
+    // y nunca dejar permisos parcialmente borrados/insertados.
+    const concurrentPermissionSets = Array.from({ length: 12 }, (_, index) =>
+      index % 2 === 0 ? ["support.manage"] : ["support.manage", "users.read"]);
+    const concurrentPermissionWrites = await Promise.all(concurrentPermissionSets.map(permissions =>
+      api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+        token: superAdminToken, body: { permissions },
+      })));
+    const finalPermissionRows = await db.execute(sql`SELECT p.key FROM admin_role_permissions rp
+      JOIN admin_permissions p ON p.id = rp.permission_id
+      WHERE rp.role_id = ${customRoleId} ORDER BY p.key`);
+    const finalPermissionKeys = (finalPermissionRows.rows as Array<{ key: string }>).map(row => row.key);
+    const completePermissionSet =
+      JSON.stringify(finalPermissionKeys) === JSON.stringify(["support.manage"]) ||
+      JSON.stringify(finalPermissionKeys) === JSON.stringify(["support.manage", "users.read"]);
+    const concurrentPermissionAudit = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+      WHERE entity_id = ${customRoleId} AND action = 'update_admin_role_permissions'`);
+    check("12 revocaciones/asignaciones concurrentes de permisos terminan sin estado parcial",
+      concurrentPermissionWrites.every(result => result.status === 200) && completePermissionSet &&
+      Number((concurrentPermissionAudit.rows[0] as { count: number }).count) === 13,
+      { statuses: concurrentPermissionWrites.map(result => result.status), finalPermissionKeys, auditCount: concurrentPermissionAudit.rows[0] });
+
+    const customStaffEmail = `ci-custom-staff-${stamp}@example.test`;
+    const customStaffCreate = await api("POST", "/api/admin/staff", {
+      token: superAdminToken,
+      body: {
+        name: "CI Custom Role Staff", username: `ci-custom-${stamp}`, email: customStaffEmail,
+        phone: "5355550006", password: "CustomStaff123!", acceptTerms: true, roleKey: customRoleKey,
+      },
+    });
+    const customStaffId = Number(customStaffCreate.data?.id);
+    check("se puede asignar un rol personalizado a un administrador",
+      customStaffCreate.status === 201 && Number.isSafeInteger(customStaffId), customStaffCreate.data);
+    if (Number.isSafeInteger(customStaffId)) {
+      const assignmentTargets = Array.from({ length: 10 }, (_, index) =>
+        index % 2 === 0 ? customRoleKey : "support_admin");
+      const concurrentAssignments = await Promise.all(assignmentTargets.map(roleKey =>
+        api("PATCH", `/api/admin/staff/${customStaffId}/role`, {
+          token: superAdminToken, body: { roleKey },
+        })));
+      const assignedRows = await db.execute(sql`SELECT r.key FROM admin_user_roles ur
+        JOIN admin_roles r ON r.id = ur.role_id WHERE ur.user_id = ${customStaffId}`);
+      const assignmentAudit = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+        WHERE entity_id = ${customStaffId} AND action = 'change_admin_role'`);
+      check("10 cambios concurrentes de rol dejan una sola asignación válida y cada cambio auditado",
+        concurrentAssignments.every(result => result.status === 200) &&
+        assignedRows.rows.length === 1 &&
+        [customRoleKey, "support_admin"].includes(String((assignedRows.rows[0] as { key: string } | undefined)?.key)) &&
+        Number((assignmentAudit.rows[0] as { count: number }).count) === 10,
+        { statuses: concurrentAssignments.map(result => result.status), assignedRows: assignedRows.rows, auditCount: assignmentAudit.rows[0] });
+      await api("POST", `/api/admin/staff/${customStaffId}/block`, { token: superAdminToken });
+    }
     const forbiddenCustomRole = await api("POST", "/api/admin/staff/roles", {
       token: superAdminToken,
       body: { key: `ci_privileged_${stamp}`, name: "CI Privileged Role", permissions: ["admins.manage"] },
