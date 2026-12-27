@@ -36,7 +36,7 @@ export default function AdminStaffPage() {
       setStaff(staffResult.data);
       setRoles(roleResult.data);
       setPermissions(permissionResult.data.filter(p => p.key !== "admins.manage"));
-      setRoleDrafts(Object.fromEntries(roleResult.data.filter(r => !r.isSystem).map(r => [r.id, r.permissions])));
+      setRoleDrafts(Object.fromEntries(roleResult.data.filter(r => !r.isSystem).map(r => [r.id, r.permissions])) as Record<number, string[]>);
       setWithdrawalThreshold(String(thresholdResult.secondApprovalThreshold));
     } catch (err) {
       setError((err as Error).message || "No se pudo cargar el personal. Esta sección requiere permisos de superadministrador y MFA.");
