@@ -377,19 +377,11 @@ async function main() {
   check("verificar TOTP completa el login y entrega access token", verifiedAdmin.status === 200 && !!admin && !!refreshCookie, verifiedAdmin.data);
   if (!admin) throw new Error("La verificación 2FA no creó una sesión de admin");
 
-  // Fuerza un fallo de auditoría para demostrar que la mutación administrativa revierte.
+  // Fuerza un fallo de auditoría mediante una restricción temporal en PostgreSQL.
+  // NOT VALID evita revisar filas históricas, pero bloquea cualquier nueva fila que incumpla la condición.
   const rollbackEmail = `ci-audit-rollback-${stamp}@example.test`;
-  await db.execute(sql`CREATE OR REPLACE FUNCTION ci_reject_admin_audit() RETURNS trigger AS $
-    BEGIN
-      IF NEW.action = 'create_user' AND NEW.details LIKE '%ci-audit-rollback%' THEN
-        RAISE EXCEPTION 'CI audit failure injection';
-      END IF;
-      RETURN NEW;
-    END;
-  $ LANGUAGE plpgsql`);
-  await db.execute(sql`DROP TRIGGER IF EXISTS ci_reject_admin_audit_trigger ON audit_log`);
-  await db.execute(sql`CREATE TRIGGER ci_reject_admin_audit_trigger BEFORE INSERT ON audit_log
-    FOR EACH ROW EXECUTE FUNCTION ci_reject_admin_audit()`);
+  await db.execute(sql`ALTER TABLE audit_log ADD CONSTRAINT ci_reject_admin_audit_check
+    CHECK (action <> 'create_user' OR details NOT LIKE '%ci-audit-rollback%') NOT VALID`);
   let rollbackCreate: ApiResult;
   try {
     rollbackCreate = await api("POST", "/api/admin/users", {
@@ -400,8 +392,7 @@ async function main() {
       },
     });
   } finally {
-    await db.execute(sql`DROP TRIGGER IF EXISTS ci_reject_admin_audit_trigger ON audit_log`);
-    await db.execute(sql`DROP FUNCTION IF EXISTS ci_reject_admin_audit()`);
+    await db.execute(sql`ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS ci_reject_admin_audit_check`);
   }
   const rolledBackUser = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${rollbackEmail}) LIMIT 1`);
   check("un fallo de auditoría revierte la creación de usuario en la misma transacción",
