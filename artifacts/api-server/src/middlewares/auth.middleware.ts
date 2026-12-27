@@ -74,11 +74,17 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
  * (/api/auth/2fa/*) hasta que lo active. Actívalo cuando todos los admins ya tengan 2FA configurado.
  */
 async function adminMissingRequiredTwoFactor(req: Request): Promise<boolean> {
-  if (process.env.REQUIRE_ADMIN_2FA !== "true") return false;
   if (req.originalUrl.startsWith("/api/auth/2fa")) return false;
   const [record] = await db.select({ enabled: userTwoFactorTable.enabled }).from(userTwoFactorTable)
     .where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
-  return !record?.enabled;
+  if (record?.enabled) return false;
+  if (process.env.REQUIRE_ADMIN_2FA === "true") return true;
+  const superAdminRole = await db.select({ userId: adminUserRolesTable.userId })
+    .from(adminUserRolesTable)
+    .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+    .where(and(eq(adminUserRolesTable.userId, req.userId!), eq(adminRolesTable.key, "super_admin")))
+    .limit(1);
+  return superAdminRole.length > 0;
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
