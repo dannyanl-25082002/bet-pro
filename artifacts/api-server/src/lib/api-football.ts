@@ -75,6 +75,23 @@ async function updateState(patch: Partial<QuotaState>) {
   });
 }
 
+function safeProviderError(value: unknown): string {
+  const entries = Array.isArray(value)
+    ? value.map((item, index) => [String(index), item] as const)
+    : value && typeof value === "object"
+      ? Object.entries(value as Record<string, unknown>)
+      : [["provider", value] as const];
+  const summary = entries.slice(0, 4).map(([key, detail]) => {
+    const safeKey = String(key).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "provider";
+    const safeValue = String(detail ?? "unknown")
+      .replace(/(?:api[-_ ]?key|authorization|token|secret)\s*[:=]\s*[^,;\s]+/gi, "$1=[redacted]")
+      .replace(/[\r\n\t]+/g, " ")
+      .slice(0, 140);
+    return `${safeKey}:${safeValue}`;
+  });
+  return summary.join("; ").slice(0, 500) || "unspecified provider error";
+}
+
 async function apiGet<T>(path: string): Promise<T[]> {
   const key = process.env.API_FOOTBALL_KEY?.trim();
   if (!key) throw new Error("API_FOOTBALL_KEY_MISSING");
@@ -83,12 +100,16 @@ async function apiGet<T>(path: string): Promise<T[]> {
     headers: { "x-apisports-key": key, accept: "application/json" },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error(`API_FOOTBALL_HTTP_${response.status}`);
-  const body = await response.json() as ProviderResponse<T>;
-  if (body.errors && (Array.isArray(body.errors) ? body.errors.length : Object.keys(body.errors).length)) {
-    throw new Error("API_FOOTBALL_PROVIDER_ERROR");
+  let body: ProviderResponse<T> | null = null;
+  try { body = await response.json() as ProviderResponse<T>; } catch { /* provider may return non-JSON */ }
+  if (!response.ok) {
+    const detail = body?.errors ? safeProviderError(body.errors) : response.statusText || "no response details";
+    throw new Error(`API_FOOTBALL_HTTP_${response.status}: ${detail}`);
   }
-  return Array.isArray(body.response) ? body.response : [];
+  if (body?.errors && (Array.isArray(body.errors) ? body.errors.length : Object.keys(body.errors).length)) {
+    throw new Error(`API_FOOTBALL_PROVIDER_ERROR: ${safeProviderError(body.errors)}`);
+  }
+  return Array.isArray(body?.response) ? body.response : [];
 }
 
 function fixtureStatus(short: string): "upcoming" | "live" | "suspended" {
