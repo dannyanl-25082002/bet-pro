@@ -176,12 +176,6 @@ router.patch("/users/:id", requirePermission("users.manage"), async (req, res) =
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
     if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
     // La gestión genérica se limita a usuarios finales.
-    const losesAdmin = target.role === "admin" && ((role !== undefined && role !== "admin") || status === "blocked");
-    if (losesAdmin) {
-      if (userId === req.userId) return res.status(400).json({ error: "No puedes quitarte el rol de admin ni bloquear tu propia cuenta" });
-      if (!(await otherActiveAdminExists(userId))) return res.status(400).json({ error: "Debe quedar al menos un administrador activo" });
-    }
-
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (name !== undefined) updates.name = name.trim();
     if (phone !== undefined) updates.phone = phone.trim();
@@ -204,8 +198,6 @@ router.delete("/users/:id", requirePermission("users.manage"), async (req, res) 
     if (userId === req.userId) return res.status(400).json({ error: "No puedes eliminar tu propia cuenta" });
     const [target] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!target) return res.status(404).json({ error: "Usuario no encontrado" });
-    if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
-
     if (target.role === "admin") return res.status(403).json({ error: "Las cuentas administrativas solo se gestionan desde el módulo de superadministrador" });
     // Un usuario con historial (apuestas, dinero, soporte o auditoría) no se borra: se bloquea. Así no se pierde el rastro contable.
     const history = await db.execute(sql`SELECT
