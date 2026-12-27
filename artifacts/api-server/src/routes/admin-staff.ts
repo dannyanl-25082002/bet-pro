@@ -70,6 +70,7 @@ router.patch("/:userId/role", requireSuperAdmin, async (req, res) => {
     if (!isAssignableRole(roleKey)) return res.status(400).json({ error: "Rol administrativo no válido" });
     if (userId === req.userId) return res.status(400).json({ error: "No puedes cambiar tu propio rol desde esta sesión" });
     const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12002)`);
       const [target] = await tx.select({ id: usersTable.id, role: usersTable.role }).from(usersTable)
         .where(eq(usersTable.id, userId)).for("update").limit(1);
       if (!target || target.role !== "admin") throw new Error("ADMIN_NOT_FOUND");
@@ -107,23 +108,31 @@ router.post("/:userId/block", requireSuperAdmin, async (req, res) => {
     const userId = Number(req.params.userId);
     if (!Number.isSafeInteger(userId) || userId <= 0) return res.status(400).json({ error: "ID no válido" });
     if (userId === req.userId) return res.status(400).json({ error: "No puedes bloquear tu propia cuenta" });
-    const superAdmin = await db.select({ id: adminUserRolesTable.userId }).from(adminUserRolesTable)
-      .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
-      .where(and(eq(adminUserRolesTable.userId, userId), eq(adminRolesTable.key, "super_admin"))).limit(1);
-    if (superAdmin.length) {
-      const active = await db.select({ count: sql<number>`count(*)::int` }).from(adminUserRolesTable)
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12002)`);
+      const [target] = await tx.select({ id: usersTable.id, status: usersTable.status }).from(usersTable)
+        .where(and(eq(usersTable.id, userId), eq(usersTable.role, "admin"))).for("update").limit(1);
+      if (!target) throw new Error("ADMIN_NOT_FOUND");
+      const isSuperAdmin = await tx.select({ id: adminUserRolesTable.userId }).from(adminUserRolesTable)
         .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
-        .innerJoin(usersTable, eq(adminUserRolesTable.userId, usersTable.id))
-        .where(and(eq(adminRolesTable.key, "super_admin"), eq(usersTable.status, "active"), ne(usersTable.id, userId)));
-      if (Number(active[0]?.count ?? 0) === 0) return res.status(409).json({ error: "No puedes bloquear el último superadministrador activo" });
-    }
-    const [updated] = await db.update(usersTable).set({ status: "blocked", updatedAt: new Date() })
-      .where(and(eq(usersTable.id, userId), eq(usersTable.role, "admin"))).returning({ id: usersTable.id });
-    if (!updated) return res.status(404).json({ error: "Administrador no encontrado" });
+        .where(and(eq(adminUserRolesTable.userId, userId), eq(adminRolesTable.key, "super_admin"))).limit(1);
+      if (isSuperAdmin.length) {
+        const active = await tx.select({ count: sql<number>`count(*)::int` }).from(adminUserRolesTable)
+          .innerJoin(adminRolesTable, eq(adminUserRolesTable.roleId, adminRolesTable.id))
+          .innerJoin(usersTable, eq(adminUserRolesTable.userId, usersTable.id))
+          .where(and(eq(adminRolesTable.key, "super_admin"), eq(usersTable.status, "active"), ne(usersTable.id, userId)));
+        if (Number(active[0]?.count ?? 0) === 0) throw new Error("LAST_SUPERADMIN");
+      }
+      const [row] = await tx.update(usersTable).set({ status: "blocked", updatedAt: new Date() })
+        .where(and(eq(usersTable.id, userId), eq(usersTable.status, "active"))).returning({ id: usersTable.id });
+      return row ?? { id: userId };
+    });
     await revokeAllSessions(userId, "admin_blocked");
-    await logAudit({ action: "block_admin", entityType: "admin_user", entityId: userId, performedBy: req.userId!, details: "Cuenta administrativa bloqueada" });
+    await logAudit({ action: "block_admin", entityType: "admin_user", entityId: updated.id, performedBy: req.userId!, details: "Cuenta administrativa bloqueada" });
     return res.json({ message: "Administrador bloqueado" });
   } catch (err) {
+    if (err instanceof Error && err.message === "ADMIN_NOT_FOUND") return res.status(404).json({ error: "Administrador no encontrado" });
+    if (err instanceof Error && err.message === "LAST_SUPERADMIN") return res.status(409).json({ error: "No puedes bloquear el último superadministrador activo" });
     req.log.error(err);
     return res.status(500).json({ error: "No se pudo bloquear el administrador" });
   }
@@ -158,7 +167,7 @@ router.post("/roles", requireSuperAdmin, async (req, res) => {
     if (typeof key !== "string" || !/^[a-z][a-z0-9_]{2,39}$/.test(key) || typeof name !== "string" || name.trim().length < 3 || name.trim().length > 80) {
       return res.status(400).json({ error: "Clave o nombre de rol no válido" });
     }
-    if (!Array.isArray(permissions) || permissions.length === 0 || permissions.length > 40 || !permissions.every((p: unknown) => typeof p === "string")) {
+    if (!Array.isArray(permissions) || permissions.length === 0 || permissions.length > 40 || !permissions.every((p: unknown) => typeof p === "string") || new Set(permissions).size !== permissions.length) {
       return res.status(400).json({ error: "Debes indicar permisos válidos para el rol" });
     }
     if (permissions.includes("admins.manage")) return res.status(400).json({ error: "La gestión de administradores es exclusiva del superadministrador" });
@@ -185,7 +194,7 @@ router.put("/roles/:roleId/permissions", requireSuperAdmin, async (req, res) => 
     const roleId = Number(req.params.roleId);
     const permissions = req.body?.permissions;
     if (!Number.isSafeInteger(roleId) || roleId <= 0) return res.status(400).json({ error: "ID de rol no válido" });
-    if (!Array.isArray(permissions) || permissions.length > 40 || !permissions.every((p: unknown) => typeof p === "string")) return res.status(400).json({ error: "Lista de permisos no válida" });
+    if (!Array.isArray(permissions) || permissions.length > 40 || !permissions.every((p: unknown) => typeof p === "string") || new Set(permissions).size !== permissions.length) return res.status(400).json({ error: "Lista de permisos no válida" });
     if (permissions.includes("admins.manage")) return res.status(400).json({ error: "La gestión de administradores es exclusiva del superadministrador" });
     const result = await db.transaction(async (tx) => {
       const [role] = await tx.select().from(adminRolesTable).where(eq(adminRolesTable.id, roleId)).for("update").limit(1);
