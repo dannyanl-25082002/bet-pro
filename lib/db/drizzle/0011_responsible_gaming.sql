@@ -89,8 +89,13 @@ DECLARE
   daily_total numeric(18,2);
   weekly_total numeric(18,2);
   monthly_total numeric(18,2);
+  legacy_excluded_until timestamptz;
 BEGIN
   PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+  SELECT self_excluded_until INTO legacy_excluded_until FROM users WHERE id = NEW.user_id;
+  IF legacy_excluded_until IS NOT NULL AND legacy_excluded_until > now() THEN
+    RAISE EXCEPTION 'RESPONSIBLE_GAMING_SELF_EXCLUDED' USING ERRCODE = 'P0001';
+  END IF;
   SELECT * INTO control FROM responsible_gaming_controls WHERE user_id = NEW.user_id;
   IF FOUND THEN
     IF control.self_exclusion_permanent OR (control.self_excluded_until IS NOT NULL AND control.self_excluded_until > now())
