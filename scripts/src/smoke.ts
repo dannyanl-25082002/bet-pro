@@ -73,6 +73,18 @@ async function api<T = any>(method: string, path: string, options: { token?: str
   return { status: response.status, data };
 }
 
+
+async function refreshWithCookie(cookie: string): Promise<{ status: number; data: any }> {
+  const response = await fetch(`${BASE}/api/auth/refresh`, {
+    method: "POST",
+    headers: { Cookie: cookie },
+  });
+  const text = await response.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: response.status, data };
+}
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const cents = (value: number) => Math.round(value * 100);
 // Misma regla que el servidor: cuota total y pago redondeados a 2 decimales, mitad hacia arriba.
@@ -219,6 +231,18 @@ async function main() {
   const sessionListA = await api("GET", "/api/auth/sessions", { token });
   const sessionA = sessionListA.data?.sessions?.[0];
   check("la sesión de registro aparece en el listado con dispositivo y marca actual", sessionListA.status === 200 && sessionListA.data?.sessions?.length === 1 && sessionA?.current === true && !!sessionA?.id, sessionListA.data);
+
+  // Carrera real: dos peticiones presentan exactamente el mismo refresh token al mismo tiempo.
+  const loginRace = await api("POST", "/api/auth/login", { body: { email, password } });
+  const raceAccessToken: string = loginRace.data?.accessToken;
+  const raceCookie = refreshCookie;
+  const [raceA, raceB] = await Promise.all([
+    refreshWithCookie(raceCookie!),
+    refreshWithCookie(raceCookie!),
+  ]);
+  const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+  check("dos refresh concurrentes del mismo token producen exactamente un éxito y un rechazo", loginRace.status === 200 && !!raceCookie && raceStatuses[0] === 200 && raceStatuses[1] === 401, { raceA, raceB });
+  check("la carrera concurrente detecta replay y revoca la sesión/familia", (await api("GET", "/api/users/me", { token: raceAccessToken })).status === 401);
 
   // Reutilizar el refresh token ya consumido debe revocar toda su sesión/familia.
   refreshCookie = firstRefreshCookie;
