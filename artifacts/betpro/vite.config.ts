@@ -25,12 +25,12 @@ if (!basePath) {
   );
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: basePath,
   plugins: [
     react(),
     tailwindcss(),
-    ...(process.env.NODE_ENV !== "production" &&
+    ...(mode !== "production" &&
     process.env.REPL_ID !== undefined
       ? [
           await import("@replit/vite-plugin-cartographer").then((m) =>
@@ -68,4 +68,4 @@ export default defineConfig({
     port,
     host: "0.0.0.0",
   },
-});
+}));
