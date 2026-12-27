@@ -32,13 +32,13 @@ No se implementan bonos de efectivo, créditos retirables, rollover ni conversi�
 
 ## Migración
 
-Aplicar lib/db/drizzle/0012_cashout_promotions.sql después de la migración 0011. El journal Drizzle queda actualizado al índice 12.
+Aplicar las migraciones 0012_cashout_promotions.sql y 0013_cashout_idempotency_type.sql después de la migración 0011. La migración 0013 amplía la restricción de financial_request_idempotency para aceptar bet, withdrawal y cashout; no modifica la migración histórica 0007 y es compatible con bases que ya la aplicaron. El journal Drizzle queda actualizado al índice 13.
 
 ## Verificación requerida
 
 1. Ejecutar typecheck y build de API y frontend.
 2. Ejecutar pruebas unitarias de cálculo de Cash Out.
-3. Aplicar la migración sobre PostgreSQL limpio y sobre una base con migraciones 0000–0011.
+3. Aplicar las migraciones 0012 y 0013 sobre PostgreSQL limpio y sobre una base que ya tenga aplicadas las migraciones 0000–0012; comprobar que la restricción acepta cashout y sigue rechazando tipos desconocidos.
 4. Probar cotización vencida, mercado bloqueado, cuota cambiada, apuesta liquidada, fondos inconsistentes y doble aceptación concurrente.
 5. Probar claves promocionales inválidas, vigencia, límite global, límite por usuario, reintento idempotente y límite de ganancia máxima.
 6. Verificar que cashouts y promociones no alteren el importe apostado ni permitan retirar fondos retenidos indebidamente.
