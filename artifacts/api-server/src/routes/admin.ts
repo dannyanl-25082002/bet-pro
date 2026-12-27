@@ -3,7 +3,7 @@ import { db, usersTable, eventsTable, userPaymentBalancesTable, depositsTable, w
 import { eq, desc, like, and, sql, or, ilike, inArray, getTableColumns, type SQL } from "drizzle-orm";
 import { requireAdmin, requirePermission } from "../middlewares/auth.middleware";
 import { hashPassword } from "../lib/auth";
-import { logAudit, writeAudit } from "../lib/audit";
+import { writeAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { parsePaging, escapeLike } from "../lib/paging";
 import { parseRegistration, validatePassword } from "../lib/auth-validation";
@@ -613,13 +613,15 @@ router.put("/payment-info", requirePermission("settings.manage"), async (req, re
   try {
     const { transfermovil, enzona, saldoMovil, crypto } = req.body;
     const value = JSON.stringify({ transfermovil, enzona, saldoMovil, crypto });
-    const existing = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
-    if (existing.length > 0) {
-      await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "payment_info"));
-    } else {
-      await db.insert(settingsTable).values({ key: "payment_info", value });
-    }
-    await logAudit({ action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+    await db.transaction(async (tx) => {
+      const existing = await tx.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
+      if (existing.length > 0) {
+        await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "payment_info"));
+      } else {
+        await tx.insert(settingsTable).values({ key: "payment_info", value });
+      }
+      await writeAudit(tx, { action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+    });
     return res.json({ transfermovil, enzona, saldoMovil, crypto });
   } catch (err) {
     req.log.error(err);
@@ -650,10 +652,12 @@ router.put("/betting-settings", requirePermission("settings.manage"), async (req
       return res.status(400).json({ error: "Los límites configurados no son válidos" });
     }
     const value = JSON.stringify(next);
-    const [existing] = await db.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
-    if (existing) await db.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "betting_settings"));
-    else await db.insert(settingsTable).values({ key: "betting_settings", value });
-    await logAudit({ action: "update_betting_settings", entityType: "settings", performedBy: req.userId!, details: value });
+    await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(settingsTable).where(eq(settingsTable.key, "betting_settings")).limit(1);
+      if (existing) await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(eq(settingsTable.key, "betting_settings"));
+      else await tx.insert(settingsTable).values({ key: "betting_settings", value });
+      await writeAudit(tx, { action: "update_betting_settings", entityType: "settings", performedBy: req.userId!, details: value });
+    });
     return res.json(next);
   } catch (err) {
     req.log.error(err);
