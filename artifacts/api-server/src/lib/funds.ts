@@ -2,6 +2,7 @@ import { db, depositsTable, withdrawalsTable, usersTable, userPaymentBalancesTab
 import { and, asc, eq, sql } from "drizzle-orm";
 import { recordFinancialOperation } from "./financial-operations";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
+import { writeAudit } from "./audit";
 
 export type PaymentMethod = "transfermovil" | "enzona" | "saldo_movil" | "crypto";
 
@@ -107,7 +108,7 @@ export async function settleBetFunding(
   status: "won" | "lost" | "cancelled",
   payout = 0,
   notes?: string,
-  options?: { resolvePendingSelections?: boolean; performedBy?: number; source?: string },
+  options?: { resolvePendingSelections?: boolean; performedBy?: number; source?: string; auditAction?: string; auditDetails?: string },
 ): Promise<"funded" | "legacy" | "already"> {
   await seedExistingBalances(userId);
   return db.transaction(async (tx) => {
@@ -133,6 +134,12 @@ export async function settleBetFunding(
         betId, userId, performedBy: options.performedBy, outcome: status,
         notes: notes ?? "", metadata: { source: options.source ?? "admin" },
       });
+      if (options.auditAction) {
+        await writeAudit(tx, {
+          action: options.auditAction, entityType: "bet", entityId: betId,
+          performedBy: options.performedBy, details: options.auditDetails ?? notes ?? "",
+        });
+      }
     }
 
     const allocations = await tx.select().from(betFundingAllocationsTable)
