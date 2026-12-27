@@ -46,6 +46,8 @@ Requisitos:
 4. Iniciar sesión y configurar MFA. El superadministrador no puede acceder a las funciones de administración global hasta que MFA esté habilitado.
 5. Retirar el secreto de bootstrap del entorno después de inicializar la cuenta.
 
+La activación de MFA revoca todas las sesiones existentes y exige un nuevo inicio de sesión con TOTP. El rol superadministrador no puede desactivar MFA mediante la API; la recuperación de pérdida del segundo factor debe seguir un procedimiento operativo fuera de banda, autorizado y auditado.
+
 El endpoint usa comparación de secreto en tiempo constante, bloqueo transaccional y comprueba que no exista ya un superadministrador. El endpoint no crea usuarios de demostración.
 
 ## Migraciones
@@ -69,7 +71,7 @@ El workflow CI contiene:
 - recorrido de extremo a extremo con PostgreSQL real;
 - prueba de reconocimiento de una base creada desde `database_init.sql`.
 
-Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos y separación entre gestión de usuarios finales y cuentas administrativas.
+Los tests añadidos cubren la persistencia de la segunda aprobación ante cambios de umbral. El smoke de PostgreSQL comprueba bootstrap concurrente de un único superadministrador, MFA obligatorio en rutas administrativas, revocación de sesiones antiguas al activar MFA, prohibición de desactivar MFA al superadministrador, acceso RBAC, autoaprobación financiera prohibida, primera/segunda aprobación con administradores distintos y separación entre gestión de usuarios finales y cuentas administrativas.
 
 ## Pendiente antes de cerrar la fase
 
