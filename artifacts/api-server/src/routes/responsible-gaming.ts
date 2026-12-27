@@ -196,7 +196,7 @@ router.post("/admin/users/:id/age-verification", requireAdmin, async (req, res) 
       await tx.execute(sql`INSERT INTO responsible_gaming_audit (user_id, actor_user_id, action, details)
         VALUES (${userId}, ${req.userId}, 'admin_review',
           ${JSON.stringify({ type: "age_verification", verified, reason: reason.trim() })}::jsonb)`);
-      return updated.rows[0] as { id: number; age_verified_at: Date | null };
+      return updated.rows[0] as { id: number; age_verified_at: Date | null; age_verification_status: string };
     });
     if (!result) return res.status(404).json({ error: "Usuario no encontrado" });
     return res.json({ userId: result.id, ageVerifiedAt: result.age_verified_at, status: result.age_verification_status });
