@@ -18,6 +18,20 @@ function envNumber(name: string, fallback: number): number {
 const DEPOSIT_LIMITS = { min: envNumber("MIN_DEPOSIT", 1), max: envNumber("MAX_DEPOSIT", 1_000_000) };
 const MAX_PENDING_DEPOSITS = 5;
 
+async function isPaymentMethodEnabled(method: string): Promise<boolean> {
+  if (method === "crypto") return false;
+  const [setting] = await db.select({ value: settingsTable.value }).from(settingsTable)
+    .where(eq(settingsTable.key, "payment_info")).limit(1);
+  if (!setting) return false;
+  try {
+    const config = JSON.parse(setting.value) as Record<string, { enabled?: boolean }>;
+    const key = method === "saldo_movil" ? "saldoMovil" : method;
+    return config[key]?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
 function isUniqueViolation(err: unknown): boolean {
   const code = (err as { code?: string; cause?: { code?: string } } | null);
   return code?.code === "23505" || code?.cause?.code === "23505";
@@ -70,6 +84,9 @@ router.post("/", requireAuth, async (req, res) => {
     const parsed = parseDepositInput(req.body, DEPOSIT_LIMITS);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount, method, fromPhone, reference, txHash, proofImageUrl, notes } = parsed.value;
+    if (!(await isPaymentMethodEnabled(method))) {
+      return res.status(409).json({ error: "Este método de depósito no está habilitado actualmente. Consulta los métodos disponibles en la pantalla de depósitos." });
+    }
 
     const [{ count: pendingCount }] = await db.select({ count: sql<number>`count(*)::int` }).from(depositsTable)
       .where(and(eq(depositsTable.userId, req.userId!), eq(depositsTable.status, "pending")));
