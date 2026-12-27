@@ -60,11 +60,11 @@ BEGIN
       RAISE EXCEPTION 'RESPONSIBLE_GAMING_COOL_OFF' USING ERRCODE = 'P0001';
     END IF;
     SELECT COALESCE(SUM(amount),0) INTO daily_losses FROM bets
-      WHERE user_id = NEW.user_id AND status = 'lost' AND created_at >= date_trunc('day', now());
+      WHERE user_id = NEW.user_id AND status IN ('lost','pending') AND created_at >= date_trunc('day', now());
     SELECT COALESCE(SUM(amount),0) INTO weekly_losses FROM bets
-      WHERE user_id = NEW.user_id AND status = 'lost' AND created_at >= date_trunc('week', now());
+      WHERE user_id = NEW.user_id AND status IN ('lost','pending') AND created_at >= date_trunc('week', now());
     SELECT COALESCE(SUM(amount),0) INTO monthly_losses FROM bets
-      WHERE user_id = NEW.user_id AND status = 'lost' AND created_at >= date_trunc('month', now());
+      WHERE user_id = NEW.user_id AND status IN ('lost','pending') AND created_at >= date_trunc('month', now());
     IF control.daily_loss_limit IS NOT NULL AND daily_losses + NEW.amount > control.daily_loss_limit THEN
       RAISE EXCEPTION 'RESPONSIBLE_GAMING_DAILY_LOSS_LIMIT' USING ERRCODE = 'P0001';
     END IF;
