@@ -15,6 +15,7 @@ import TermsPage from "@/pages/terms";
 import VerifyEmailPage from "@/pages/verify-email";
 import PrivacyPage from "@/pages/privacy";
 import ResponsibleGamingPage from "@/pages/responsible-gaming";
+import ResponsibleGamingControlsPage from "@/pages/responsible-gaming-controls";
 import HomePage from "@/pages/home";
 import SportPage from "@/pages/sport";
 import EventPage from "@/pages/event";
@@ -87,6 +88,7 @@ function Router() {
       <Route path="/terms" component={TermsPage} />
       <Route path="/privacy" component={PrivacyPage} />
       <Route path="/responsible-gaming" component={ResponsibleGamingPage} />
+      <Route path="/responsible-gaming/manage">{() => <PrivateRoute component={ResponsibleGamingControlsPage} />}</Route>
       <Route path="/forgot-password" component={ForgotPasswordPage} />
       <Route path="/reset-password" component={ResetPasswordPage} />
       <Route path="/admin">{() => <PrivateRoute component={AdminDashboard} adminOnly />}</Route>
