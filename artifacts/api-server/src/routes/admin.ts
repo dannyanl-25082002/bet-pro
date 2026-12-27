@@ -60,7 +60,7 @@ router.get("/dashboard", requireAdmin, async (req, res) => {
       (SELECT count(*)::int FROM bets) AS total_bets,
       (SELECT count(*)::int FROM bets WHERE status = 'pending') AS pending_bets,
       (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status <> 'cancelled') AS total_bet_amount,
-      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won') AS total_win_paid,
+      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status IN ('won','cashed_out')) AS total_win_paid,
       (SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE status = 'approved' AND created_at >= ${todayStart}) AS today_deposits,
       (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed' AND created_at >= ${todayStart}) AS today_withdrawals`);
     const row = result.rows[0] as Record<string, unknown>;
