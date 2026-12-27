@@ -42,7 +42,6 @@ interface ApiResult<T = any> {
 let refreshCookie: string | null = null;
 let refreshCookieHeader = "";
 let ciSuperAdminToken: string | undefined;
-let ciSuperAdminId: number | undefined;
 
 async function api<T = any>(method: string, path: string, options: { token?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = {
@@ -431,7 +430,6 @@ async function main() {
     });
     const superAdminToken: string = superVerified.data?.accessToken;
     ciSuperAdminToken = superAdminToken;
-    ciSuperAdminId = superAdminId;
     check("el superadministrador puede iniciar sesión con MFA",
       superLoginChallenge.data?.twoFactorRequired === true && superVerified.status === 200 && !!superAdminToken,
       superVerified.data);
@@ -523,12 +521,10 @@ async function main() {
     check("dos degradaciones concurrentes nunca eliminan al último superadministrador",
       successfulDemotions === 1 && activeSuperAdmins.rows.length === 1,
       { first: demoteFirst.status, second: demoteSecond.status, remaining: activeSuperAdmins.rows });
-    if (Number((activeSuperAdmins.rows[0] as { id: number }).id) === secondSuperAdminId) {
+    if (Number((activeSuperAdmins.rows[0] as { id: number } | undefined)?.id) === secondSuperAdminId) {
       ciSuperAdminToken = secondSuperToken;
-      ciSuperAdminId = secondSuperAdminId;
     } else {
       ciSuperAdminToken = superAdminToken;
-      ciSuperAdminId = superAdminId;
     }
 
     const superAdminCount = await db.execute(sql`SELECT count(*)::int AS count
