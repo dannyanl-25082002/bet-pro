@@ -1,9 +1,8 @@
 import { Router } from "express";
-import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable } from "@workspace/db";
+import { db, depositsTable, usersTable, userPaymentBalancesTable, transactionsTable, settingsTable, auditLogTable } from "@workspace/db";
 import { and, eq, ne, desc, sql, inArray, getTableColumns } from "drizzle-orm";
 import { requireAuth, requirePermission } from "../middlewares/auth.middleware";
 import { createNotification } from "../lib/notifications";
-import { logAudit } from "../lib/audit";
 import { getPaymentBalances } from "../lib/funds";
 import { parseDepositInput } from "../lib/deposit-validation";
 import { validateIdParam } from "../lib/input";
@@ -149,6 +148,10 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
         await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.amount, description: `Depósito #${deposit.id} aprobado` });
         await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.amount, metadata: { method: deposit.method } });
       }
+      await tx.insert(auditLogTable).values({
+        action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id,
+        performedBy: req.userId!, details: adminNotes || "",
+      });
       return updatedDeposit;
     });
     if (!reviewResult) return res.status(400).json({ error: "Depósito ya fue procesado" });
@@ -162,7 +165,6 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
       await createNotification({ userId: deposit.userId, type: "deposit", title: "Información requerida", message: `Se necesita más información sobre tu depósito. ${adminNotes || ""}`, email: true });
     }
 
-    await logAudit({ action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id, performedBy: req.userId!, details: adminNotes || "" });
     return res.json(await getUserDeposit(updated));
   } catch (err) {
     req.log.error(err);
