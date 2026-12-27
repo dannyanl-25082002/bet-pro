@@ -67,7 +67,7 @@ export default function ResponsibleGamingControlsPage() {
         selfExcludedUntil: form.selfExcludedUntil ? new Date(form.selfExcludedUntil).toISOString() : null,
         selfExclusionPermanent: form.selfExclusionPermanent,
       };
-      const data = await customFetch<Controls>("/api/responsible-gaming", { method: "PATCH", body: payload });
+      const data = await customFetch<Controls>("/api/responsible-gaming", { method: "PATCH", body: JSON.stringify(payload) });
       setForm(toForm(data));
       setMessage("Tus controles se guardaron correctamente.");
     } catch (err) {
