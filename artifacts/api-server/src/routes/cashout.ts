@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth.middleware";
 import { recordFinancialOperation } from "../lib/financial-operations";
 import { createNotification } from "../lib/notifications";
-import { parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
+import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
 
 const router = Router();
 const roundMoney = (value: number) => Math.max(0, Math.round((value + Number.EPSILON) * 100) / 100);
@@ -66,6 +66,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
   }
   if (!clientKey) return res.status(400).json({ error: IDEMPOTENCY_KEY_REQUIRED });
   const idempotencyKey = `cashout:${req.userId}:${clientKey}`;
+  const requestFingerprint = fingerprintFinancialRequest({ betId, quoteId });
   try {
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM users WHERE id = ${req.userId} FOR UPDATE`);
@@ -139,7 +140,7 @@ router.post("/:id/cashout", requireAuth, async (req, res) => {
       await tx.execute(sql`UPDATE cashout_quotes SET consumed_at = NOW() WHERE id = ${quoteId} AND consumed_at IS NULL`);
       await tx.execute(sql`INSERT INTO financial_request_idempotency
         (idempotency_key, user_id, request_type, fingerprint, resource_id)
-        VALUES (${idempotencyKey}, ${req.userId}, 'cashout', ${String(betId)}, ${betId})`);
+        VALUES (${idempotencyKey}, ${req.userId}, 'cashout', ${requestFingerprint}, ${betId})`);
       return { bet: claimed, replayed: false };
     });
     if (!result.replayed) await createNotification({ userId: req.userId!, type: "bet", title: "Cash Out realizado", message: `Has cerrado la apuesta #${betId} por $${Number(result.bet.actualWin).toFixed(2)}.` });
