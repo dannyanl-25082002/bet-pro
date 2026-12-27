@@ -9,8 +9,11 @@ import { logAudit } from "../lib/audit";
 const router = Router();
 
 function validBootstrapSecret(provided: unknown, expected: string): boolean {
-  if (typeof provided !== "string" || provided.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(provided, "utf8"), Buffer.from(expected, "utf8"));
+  if (typeof provided !== "string") return false;
+  const providedBytes = Buffer.from(provided, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (providedBytes.length !== expectedBytes.length) return false;
+  return timingSafeEqual(providedBytes, expectedBytes);
 }
 
 /**
@@ -19,7 +22,7 @@ function validBootstrapSecret(provided: unknown, expected: string): boolean {
  */
 router.post("/super-admin", async (req, res) => {
   const expected = process.env.SUPERADMIN_BOOTSTRAP_TOKEN;
-  if (!expected || expected.length < 32) {
+  if (!expected || Buffer.byteLength(expected, "utf8") < 32) {
     return res.status(503).json({ error: "El bootstrap administrativo no está habilitado" });
   }
   if (!validBootstrapSecret(req.get("X-Superadmin-Bootstrap-Token"), expected)) {
