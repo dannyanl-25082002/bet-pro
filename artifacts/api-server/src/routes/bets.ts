@@ -300,6 +300,14 @@ router.post("/", requireAuth, async (req, res) => {
     return res.status(replayed ? 200 : 201).json(formatBet(bet));
   } catch (err) {
     req.log.error(err);
+    const dbErrorMessage = (err as { message?: string; cause?: { message?: string } } | null)?.cause?.message
+      ?? (err as { message?: string } | null)?.message ?? "";
+    if (dbErrorMessage.startsWith("RESPONSIBLE_GAMING_")) {
+      const blocked = dbErrorMessage.includes("SELF_EXCLUDED") || dbErrorMessage.includes("COOL_OFF");
+      return res.status(blocked ? 403 : 400).json({ error: blocked
+        ? "Tu cuenta tiene una restricción activa de juego responsable."
+        : "Esta operación superaría uno de tus límites de juego responsable." });
+    }
     if (err instanceof Error && err.message === "IDEMPOTENCY_KEY_REUSED") return res.status(409).json({ error: "La clave de idempotencia ya fue utilizada para otra apuesta", code: "IDEMPOTENCY_KEY_REUSED" });
     if (err instanceof Error && err.message === "IDEMPOTENCY_RESOURCE_MISSING") return res.status(500).json({ error: "No se encontró la apuesta asociada a la clave de idempotencia" });
     if (err instanceof Error && err.message === "EXPOSURE_LIMIT") return res.status(400).json({ error: "Este evento alcanzó el límite de apuestas aceptadas. Prueba con un monto menor o más tarde." });
