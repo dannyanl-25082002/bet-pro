@@ -99,6 +99,13 @@
       "when": 1798317000000,
       "tag": "0013_cashout_idempotency_type",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798318000000,
+      "tag": "0014_multiempresa_cuba",
+      "breakpoints": true
     }
   ]
 }
