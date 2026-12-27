@@ -31,7 +31,11 @@ async function main() {
 
   const previous = await db.execute(sql`SELECT * FROM responsible_gaming_controls WHERE user_id = ${userId}`);
   const prior = previous.rows[0] as Record<string, unknown> | undefined;
+  const previousUser = await db.execute(sql`SELECT self_excluded_until FROM users WHERE id = ${userId}`);
+  const priorLegacyExclusion = (previousUser.rows[0] as { self_excluded_until: Date | null } | undefined)?.self_excluded_until ?? null;
   try {
+    // El smoke HTTP prueba la ruta heredada antes que esta suite; aislamos su estado temporal.
+    await db.execute(sql`UPDATE users SET self_excluded_until = NULL WHERE id = ${userId}`);
     await db.execute(sql`INSERT INTO responsible_gaming_controls (
       user_id, daily_loss_limit, daily_deposit_limit, cool_off_until, self_excluded_until, self_exclusion_permanent
     ) VALUES (${userId}, 0.01, 0.01, NULL, NULL, false)
@@ -62,6 +66,7 @@ async function main() {
     } catch (error) { auditCode = errorInfo(error).code; }
     check("la auditoría de juego responsable es append-only", auditCode === "55000", { auditCode });
   } finally {
+    await db.execute(sql`UPDATE users SET self_excluded_until = ${priorLegacyExclusion} WHERE id = ${userId}`);
     if (prior) {
       await db.execute(sql`UPDATE responsible_gaming_controls SET
         daily_loss_limit = ${prior.daily_loss_limit}, weekly_loss_limit = ${prior.weekly_loss_limit},
