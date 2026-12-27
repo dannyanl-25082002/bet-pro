@@ -14,6 +14,14 @@ services:
         value: production
       - key: LOG_LEVEL
         value: info
+      - key: TZ
+        value: America/Havana
+      - key: REQUIRE_ADMIN_2FA
+        value: true
+      - key: REQUIRE_AGE_VERIFICATION
+        value: true
+      - key: RUN_MIGRATIONS
+        value: true
       - key: SHUTDOWN_TIMEOUT_MS
         value: 10000
       - key: NODE_VERSION
