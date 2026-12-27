@@ -13,10 +13,10 @@ export const organizationsTable = pgTable("organizations", {
   slug: text("slug").notNull(),
   legalName: text("legal_name"),
   status: organizationStatusEnum("status").notNull().default("active"),
-  countryCode: text("country_code").notNull().default("US"),
-  defaultCurrency: text("default_currency").notNull().default("USD"),
-  timezone: text("timezone").notNull().default("UTC"),
-  locale: text("locale").notNull().default("en-US"),
+  countryCode: text("country_code").notNull().default("CU"),
+  defaultCurrency: text("default_currency").notNull().default("CUP"),
+  timezone: text("timezone").notNull().default("America/Havana"),
+  locale: text("locale").notNull().default("es-CU"),
   demoOnly: boolean("demo_only").notNull().default(true),
   realMoneyEnabled: boolean("real_money_enabled").notNull().default(false),
   featureFlags: jsonb("feature_flags").$type<Record<string, boolean>>().notNull().default({}),
@@ -26,8 +26,8 @@ export const organizationsTable = pgTable("organizations", {
 }, (table) => ({
   organizationsSlugUnique: uniqueIndex("organizations_slug_unique").on(table.slug),
   organizationsStatusIdx: index("organizations_status_idx").on(table.status),
-  organizationsCountryCheck: check("organizations_country_code_check", sql`country_code ~ '^[A-Z]{2}$'`),
-  organizationsCurrencyCheck: check("organizations_currency_check", sql`default_currency ~ '^[A-Z]{3}$'`),
+  organizationsCountryCheck: check("organizations_country_code_check", sql`country_code = 'CU'`),
+  organizationsCurrencyCheck: check("organizations_currency_check", sql`default_currency = 'CUP'`),
   organizationsRealMoneyDisabled: check("organizations_real_money_disabled", sql`real_money_enabled = false`),
 }));
 
@@ -66,7 +66,7 @@ export const organizationBranchesTable = pgTable("organization_branches", {
   organizationBranchesOrgIdx: index("organization_branches_org_idx").on(table.organizationId, table.status),
   organizationBranchStatusCheck: check("organization_branches_status_check", sql`status IN ('active', 'closed')`),
   organizationBranchCountryCheck: check("organization_branches_country_code_check", sql`country_code ~ '^[A-Z]{2}$'`),
-  organizationBranchCurrencyCheck: check("organization_branches_currency_check", sql`currency ~ '^[A-Z]{3}$'`),
+  organizationBranchCurrencyCheck: check("organization_branches_currency_check", sql`currency = 'CUP'`),
 }));
 
 export const organizationJurisdictionsTable = pgTable("organization_jurisdictions", {
