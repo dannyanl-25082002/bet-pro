@@ -147,8 +147,10 @@ export function requireSuperAdmin(req: Request, res: Response, next: NextFunctio
         res.status(403).json({ error: "Se requiere el rol de superadministrador", code: "SUPER_ADMIN_REQUIRED" });
         return;
       }
-      if (await adminMissingRequiredTwoFactor(req)) {
-        res.status(403).json({ error: "Debes activar la verificación en dos pasos", code: "TWO_FACTOR_SETUP_REQUIRED" });
+      const [twoFactor] = await db.select({ enabled: userTwoFactorTable.enabled }).from(userTwoFactorTable)
+        .where(eq(userTwoFactorTable.userId, req.userId!)).limit(1);
+      if (!twoFactor?.enabled) {
+        res.status(403).json({ error: "El superadministrador debe activar la verificación en dos pasos antes de administrar la plataforma", code: "SUPER_ADMIN_2FA_REQUIRED" });
         return;
       }
       next();
