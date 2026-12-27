@@ -12,7 +12,7 @@ function check(label: string, ok: boolean, detail?: unknown) {
 }
 function errorInfo(error: unknown) {
   const value = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
-  return { code: value?.code ?? value?.cause?.code, message: value?.message ?? value?.cause?.message ?? "" };
+  return { code: value?.code ?? value?.cause?.code, message: value?.cause?.message ?? value?.message ?? "" };
 }
 async function expectGuard(label: string, statement: ReturnType<typeof sql>, expected: string) {
   try {
