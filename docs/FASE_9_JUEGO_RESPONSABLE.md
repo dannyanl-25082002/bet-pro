@@ -19,7 +19,7 @@
 
 ## Cumplimiento y límites
 
-- El registro exige una declaración de mayoría de edad y aceptación de términos. En producción, la API bloquea nuevas apuestas mientras `REQUIRE_AGE_VERIFICATION` no esté desactivado explícitamente y el usuario no tenga `age_verified_at`.
+- El registro exige una declaración de mayoría de edad y aceptación de términos. En producción, la API bloquea apuestas y depósitos mientras `REQUIRE_AGE_VERIFICATION` no esté desactivado explícitamente y el usuario no tenga `age_verified_at`.
 - Se incorpora una cola administrativa para revisar y registrar la verificación de edad. El administrador debe revisar la evidencia mediante el proceso KYC externo aplicable y dejar un motivo; la plataforma no almacena copias de documentos de identidad.
 - La plataforma todavía necesita un proveedor/proceso KYC/edad apropiado para el territorio donde opere, revisión legal local, licencias, geolocalización y reglas de conservación de datos antes de operar comercialmente.
 - No se declara certificación legal, regulatoria ni de juego responsable.
