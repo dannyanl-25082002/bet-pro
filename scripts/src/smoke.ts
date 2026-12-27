@@ -580,7 +580,7 @@ async function main() {
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
   check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
   check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 400);
-  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminLogin.data?.user?.id}`, { token: admin, body: { role: "user" } })).status === 400);
+  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 400);
   const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
   check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
   const dashboard = await api("GET", "/api/admin/dashboard", { token: admin });
@@ -599,7 +599,7 @@ async function main() {
   token = changed.data?.accessToken;
   check("el token nuevo funciona", (await api("GET", "/api/users/me", { token })).status === 200);
   check("la contraseña anterior ya no sirve (401)", (await api("POST", "/api/auth/login", { body: { email, password } })).status === 401);
-  check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminLogin.data?.user?.id}/block`, { token: admin })).status === 400);
+  check("un admin no puede bloquearse a sí mismo", (await api("POST", `/api/admin/users/${adminUserId}/block`, { token: admin })).status === 400);
   check("admin bloquea al usuario de prueba", (await api("POST", `/api/admin/users/${userId}/block`, { token: admin })).status === 200);
   check("el usuario bloqueado pierde acceso al instante (403)", (await api("GET", "/api/users/me", { token })).status === 403);
   check("tampoco puede renovar la sesión por cookie (403)", (await api("POST", "/api/auth/refresh")).status === 403);
