@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
 const render = fs.readFileSync(path.join(root, "render.yaml"), "utf8");
 const frontendStart = render.indexOf("    name: betpro-frontend");
-const databaseStart = render.indexOf("\\ndatabases:", frontendStart);
+const databaseStart = render.indexOf("\ndatabases:", frontendStart);
 assert.notEqual(frontendStart, -1, "Render frontend service must exist");
 // BetPro usa PostgreSQL persistente configurado externamente: el blueprint no debe
 // aprovisionar una base gratuita/efímera. Si se declara una sección databases, debe
