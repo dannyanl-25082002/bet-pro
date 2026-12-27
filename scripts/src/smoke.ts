@@ -404,14 +404,24 @@ async function main() {
       body: { email: bootstrapBody.email, password: bootstrapBody.password },
     });
     const beforeMfa = await api("GET", "/api/admin/staff", { token: firstSuperLogin.data?.accessToken });
-    check("el superadministrador sin MFA no puede administrar personal",
+    const beforeMfaDashboard = await api("GET", "/api/admin/dashboard", { token: firstSuperLogin.data?.accessToken });
+    check("el superadministrador sin MFA no puede usar rutas administrativas",
       firstSuperLogin.status === 200 && !!firstSuperLogin.data?.accessToken &&
-      beforeMfa.status === 403 && beforeMfa.data?.code === "SUPER_ADMIN_2FA_REQUIRED",
-      beforeMfa.data);
+      beforeMfa.status === 403 && beforeMfa.data?.code === "SUPER_ADMIN_2FA_REQUIRED" &&
+      beforeMfaDashboard.status === 403 && beforeMfaDashboard.data?.code === "TWO_FACTOR_SETUP_REQUIRED",
+      { staff: beforeMfa.data, dashboard: beforeMfaDashboard.data });
 
-    const superTotpSecret = generateTotpSecret();
-    await db.execute(sql`INSERT INTO user_two_factor (user_id, enabled, secret_encrypted, updated_at)
-      VALUES (${superAdminId}, true, ${encryptTwoFactorSecret(superTotpSecret)}, NOW())`);
+    const setupMfa = await api("POST", "/api/auth/2fa/setup", { token: firstSuperLogin.data.accessToken });
+    const superTotpSecret = setupMfa.data?.secret as string;
+    const verifiedSetup = await api("POST", "/api/auth/2fa/verify-setup", {
+      token: firstSuperLogin.data.accessToken, body: { code: totpCode(superTotpSecret) },
+    });
+    const oldSessionAfterMfa = await api("GET", "/api/admin/dashboard", { token: firstSuperLogin.data.accessToken });
+    check("activar MFA invalida la sesión anterior y obliga a iniciar sesión otra vez",
+      setupMfa.status === 200 && verifiedSetup.status === 200 && verifiedSetup.data?.reauthenticate === true &&
+      oldSessionAfterMfa.status === 401,
+      { setup: setupMfa.status, verify: verifiedSetup.status, oldSession: oldSessionAfterMfa.status });
+
     const superLoginChallenge = await api("POST", "/api/auth/login", {
       body: { email: bootstrapBody.email, password: bootstrapBody.password },
     });
