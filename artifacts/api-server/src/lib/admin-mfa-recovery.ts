@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   db, usersTable, userTwoFactorTable, adminRolesTable, adminUserRolesTable,
   authSessionsTable, authSessionAuditTable,
@@ -100,7 +100,7 @@ export async function recoverSuperAdminMfa(input: RecoverSuperAdminMfaInput): Pr
   try {
     const revokedSessions = await db.transaction(async (tx) => {
       // Serializa todas las recuperaciones y evita que una autorización concurrente se consuma dos veces.
-      await tx.execute(cryptoSqlLock());
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(731942, 12003)`);
 
       const [usedFirst] = await tx.select({ id: adminMfaRecoveryApprovalsTable.id })
         .from(adminMfaRecoveryApprovalsTable)
@@ -181,7 +181,3 @@ export async function recoverSuperAdminMfa(input: RecoverSuperAdminMfaInput): Pr
   }
 }
 
-function cryptoSqlLock() {
-  // Keep the lock identifier stable across all copies of the CLI.
-  return { getSQL: () => "SELECT pg_advisory_xact_lock(731942, 12003)" } as never;
-}
