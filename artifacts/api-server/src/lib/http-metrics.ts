@@ -18,7 +18,18 @@ function escapeLabel(value: string): string {
 /** Registra solo rutas de Express (no URLs con IDs ni query strings) para evitar cardinalidad ilimitada. */
 export function recordHttpRequest(method: string, route: string, statusCode: number, durationMs: number): void {
   const safeMethod = /^[A-Z]{1,12}$/.test(method) ? method : "OTHER";
-  const safeRoute = route.startsWith("/") && route.length <= 160 ? route : "unmatched";
+  const routeSegments = route.split("/");
+  const hasDynamicValue = routeSegments.some((segment) =>
+    /^\\d+$/.test(segment) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(segment)
+  );
+  const safeRoute =
+    route.startsWith("/") &&
+    route.length <= 160 &&
+    !/[?#]/.test(route) &&
+    !hasDynamicValue
+      ? route
+      : "unmatched";
   const statusClass = `${Math.floor(statusCode / 100)}xx`;
   const key = JSON.stringify([safeMethod, safeRoute, statusClass]);
   let metric = requests.get(key);
