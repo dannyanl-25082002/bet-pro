@@ -356,8 +356,9 @@ router.post("/forgot-password", async (req, res) => {
       } else {
         const resetUrl = `${appUrl}/reset-password?token=${token}`;
         if (process.env.NODE_ENV !== "production") logger.info({ resetUrl }, "Enlace de recuperación (solo desarrollo)");
-        const sent = await sendEmail(buildPasswordResetEmail(user.email, resetUrl));
-        if (!sent) logger.error({ userId: user.id }, "Password recovery email could not be delivered");
+        void sendEmail(buildPasswordResetEmail(user.email, resetUrl)).then(sent => {
+          if (!sent) logger.error({ userId: user.id }, "Password recovery email could not be delivered");
+        });
       }
     }
     return res.json(genericResponse);
