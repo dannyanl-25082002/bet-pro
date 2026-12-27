@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db, marketsTable, oddsTable, eventsTable } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
-import { requireAdmin } from "../middlewares/auth.middleware";
+import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
@@ -55,7 +55,7 @@ router.get("/", async (req, res) => {
 });
 
 // POST /api/markets
-router.post("/", requireAdmin, async (req, res) => {
+router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const eventId = parseId(req.body?.eventId);
     const name = cleanString(req.body?.name, 1, 100);
@@ -93,7 +93,7 @@ router.post("/", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/markets/:id
-router.patch("/:id", requireAdmin, async (req, res) => {
+router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const marketId = parseId(req.params.id)!;
     const { name, isActive, isLocked } = req.body ?? {};
@@ -122,7 +122,7 @@ router.patch("/:id", requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/odds/:id
-router.patch("/odds/:id", requireAdmin, async (req, res) => {
+router.patch("/odds/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const oddsId = parseId(req.params.id)!;
     const { value, isActive } = req.body ?? {};
