@@ -342,6 +342,8 @@ async function main() {
   const adminLookup = await db.execute(sql`SELECT id FROM users WHERE lower(email) = lower(${ADMIN_EMAIL}) LIMIT 1`);
   const adminUserId = Number((adminLookup.rows[0] as { id: number } | undefined)?.id);
   if (!adminUserId) throw new Error("No se encontró la cuenta ADMIN_EMAIL para probar 2FA");
+  // Las cuentas administrativas creadas por el entorno de CI reciben un rol explícito en RBAC.
+  await db.execute(sql\`INSERT INTO admin_user_roles (user_id, role_id) SELECT \${adminUserId}, id FROM admin_roles WHERE key = 'general_admin' ON CONFLICT DO NOTHING\`);
   const previousTwoFactor = await db.execute(sql`SELECT enabled, secret_encrypted, pending_secret_encrypted,
       last_used_counter, updated_at
     FROM user_two_factor WHERE user_id = ${adminUserId} LIMIT 1`);
@@ -736,7 +738,7 @@ async function main() {
   const edited = await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { name: "Smoke Editado" } });
   check("admin edita el nombre del usuario", edited.status === 200 && edited.data?.name === "Smoke Editado", edited.data);
   check("rol inexistente se rechaza (400)", (await api("PATCH", `/api/admin/users/${userId}`, { token: admin, body: { role: "superadmin" } })).status === 400);
-  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 400);
+  check("un admin no puede quitarse su propio rol", (await api("PATCH", `/api/admin/users/${adminUserId}`, { token: admin, body: { role: "user" } })).status === 403);
   const list = await api("GET", `/api/admin/users?search=${encodeURIComponent("smoke+" + stamp)}&limit=5`, { token: admin });
   check("la búsqueda de usuarios los encuentra", list.status === 200 && (list.data?.data ?? []).some((u: any) => u.id === userId), list.data?.total);
   const dashboard = await api("GET", "/api/admin/dashboard", { token: admin });
