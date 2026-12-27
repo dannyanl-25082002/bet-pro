@@ -60,6 +60,14 @@ router.get("/", requireAuth, async (req, res) => {
 // POST /api/deposits
 router.post("/", requireAuth, async (req, res) => {
   try {
+    const ageVerificationRequired = process.env.REQUIRE_AGE_VERIFICATION === "true"
+      || (process.env.NODE_ENV === "production" && process.env.REQUIRE_AGE_VERIFICATION !== "false");
+    if (ageVerificationRequired) {
+      const ageCheck = await db.execute(sql`SELECT age_verified_at FROM users WHERE id = ${req.userId} LIMIT 1`);
+      if (!(ageCheck.rows[0] as { age_verified_at?: Date | null } | undefined)?.age_verified_at) {
+        return res.status(403).json({ error: "Tu edad aún no ha sido verificada. Contacta con soporte.", code: "AGE_VERIFICATION_REQUIRED" });
+      }
+    }
     const parsed = parseDepositInput(req.body, DEPOSIT_LIMITS);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount, method, fromPhone, reference, txHash, proofImageUrl, notes } = parsed.value;
