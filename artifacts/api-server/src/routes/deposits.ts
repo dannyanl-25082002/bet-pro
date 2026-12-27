@@ -112,7 +112,6 @@ router.get("/:id", requireAuth, async (req, res) => {
   try {
     const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, parseInt(req.params.id as string))).limit(1);
     if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
-    if (deposit.userId === req.userId) return res.status(403).json({ error: "No puedes revisar tu propia solicitud financiera", code: "SELF_FINANCIAL_REVIEW_FORBIDDEN" });
     if (deposit.userId !== req.userId && req.userRole !== "admin") return res.status(403).json({ error: "Acceso denegado" });
     return res.json(await getUserDeposit(deposit));
   } catch (err) {
@@ -130,6 +129,7 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
     if (!Number.isInteger(depositId)) return res.status(400).json({ error: "ID de depósito no válido" });
     const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, depositId)).limit(1);
     if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
+    if (deposit.userId === req.userId) return res.status(403).json({ error: "No puedes revisar tu propia solicitud financiera", code: "SELF_FINANCIAL_REVIEW_FORBIDDEN" });
     // "more_info" sigue abierto: tras pedir información el admin debe poder aprobar o rechazar.
     if (deposit.status !== "pending" && deposit.status !== "more_info") return res.status(400).json({ error: "Depósito ya fue procesado" });
     if (action === "approved") await getPaymentBalances(deposit.userId);
