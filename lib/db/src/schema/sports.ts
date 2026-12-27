@@ -6,6 +6,7 @@ export const sportsTable = pgTable("sports", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  externalId: integer("external_id").unique(),
   icon: text("icon").notNull(),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -14,6 +15,7 @@ export const sportsTable = pgTable("sports", {
 export const leaguesTable = pgTable("leagues", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  externalId: integer("external_id").unique(),
   sportId: integer("sport_id").notNull().references(() => sportsTable.id),
   country: text("country").notNull(),
   logoUrl: text("logo_url"),
@@ -24,6 +26,7 @@ export const leaguesTable = pgTable("leagues", {
 export const teamsTable = pgTable("teams", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  externalId: integer("external_id").unique(),
   sportId: integer("sport_id").notNull().references(() => sportsTable.id),
   leagueId: integer("league_id").references(() => leaguesTable.id),
   country: text("country").notNull(),
