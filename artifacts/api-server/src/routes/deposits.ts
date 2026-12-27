@@ -112,6 +112,7 @@ router.get("/:id", requireAuth, async (req, res) => {
   try {
     const [deposit] = await db.select().from(depositsTable).where(eq(depositsTable.id, parseInt(req.params.id as string))).limit(1);
     if (!deposit) return res.status(404).json({ error: "Depósito no encontrado" });
+    if (deposit.userId === req.userId) return res.status(403).json({ error: "No puedes revisar tu propia solicitud financiera", code: "SELF_FINANCIAL_REVIEW_FORBIDDEN" });
     if (deposit.userId !== req.userId && req.userRole !== "admin") return res.status(403).json({ error: "Acceso denegado" });
     return res.json(await getUserDeposit(deposit));
   } catch (err) {
