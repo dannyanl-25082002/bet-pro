@@ -437,6 +437,39 @@ async function main() {
     check("el superadministrador con MFA accede a la gestión de personal",
       staffAccess.status === 200 && Array.isArray(staffAccess.data?.data),
       staffAccess.data);
+
+    const customRoleKey = `ci_support_${stamp}`;
+    const customRoleCreate = await api("POST", "/api/admin/staff/roles", {
+      token: superAdminToken,
+      body: { key: customRoleKey, name: "CI Support Role", permissions: ["support.manage"] },
+    });
+    const customRoleId = Number(customRoleCreate.data?.id);
+    check("el superadministrador puede crear un rol personalizado",
+      customRoleCreate.status === 201 && Number.isSafeInteger(customRoleId), customRoleCreate.data);
+    const customRoleUpdate = await api("PUT", `/api/admin/staff/roles/${customRoleId}/permissions`, {
+      token: superAdminToken, body: { permissions: ["support.manage", "users.read"] },
+    });
+    check("el superadministrador puede editar permisos de un rol personalizado",
+      customRoleUpdate.status === 200 && customRoleUpdate.data?.permissions?.length === 2,
+      customRoleUpdate.data);
+    const forbiddenCustomRole = await api("POST", "/api/admin/staff/roles", {
+      token: superAdminToken,
+      body: { key: `ci_privileged_${stamp}`, name: "CI Privileged Role", permissions: ["admins.manage"] },
+    });
+    check("un rol personalizado no puede recibir admins.manage",
+      forbiddenCustomRole.status === 400, forbiddenCustomRole.data);
+    const systemRoleRows = await db.execute(sql`SELECT id FROM admin_roles WHERE key = 'super_admin' LIMIT 1`);
+    const systemRoleId = Number((systemRoleRows.rows[0] as { id: number }).id);
+    const immutableSystemRole = await api("PUT", `/api/admin/staff/roles/${systemRoleId}/permissions`, {
+      token: superAdminToken, body: { permissions: ["dashboard.view"] },
+    });
+    check("los roles del sistema no pueden modificarse",
+      immutableSystemRole.status === 409, immutableSystemRole.data);
+    const roleAuditRows = await db.execute(sql`SELECT count(*)::int AS count FROM audit_log
+      WHERE entity_id = ${customRoleId} AND action IN ('create_admin_role','update_admin_role_permissions')`);
+    check("crear y editar roles queda auditado",
+      Number((roleAuditRows.rows[0] as { count: number }).count) === 2, roleAuditRows.rows[0]);
+
     const disableSuperMfa = await api("POST", "/api/auth/2fa/disable", {
       token: superAdminToken, body: { password: bootstrapBody.password, code: totpCode(superTotpSecret) },
     });
@@ -851,6 +884,11 @@ async function main() {
       secondApproval.data?.secondApprovedBy === financeAdminId &&
       secondApproval.data?.status === "completed",
       secondApproval.data);
+    const dualApprovalAuditRows = await db.execute(sql`SELECT action FROM audit_log
+      WHERE entity_id = ${dualWithdrawalId}
+        AND action IN ('withdrawal_first_approval','withdrawal_second_approval_completed')`);
+    check("ambas aprobaciones financieras quedan auditadas dentro de sus transacciones",
+      dualApprovalAuditRows.rows.length === 2, dualApprovalAuditRows.rows);
   } finally {
     if (previousThreshold !== undefined) {
       await db.execute(sql`UPDATE settings SET value = ${previousThreshold} WHERE key = 'withdrawal_second_approval_threshold'`);
