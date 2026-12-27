@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, settingsTable } from "@workspace/db";
+import { db, settingsTable, auditLogTable } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { requirePermission, requireSuperAdmin } from "../middlewares/auth.middleware";
 import { logAudit } from "../lib/audit";
@@ -105,6 +105,10 @@ router.put("/withdrawal-approval-settings", requireSuperAdmin, async (req, res) 
       const [existing] = await tx.select({ key: settingsTable.key }).from(settingsTable).where(sql`key = ${key}`).limit(1);
       if (existing) await tx.update(settingsTable).set({ value, updatedAt: new Date() }).where(sql`key = ${key}`);
       else await tx.insert(settingsTable).values({ key, value });
+      await tx.insert(auditLogTable).values({
+        action: "update_withdrawal_approval_threshold", entityType: "platform_setting",
+        performedBy: req.userId!, details: JSON.stringify({ secondApprovalThreshold: value, currency: "CUP" }),
+      });
     });
     await logAudit({ action: "update_withdrawal_second_approval_threshold", entityType: "settings", performedBy: req.userId!, details: `Umbral de segunda aprobación actualizado a ${value} CUP` });
     return res.json({ secondApprovalThreshold: threshold, currency: "CUP" });
