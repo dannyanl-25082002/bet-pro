@@ -4,7 +4,6 @@ import { beginDraining } from "./lib/runtime-state";
 import { runMigrations } from "./lib/migrate";
 import { pool } from "@workspace/db";
 import { initializeSuperAdminFromEnvironment } from "./routes/admin-bootstrap";
-import { scheduleFootballProviderSync } from "./lib/api-football";
 
 const rawPort = process.env["PORT"];
 if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
@@ -22,7 +21,7 @@ const shutdownTimeoutMs = Number.isInteger(configuredShutdownTimeout)
   : 10_000;
 
 async function main() {
-  // Las migraciones se aplican antes de escuchar: el servidor nunca atiende con un esquema desactualizado.
+  // Las migraciones se aplican antes de que el servidor empiece a atender peticiones.
   if (process.env.RUN_MIGRATIONS !== "false") await runMigrations();
 
   // No se expone HTTP hasta comprobar/inicializar el primer superadministrador.
@@ -35,7 +34,8 @@ async function main() {
 
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
-    scheduleFootballProviderSync();
+    // Los proveedores se activarán desde el registro multideporte cuando su uso
+    // comercial y jurisdiccional esté aprobado. No se consulta API-Football aquí.
   });
 
   let shuttingDown = false;
@@ -66,7 +66,6 @@ async function main() {
           logger.info({ signal }, "Graceful shutdown completed");
         });
     });
-    // Node 22: no mantener conexiones keep-alive inactivas durante el drenaje.
     server.closeIdleConnections();
   };
 
