@@ -11,7 +11,7 @@ const SYNC_INTERVAL_MS = 60_000;
 const lastSync = new Map<SportScoreSport, number>();
 
 function normalize(value: string): string {
-  return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").trim().toLocaleLowerCase();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase();
 }
 
 function externalEventKey(value: string): number {
