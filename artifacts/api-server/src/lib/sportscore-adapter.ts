@@ -84,7 +84,7 @@ function idFromUrl(value: string | null): string | null {
 
 function statusCode(statusText: string): string {
   const value = statusText.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  if (/live|in.?play|half|\bht\b|quarter|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo/.test(value)) return "live";
+  if (/live|in.?play|\b1h\b|\b2h\b|\bht\b|half.?time|quarter|\bq[1-4]\b|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo|en curso/.test(value)) return "live";
   if (/finished|full.?time|\bft\b|\baet\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
   if (/postponed|suspend|aplazad|suspendid/.test(value)) return "suspended";
   if (/cancel|abandon|cancelad|anulad/.test(value)) return "cancelled";
@@ -100,9 +100,13 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
     ? payload
     : envelope && Array.isArray(envelope.matches)
       ? envelope.matches
-      : envelope && Array.isArray(envelope.partidos)
-        ? envelope.partidos
-        : [];
+      : envelope && Array.isArray(envelope.fixtures)
+        ? envelope.fixtures
+        : envelope && Array.isArray(envelope.partidos)
+          ? envelope.partidos
+          : envelope && Array.isArray(envelope.data)
+            ? envelope.data
+            : [];
   const result: SportScoreMatch[] = [];
 
   for (const item of rows) {
@@ -111,16 +115,16 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
 
     const slug = firstString(match, ["slug", "match_slug"]);
     const sourceUrl = firstString(match, ["url", "match_url", "link"]);
-    const externalId = firstString(match, ["id", "match_id", "event_id"]) ?? slug ?? idFromUrl(sourceUrl);
+    const externalId = firstString(match, ["id", "match_id", "event_id", "fixture_id"]) ?? slug ?? idFromUrl(sourceUrl);
     const home = nestedName(match, ["home", "home_team", "homeTeam", "local", "equipo_local"]);
     const away = nestedName(match, ["away", "away_team", "awayTeam", "visitante", "equipo_visitante"]);
     if (!externalId || !home || !away) continue;
 
     const statusText = firstString(match, [
-      "status_text", "statusText", "texto de estado", "texto_estado", "status", "state", "estado",
+      "status_text", "statusText", "status_short", "statusShort", "texto de estado", "texto_estado", "status", "state", "estado",
     ]) ?? "Programado";
     const startsAt = firstString(match, [
-      "kickoff", "starts_at", "start_time", "datetime", "date", "time", "tiempo", "hora",
+      "kickoff", "starts_at", "start_time", "datetime", "date", "time", "tiempo", "hora", "timestamp",
     ]);
     const normalizedStart = startsAt && Number.isFinite(Date.parse(startsAt))
       ? new Date(startsAt).toISOString()
@@ -174,22 +178,38 @@ export async function getSportScoreMatches(
   }
 
   const request = (async (): Promise<CacheEntry> => {
-    const url = new URL("/api/widget/matches/", API_BASE);
-    url.searchParams.set("sport", sport);
-    // Cache the full page so a small first request cannot truncate later callers.
-    url.searchParams.set("limit", "50");
-    const response = await fetch(url, {
-      method: "GET",
-      headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    // The widget endpoint returns live + recent matches only. The dated fixtures
+    // endpoint includes played, live and upcoming matches for a selected day.
+    const dates = [new Date(now), new Date(now + 24 * 60 * 60 * 1000)];
+    const payloads = await Promise.all(dates.map(async date => {
+      const url = new URL("/api/v1/fixtures/", API_BASE);
+      url.searchParams.set("sport", sport);
+      url.searchParams.set("date", date.toISOString().slice(0, 10));
+      const response = await fetch(url, {
+        method: "GET",
+        headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+      return response.json() as Promise<unknown>;
+    }));
+    const byId = new Map<string, SportScoreMatch>();
+    for (const payload of payloads) {
+      for (const match of normalizeSportScoreMatches(payload, sport)) byId.set(match.externalId, match);
+    }
+    const matches = [...byId.values()].filter(match => {
+      if (!match.startsAt) return false;
+      if (match.status === "live") return true;
+      return match.status === "upcoming" && Date.parse(match.startsAt) >= now;
+    }).sort((a, b) => {
+      if (a.status === "live" && b.status !== "live") return -1;
+      if (b.status === "live" && a.status !== "live") return 1;
+      return Date.parse(a.startsAt!) - Date.parse(b.startsAt!);
     });
-    if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
-
-    const payload: unknown = await response.json();
     const entry: CacheEntry = {
       expiresAt: now + CACHE_TTL_MS,
       cachedAt: new Date(now).toISOString(),
-      matches: normalizeSportScoreMatches(payload, sport),
+      matches,
     };
     cache.set(sport, entry);
     return entry;
