@@ -10,9 +10,14 @@ import AdminLayout from "./layout";
 
 const STATUS_COLOR: Record<string, string> = {
   pending: "bg-yellow-400/20 text-yellow-400",
-  approved: "bg-blue-400/20 text-blue-400",
-  paid: "bg-primary/20 text-primary",
+  completed: "bg-primary/20 text-primary",
   rejected: "bg-destructive/20 text-destructive",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Pendiente",
+  completed: "Completado",
+  rejected: "Rechazado",
 };
 
 export default function AdminWithdrawals() {
@@ -28,14 +33,27 @@ export default function AdminWithdrawals() {
   const total = (data as any)?.total ?? 0;
   const totalPages = Math.ceil(total / 20);
 
-  const handle = async (id: number, status: string, adminNote?: string) => {
+  const handle = async (id: number, action: "completed" | "rejected", adminNote?: string) => {
     try {
-      await reviewWithdrawal.mutateAsync({ id, data: { action: status === "paid" ? "completed" : status as any, adminNotes: adminNote } });
-      refetch();
-      queryClient.invalidateQueries({ queryKey: getGetAdminWithdrawalsQueryKey() });
-      toast({ title: `Retiro ${status}` });
+      const result: any = await reviewWithdrawal.mutateAsync({
+        id,
+        data: { action, adminNotes: adminNote },
+      });
+      await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: getGetAdminWithdrawalsQueryKey() }),
+      ]);
+
+      if (result?.approvalState === "awaiting_second_approval") {
+        toast({
+          title: "Primera aprobación registrada",
+          description: result.message ?? "Un segundo administrador debe completar el retiro.",
+        });
+      } else {
+        toast({ title: action === "completed" ? "Retiro completado" : "Retiro rechazado" });
+      }
     } catch (err: any) {
-      toast({ title: "Error", description: err?.data?.error, variant: "destructive" });
+      toast({ title: "Error", description: err?.data?.error ?? "No se pudo procesar el retiro.", variant: "destructive" });
     }
   };
 
@@ -50,7 +68,7 @@ export default function AdminWithdrawals() {
         </div>
 
         <div className="flex gap-2 flex-wrap">
-          {[{ v: "pending", l: "Pendientes" }, { v: "approved", l: "Aprobados" }, { v: "paid", l: "Pagados" }, { v: "rejected", l: "Rechazados" }, { v: "", l: "Todos" }].map(f => (
+          {[{ v: "pending", l: "Pendientes" }, { v: "completed", l: "Completados" }, { v: "rejected", l: "Rechazados" }, { v: "", l: "Todos" }].map(f => (
             <button key={f.v} onClick={() => { setStatusFilter(f.v); setPage(1); }}
               className={cn("px-3 py-1.5 rounded-full text-xs font-medium transition-colors", statusFilter === f.v ? "bg-primary text-primary-foreground" : "bg-card border border-border text-muted-foreground hover:text-foreground")}>
               {f.l}
@@ -70,20 +88,24 @@ export default function AdminWithdrawals() {
                 </div>
                 <div className="text-right ml-4">
                   <p className="text-xl font-black text-destructive">${Number(w.amount).toFixed(2)}</p>
-                  <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_COLOR[w.status] ?? "bg-muted")}>{w.status}</span>
+                  <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_COLOR[w.status] ?? "bg-muted")}>{STATUS_LABEL[w.status] ?? w.status}</span>
                 </div>
               </div>
               {w.notes && <p className="text-xs text-muted-foreground italic mb-2">"{w.notes}"</p>}
               {w.status === "pending" && (
-                <div className="flex items-center gap-2 mt-3 pt-3 border-t border-border">
-                  <Input placeholder="Nota de rechazo..." className="h-8 text-xs flex-1" value={note[w.id] ?? ""} onChange={e => setNote(n => ({ ...n, [w.id]: e.target.value }))} />
-                  <Button size="sm" className="h-8 text-xs" onClick={() => handle(w.id, "approved")} disabled={reviewWithdrawal.isPending}>Aprobar</Button>
-                  <Button size="sm" variant="destructive" className="h-8 text-xs" onClick={() => handle(w.id, "rejected", note[w.id])} disabled={reviewWithdrawal.isPending}>Rechazar</Button>
-                </div>
-              )}
-              {w.status === "approved" && (
-                <div className="mt-3 pt-3 border-t border-border">
-                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => handle(w.id, "paid")} disabled={reviewWithdrawal.isPending}>Marcar como pagado</Button>
+                <div className="mt-3 pt-3 border-t border-border space-y-2">
+                  {w.secondApprovalRequired && w.reviewedBy && !w.secondApprovedBy && (
+                    <p className="text-xs text-amber-500">
+                      Primera aprobación registrada. Se requiere un administrador diferente para completar este retiro.
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <Input placeholder="Nota administrativa (opcional)" className="h-8 text-xs flex-1" value={note[w.id] ?? ""} onChange={e => setNote(n => ({ ...n, [w.id]: e.target.value }))} />
+                    <Button size="sm" className="h-8 text-xs" onClick={() => handle(w.id, "completed", note[w.id])} disabled={reviewWithdrawal.isPending}>
+                      Aprobar y completar
+                    </Button>
+                    <Button size="sm" variant="destructive" className="h-8 text-xs" onClick={() => handle(w.id, "rejected", note[w.id])} disabled={reviewWithdrawal.isPending}>Rechazar</Button>
+                  </div>
                 </div>
               )}
             </div>
