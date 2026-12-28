@@ -1,0 +1,148 @@
+import type { SportCode } from "./sports-provider";
+
+export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
+
+export interface SportScoreMatch {
+  externalId: string;
+  slug: string | null;
+  sport: SportScoreSport;
+  home: string;
+  away: string;
+  homeScore: number | null;
+  awayScore: number | null;
+  status: string;
+  statusText: string;
+  startsAt: string | null;
+  competition: string | null;
+  homeLogo: string | null;
+  awayLogo: string | null;
+}
+
+interface CacheEntry {
+  expiresAt: number;
+  cachedAt: string;
+  matches: SportScoreMatch[];
+}
+
+const API_BASE = "https://sportscore.com";
+const CACHE_TTL_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const cache = new Map<SportScoreSport, CacheEntry>();
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function firstString(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function firstNumber(source: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+      const parsed = Number(value);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
+function nestedName(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    const nested = record(value);
+    if (nested) {
+      const name = firstString(nested, ["name", "title", "short_name"]);
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+function statusCode(statusText: string): string {
+  const value = statusText.toLowerCase();
+  if (/live|in.?play|half.?time|quarter|set [1-5]|period/.test(value)) return "live";
+  if (/finished|full.?time|ended|final/.test(value)) return "finished";
+  if (/postponed|suspend/.test(value)) return "suspended";
+  if (/cancel|abandon/.test(value)) return "cancelled";
+  return "upcoming";
+}
+
+/** Converts the documented SportScore match envelope without importing provider odds or settlement data. */
+export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSport): SportScoreMatch[] {
+  const envelope = record(payload);
+  const rows = envelope && Array.isArray(envelope.matches) ? envelope.matches : [];
+  const result: SportScoreMatch[] = [];
+
+  for (const item of rows) {
+    const match = record(item);
+    if (!match) continue;
+    const externalId = firstString(match, ["id", "match_id", "slug"]);
+    const home = nestedName(match, ["home", "home_team", "homeTeam"]);
+    const away = nestedName(match, ["away", "away_team", "awayTeam"]);
+    if (!externalId || !home || !away) continue;
+
+    const statusText = firstString(match, ["status_text", "statusText", "status", "state"]) ?? "Programado";
+    const startsAt = firstString(match, ["kickoff", "starts_at", "start_time", "datetime", "date"]);
+    result.push({
+      externalId,
+      slug: firstString(match, ["slug"]),
+      sport,
+      home,
+      away,
+      homeScore: firstNumber(match, ["home_score", "homeScore", "score_home"]),
+      awayScore: firstNumber(match, ["away_score", "awayScore", "score_away"]),
+      status: statusCode(statusText),
+      statusText,
+      startsAt: startsAt && Number.isFinite(Date.parse(startsAt)) ? new Date(startsAt).toISOString() : null,
+      competition: nestedName(match, ["competition", "league", "tournament"]),
+      homeLogo: firstString(match, ["home_logo", "homeLogo"]),
+      awayLogo: firstString(match, ["away_logo", "awayLogo"]),
+    });
+  }
+
+  return result;
+}
+
+export async function getSportScoreMatches(
+  sport: SportScoreSport,
+  limit = 30,
+  now = Date.now(),
+): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
+  const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const existing = cache.get(sport);
+  if (existing && existing.expiresAt > now) {
+    return { matches: existing.matches.slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
+  }
+
+  const url = new URL("/api/widget/matches/", API_BASE);
+  url.searchParams.set("sport", sport);
+  url.searchParams.set("limit", String(safeLimit));
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+
+  const payload: unknown = await response.json();
+  const matches = normalizeSportScoreMatches(payload, sport);
+  const cachedAt = new Date(now).toISOString();
+  cache.set(sport, { expiresAt: now + CACHE_TTL_MS, cachedAt, matches });
+  return { matches: matches.slice(0, safeLimit), cachedAt, cacheHit: false };
+}
+
+/** Test helper: clears only this process-local cache. */
+export function clearSportScoreCache(): void {
+  cache.clear();
+}
