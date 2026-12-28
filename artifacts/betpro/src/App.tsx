@@ -32,6 +32,7 @@ import AdminUsers from "@/pages/admin/users";
 import AdminUserDetail from "@/pages/admin/user-detail";
 import AdminEvents from "@/pages/admin/events";
 import AdminSports from "@/pages/admin/sports";
+import AdminProviderSecrets from "@/pages/admin/provider-secrets";
 import AdminDeposits from "@/pages/admin/deposits";
 import AdminWithdrawals from "@/pages/admin/withdrawals";
 import AdminBets from "@/pages/admin/bets";
@@ -86,7 +87,6 @@ function Router() {
       <Route path="/favorites">{() => <PrivateRoute component={FavoritesPage} />}</Route>
       <Route path="/support">{() => <PrivateRoute component={SupportPage} />}</Route>
       <Route path="/login">{() => <PublicRoute component={LoginPage} />}</Route>
-      {/* El desafío 2FA usa un token temporal y no debe esperar la restauración de una sesión anterior. */}
       <Route path="/login/2fa" component={LoginTwoFactorPage} />
       <Route path="/register">{() => <PublicRoute component={RegisterPage} />}</Route>
       <Route path="/verify-email" component={VerifyEmailPage} />
@@ -101,6 +101,7 @@ function Router() {
       <Route path="/admin/users/:id">{() => <PrivateRoute component={AdminUserDetail} adminOnly />}</Route>
       <Route path="/admin/events">{() => <PrivateRoute component={AdminEvents} adminOnly />}</Route>
       <Route path="/admin/sports">{() => <PrivateRoute component={AdminSports} adminOnly />}</Route>
+      <Route path="/admin/provider-secrets">{() => <PrivateRoute component={AdminProviderSecrets} adminOnly />}</Route>
       <Route path="/admin/deposits">{() => <PrivateRoute component={AdminDeposits} adminOnly />}</Route>
       <Route path="/admin/withdrawals">{() => <PrivateRoute component={AdminWithdrawals} adminOnly />}</Route>
       <Route path="/admin/bets">{() => <PrivateRoute component={AdminBets} adminOnly />}</Route>

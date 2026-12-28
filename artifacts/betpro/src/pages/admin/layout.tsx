@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { customFetch } from "@workspace/api-client-react";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
-import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift } from "lucide-react";
+import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift, KeyRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -12,6 +12,7 @@ const NAV = [
   { label: "Administradores", href: "/admin/staff", icon: UserCog, permission: "admins.manage" },
   { label: "Eventos", href: "/admin/events", icon: Activity, permission: "events.manage" },
   { label: "Deportes y feed", href: "/admin/sports", icon: Activity, permission: "events.manage" },
+  { label: "Credenciales API", href: "/admin/provider-secrets", icon: KeyRound, superAdminOnly: true },
   { label: "Apuestas", href: "/admin/bets", icon: TrendingUp, permission: "bets.read" },
   { label: "Resolver", href: "/admin/manual-resolution", icon: ClipboardCheck, permission: "bets.settle" },
   { label: "Depositos", href: "/admin/deposits", icon: ArrowDownLeft, permission: "finance.deposits.review" },
@@ -30,6 +31,7 @@ const NAV = [
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [permissions, setPermissions] = useState<string[] | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [permissionError, setPermissionError] = useState<"unauthorized" | "forbidden" | "network" | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -51,15 +53,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => { active = false; };
   }, [reloadKey]);
 
+  useEffect(() => {
+    let active = true;
+    setIsSuperAdmin(false);
+    customFetch<{ allowed: boolean }>("/api/providers/admin/access")
+      .then(result => { if (active) setIsSuperAdmin(result.allowed === true); })
+      .catch(() => { if (active) setIsSuperAdmin(false); });
+    return () => { active = false; };
+  }, [reloadKey]);
+
   const visibleNav = permissions === null
     ? NAV.filter(item => item.href === "/admin/security")
-    : NAV.filter(item => !("permission" in item) || !item.permission || permissions.includes(item.permission));
+    : NAV.filter(item => {
+      if ("superAdminOnly" in item && item.superAdminOnly && !isSuperAdmin) return false;
+      return !("permission" in item) || !item.permission || permissions.includes(item.permission);
+    });
 
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
       <div className="flex">
-        {/* Sidebar */}
         <aside className="hidden lg:flex w-52 flex-shrink-0 flex-col border-r border-border min-h-[calc(100vh-56px)] p-3 sticky top-14">
           <div className="flex items-center gap-2 mb-4 px-2">
             <Shield className="w-4 h-4 text-primary" />
@@ -81,9 +94,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </nav>
         </aside>
 
-        {/* Main content */}
         <main className="flex-1 p-4 lg:p-6 min-w-0">
-          {/* Mobile nav */}
           <div className="lg:hidden overflow-x-auto pb-3 mb-4 flex gap-2">
             {visibleNav.map(item => (
               <Link key={item.href} href={item.href}>
@@ -111,9 +122,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     "El panel no ocultará silenciosamente sus secciones. Comprueba la conexión y vuelve a intentarlo."}
               </p>
               <div className="mt-3 flex flex-wrap gap-3">
-                <button type="button" onClick={() => setReloadKey(value => value + 1)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
-                  Reintentar
-                </button>
+                <button type="button" onClick={() => setReloadKey(value => value + 1)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Reintentar</button>
                 {permissionError === "unauthorized" && (
                   <Link href="/login"><span className="cursor-pointer rounded-md border border-border px-3 py-2 text-sm">Ir al inicio de sesión</span></Link>
                 )}
