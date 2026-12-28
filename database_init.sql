@@ -33,6 +33,7 @@ CREATE TABLE "leagues" (
 	"country" text NOT NULL,
 	"logo_url" text,
 	"is_active" boolean DEFAULT true NOT NULL,
+	"sportscore_selected" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 CREATE TABLE "sports" (
