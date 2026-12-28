@@ -10,6 +10,7 @@ export interface SportsProviderCandidate {
   freeTier: string;
   supportedSports: readonly SportCode[];
   attributionRequired: boolean;
+  requiresCredential: boolean;
   bettingUseStatus: ProviderUseStatus;
   limitations: readonly string[];
   reason: string;
@@ -24,6 +25,7 @@ export const SPORTS_PROVIDER_CANDIDATES: readonly SportsProviderCandidate[] = [
     freeTier: "~10,000 solicitudes/24 h por IP; caché del proveedor de 60 s",
     supportedSports: ["football", "basketball", "tennis"],
     attributionRequired: true,
+    requiresCredential: false,
     bettingUseStatus: "eligible",
     limitations: [
       "No cubre béisbol, voleibol ni MMA/boxeo",
@@ -40,6 +42,7 @@ export const SPORTS_PROVIDER_CANDIDATES: readonly SportsProviderCandidate[] = [
     freeTier: "1,000 llamadas en los primeros 30 días; después 125 al mes",
     supportedSports: ["football", "basketball", "baseball", "combat"],
     attributionRequired: false,
+    requiresCredential: true,
     bettingUseStatus: "not_permitted",
     limitations: [
       "No cubre tenis ni voleibol",
