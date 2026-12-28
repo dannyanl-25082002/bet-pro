@@ -44,7 +44,8 @@ export default function EventPage() {
   const live = data.status === "live";
   const eventName = `${home} vs ${away}`;
   const activeOdds = markets.reduce((sum:number,m:any)=>sum+(m.odds ?? []).filter((o:any)=>o.isActive && !m.isLocked).length,0);
-  const categories = ["Todos", ...Array.from(new Set(markets.map((m:any)=>String(m.name ?? "").trim()).filter(Boolean)))];
+  const marketNames: string[] = markets.map((m: any) => String(m.name ?? "").trim()).filter((name: string) => name.length > 0);
+  const categories: string[] = ["Todos", ...Array.from(new Set<string>(marketNames))];
   const visibleMarkets = markets.filter((market:any)=>
     (marketFilter === "Todos" || market.name === marketFilter) &&
     (!marketSearch || String(market.name).toLowerCase().includes(marketSearch.toLowerCase()) ||
