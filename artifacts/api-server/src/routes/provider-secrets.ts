@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import {
   db, sportsProvidersTable, sportsProviderSecretsTable, providerSyncRunsTable, auditLogTable,
 } from "@workspace/db";
