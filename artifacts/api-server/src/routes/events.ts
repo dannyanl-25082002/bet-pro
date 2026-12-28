@@ -10,6 +10,7 @@ import { applyOddsBoost, combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import { recordBetSettlementAudit } from "../lib/bet-settlement-audit";
+import { refreshSelectedLiveEvents } from "../lib/sportscore-live-sync";
 import type { Response } from "express";
 
 const router = Router();
@@ -132,6 +133,8 @@ router.get("/featured", async (req, res) => {
 // GET /api/events/live
 router.get("/live", async (req, res) => {
   try {
+    // Refresh selected, already-imported fixtures before returning the live catalogue.
+    await refreshSelectedLiveEvents();
     const events = await db.select().from(eventsTable).where(and(eq(eventsTable.status, "live"), sql`EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${eventsTable.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01)`)).orderBy(eventsTable.startTime);
     return res.json(await withRelations(events));
   } catch (err) {
