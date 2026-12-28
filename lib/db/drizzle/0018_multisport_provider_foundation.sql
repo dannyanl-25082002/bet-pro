@@ -18,7 +18,15 @@ CREATE TABLE IF NOT EXISTS sports_providers (
   CONSTRAINT sports_providers_commercial_status_check
     CHECK (commercial_status IN ('unverified', 'approved', 'restricted', 'rejected')),
   CONSTRAINT sports_providers_poll_interval_check
-    CHECK (min_poll_interval_seconds >= 15)
+    CHECK (min_poll_interval_seconds >= 15),
+  CONSTRAINT sports_providers_enabled_authorization_check
+    CHECK (
+      NOT enabled OR (
+        commercial_status = 'approved'
+        AND terms_url IS NOT NULL
+        AND length(trim(terms_url)) > 0
+      )
+    )
 );
 
 CREATE TABLE IF NOT EXISTS provider_entity_mappings (
@@ -70,7 +78,7 @@ CREATE TABLE IF NOT EXISTS provider_sync_state (
 CREATE UNIQUE INDEX IF NOT EXISTS provider_sync_state_unique
   ON provider_sync_state(provider_id, COALESCE(sport_id, 0), state_key);
 
--- Add the requested sports without replacing or resetting existing records.
+-- Add requested sports only when absent. Existing names, icons and active flags stay untouched.
 INSERT INTO sports (name, slug, icon, is_active)
 VALUES
   ('Fútbol', 'futbol', '⚽', true),
@@ -79,5 +87,4 @@ VALUES
   ('Béisbol', 'beisbol', '⚾', true),
   ('Voleibol', 'voleibol', '🏐', true),
   ('MMA / Boxeo', 'mma-boxeo', '🥊', true)
-ON CONFLICT (slug) DO UPDATE
-SET name = EXCLUDED.name, icon = EXCLUDED.icon;
+ON CONFLICT (slug) DO NOTHING;
