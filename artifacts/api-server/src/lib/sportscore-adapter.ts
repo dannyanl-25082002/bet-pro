@@ -117,7 +117,7 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
     if (!externalId || !home || !away) continue;
 
     const statusText = firstString(match, [
-      "status_text", "statusText", "status", "state", "estado", "texto de estado", "texto_estado",
+      "status_text", "statusText", "texto de estado", "texto_estado", "status", "state", "estado",
     ]) ?? "Programado";
     const startsAt = firstString(match, [
       "kickoff", "starts_at", "start_time", "datetime", "date", "time", "tiempo", "hora",
