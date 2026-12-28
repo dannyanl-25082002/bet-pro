@@ -112,7 +112,8 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
       .where(and(eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.sportScoreSelected, true)));
     const selectedLeagueIds = new Set(selectedLeagues.map(league => league.id));
     if (selectedLeagueIds.size === 0) return res.status(409).json({ error: "NO_SELECTED_LEAGUES", message: "Selecciona al menos una liga antes de actualizar sus partidos." });
-    const feed = await getSportScoreMatches(sport as SportScoreSport, 50);
+    // Include completed fixtures here so imported events can be suspended for manual review.
+    const feed = await getSportScoreMatches(sport as SportScoreSport, 50, Date.now(), true);
     const importedEvents = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sportRow.id));
     const eventByExternalKey = new Map<number, typeof eventsTable.$inferSelect>(importedEvents.filter(event => event.externalId !== null).map(event => [event.externalId!, event] as const));
     let updated = 0;
