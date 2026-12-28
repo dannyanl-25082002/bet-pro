@@ -160,21 +160,37 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
   return result;
 }
 
+function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished: boolean): SportScoreMatch[] {
+  return matches.filter(match => {
+    if (!match.startsAt) return false;
+    if (match.status === "live") return true;
+    if (match.status === "upcoming") return Date.parse(match.startsAt) >= now;
+    return includeFinished && ["finished", "cancelled", "suspended"].includes(match.status);
+  }).sort((a, b) => {
+    const priority = (status: string) => status === "live" ? 0 : status === "upcoming" ? 1 : 2;
+    const order = priority(a.status) - priority(b.status);
+    if (order !== 0) return order;
+    const timeOrder = Date.parse(a.startsAt!) - Date.parse(b.startsAt!);
+    return priority(a.status) === 2 ? -timeOrder : timeOrder;
+  });
+}
+
 export async function getSportScoreMatches(
   sport: SportScoreSport,
   limit = 30,
   now = Date.now(),
+  includeFinished = false,
 ): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
   const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
   const existing = cache.get(sport);
   if (existing && existing.expiresAt > now) {
-    return { matches: existing.matches.slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
+    return { matches: filterFixtures(existing.matches, now, includeFinished).slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
   }
 
   const pending = inFlight.get(sport);
   if (pending) {
     const entry = await pending;
-    return { matches: entry.matches.slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: true };
+    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: true };
   }
 
   const request = (async (): Promise<CacheEntry> => {
@@ -197,15 +213,7 @@ export async function getSportScoreMatches(
     for (const payload of payloads) {
       for (const match of normalizeSportScoreMatches(payload, sport)) byId.set(match.externalId, match);
     }
-    const matches = [...byId.values()].filter(match => {
-      if (!match.startsAt) return false;
-      if (match.status === "live") return true;
-      return match.status === "upcoming" && Date.parse(match.startsAt) >= now;
-    }).sort((a, b) => {
-      if (a.status === "live" && b.status !== "live") return -1;
-      if (b.status === "live" && a.status !== "live") return 1;
-      return Date.parse(a.startsAt!) - Date.parse(b.startsAt!);
-    });
+    const matches = filterFixtures([...byId.values()], now, true);
     const entry: CacheEntry = {
       expiresAt: now + CACHE_TTL_MS,
       cachedAt: new Date(now).toISOString(),
@@ -218,7 +226,7 @@ export async function getSportScoreMatches(
   inFlight.set(sport, request);
   try {
     const entry = await request;
-    return { matches: entry.matches.slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: false };
+    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: false };
   } finally {
     if (inFlight.get(sport) === request) inFlight.delete(sport);
   }
