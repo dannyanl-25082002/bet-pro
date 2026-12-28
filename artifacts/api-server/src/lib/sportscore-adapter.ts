@@ -63,52 +63,93 @@ function nestedName(source: Record<string, unknown>, keys: string[]): string | n
     if (typeof value === "string" && value.trim()) return value.trim();
     const nested = record(value);
     if (nested) {
-      const name = firstString(nested, ["name", "title", "short_name"]);
+      const name = firstString(nested, ["name", "title", "short_name", "nombre", "local", "visitante"]);
       if (name) return name;
     }
   }
   return null;
 }
 
+function idFromUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value, API_BASE);
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    return segments.at(-1) ?? null;
+  } catch {
+    const segments = value.split(/[/?#]/).filter(Boolean);
+    return segments.at(-1) ?? null;
+  }
+}
+
 function statusCode(statusText: string): string {
-  const value = statusText.toLowerCase();
-  if (/live|in.?play|half|\bht\b|quarter|set [1-5]|period/.test(value)) return "live";
-  if (/finished|full.?time|\bft\b|\baet\b|ended|final/.test(value)) return "finished";
-  if (/postponed|suspend/.test(value)) return "suspended";
-  if (/cancel|abandon/.test(value)) return "cancelled";
+  const value = statusText.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/live|in.?play|half|\bht\b|quarter|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo/.test(value)) return "live";
+  if (/finished|full.?time|\bft\b|\baet\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
+  if (/postponed|suspend|aplazad|suspendid/.test(value)) return "suspended";
+  if (/cancel|abandon|cancelad|anulad/.test(value)) return "cancelled";
   return "upcoming";
 }
 
-/** Converts the documented SportScore match envelope without importing provider odds or settlement data. */
+/** Accepts both the documented English envelope and the Spanish widget envelope.
+ * Only fixture, participant, score and status fields are normalized; odds and settlement data are ignored.
+ */
 export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSport): SportScoreMatch[] {
   const envelope = record(payload);
-  const rows = envelope && Array.isArray(envelope.matches) ? envelope.matches : [];
+  const rows = Array.isArray(payload)
+    ? payload
+    : envelope && Array.isArray(envelope.matches)
+      ? envelope.matches
+      : envelope && Array.isArray(envelope.partidos)
+        ? envelope.partidos
+        : [];
   const result: SportScoreMatch[] = [];
 
   for (const item of rows) {
     const match = record(item);
     if (!match) continue;
-    const externalId = firstString(match, ["id", "match_id", "slug"]);
-    const home = nestedName(match, ["home", "home_team", "homeTeam"]);
-    const away = nestedName(match, ["away", "away_team", "awayTeam"]);
+
+    const slug = firstString(match, ["slug", "match_slug"]);
+    const sourceUrl = firstString(match, ["url", "match_url", "link"]);
+    const externalId = firstString(match, ["id", "match_id", "event_id"]) ?? slug ?? idFromUrl(sourceUrl);
+    const home = nestedName(match, ["home", "home_team", "homeTeam", "local", "equipo_local"]);
+    const away = nestedName(match, ["away", "away_team", "awayTeam", "visitante", "equipo_visitante"]);
     if (!externalId || !home || !away) continue;
 
-    const statusText = firstString(match, ["status_text", "statusText", "status", "state"]) ?? "Programado";
-    const startsAt = firstString(match, ["kickoff", "starts_at", "start_time", "datetime", "date"]);
+    const statusText = firstString(match, [
+      "status_text", "statusText", "texto de estado", "texto_estado", "status", "state", "estado",
+    ]) ?? "Programado";
+    const startsAt = firstString(match, [
+      "kickoff", "starts_at", "start_time", "datetime", "date", "time", "tiempo", "hora",
+    ]);
+    const normalizedStart = startsAt && Number.isFinite(Date.parse(startsAt))
+      ? new Date(startsAt).toISOString()
+      : null;
+
     result.push({
       externalId,
-      slug: firstString(match, ["slug"]),
+      slug,
       sport,
       home,
       away,
-      homeScore: firstNumber(match, ["home_score", "homeScore", "score_home"]),
-      awayScore: firstNumber(match, ["away_score", "awayScore", "score_away"]),
+      homeScore: firstNumber(match, [
+        "home_score", "homeScore", "score_home", "local_score", "marcador local", "marcador_local",
+      ]),
+      awayScore: firstNumber(match, [
+        "away_score", "awayScore", "score_away", "visitante_score", "marcador visitante", "marcador_visitante",
+      ]),
       status: statusCode(statusText),
       statusText,
-      startsAt: startsAt && Number.isFinite(Date.parse(startsAt)) ? new Date(startsAt).toISOString() : null,
-      competition: nestedName(match, ["competition", "league", "tournament"]),
-      homeLogo: firstString(match, ["home_logo", "homeLogo"]),
-      awayLogo: firstString(match, ["away_logo", "awayLogo"]),
+      startsAt: normalizedStart,
+      competition: nestedName(match, [
+        "competition", "league", "tournament", "competicion", "competición", "liga",
+      ]),
+      homeLogo: firstString(match, [
+        "home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local",
+      ]),
+      awayLogo: firstString(match, [
+        "away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante",
+      ]),
     });
   }
 

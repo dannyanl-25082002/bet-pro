@@ -33,6 +33,93 @@ test("normalizes documented SportScore match fields and excludes provider odds",
   assert.equal("odds" in matches[0], false);
 });
 
+test("normalizes the Spanish SportScore partidos envelope and localized field names", () => {
+  const matches = normalizeSportScoreMatches({
+    deporte: "fútbol",
+    conteo: 1,
+    partidos: [{
+      url: "/football/match/league/home-away/match-123/",
+      local: "Equipo local",
+      visitante: "Equipo visitante",
+      "marcador local": "2",
+      "marcador visitante": "1",
+      estado: "Finalizado",
+      "texto de estado": "Partido finalizado",
+      hora: "2026-12-28T18:30:00Z",
+      competición: "Liga de prueba",
+      "logotipo local": "https://example.com/home.png",
+      "logotipo visitante": "https://example.com/away.png",
+    }],
+  }, "football");
+
+  assert.equal(matches.length, 1);
+  assert.deepEqual(matches[0], {
+    externalId: "match-123",
+    slug: null,
+    sport: "football",
+    home: "Equipo local",
+    away: "Equipo visitante",
+    homeScore: 2,
+    awayScore: 1,
+    status: "finished",
+    statusText: "Partido finalizado",
+    startsAt: "2026-12-28T18:30:00.000Z",
+    competition: "Liga de prueba",
+    homeLogo: "https://example.com/home.png",
+    awayLogo: "https://example.com/away.png",
+  });
+});
+
+test("supports object-shaped participant names and localized live states", () => {
+  const matches = normalizeSportScoreMatches({
+    matches: [{
+      id: 42,
+      slug: "fixture-42",
+      home: { name: "Home Club" },
+      away: { short_name: "Away Club" },
+      home_score: 0,
+      away_score: "3",
+      status: "En juego",
+      kickoff: "2026-12-28T19:00:00Z",
+      competition: { title: "Cup" },
+    }],
+  }, "football");
+
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].externalId, "42");
+  assert.equal(matches[0].slug, "fixture-42");
+  assert.equal(matches[0].home, "Home Club");
+  assert.equal(matches[0].away, "Away Club");
+  assert.equal(matches[0].homeScore, 0);
+  assert.equal(matches[0].awayScore, 3);
+  assert.equal(matches[0].status, "live");
+  assert.equal(matches[0].competition, "Cup");
+});
+
+test("recognizes Spanish postponed and cancelled states and skips incomplete rows", () => {
+  const matches = normalizeSportScoreMatches({
+    partidos: [
+      { slug: "p1", local: "A", visitante: "B", estado: "Aplazado" },
+      { slug: "p2", local: "C", visitante: "D", estado: "Cancelado" },
+      { slug: "invalid", local: "Missing away team" },
+    ],
+  }, "football");
+
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].status, "suspended");
+  assert.equal(matches[1].status, "cancelled");
+});
+
+test("accepts a top-level array and does not invent dates for time-only values", () => {
+  const matches = normalizeSportScoreMatches([
+    { id: "p3", local: "A", visitante: "B", hora: "20:30", estado: "Programado" },
+  ], "football");
+
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].startsAt, null);
+  assert.equal(matches[0].status, "upcoming");
+});
+
 test("ignores incomplete or malformed provider rows", () => {
   const matches = normalizeSportScoreMatches({
     matches: [
