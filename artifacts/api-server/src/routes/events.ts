@@ -187,8 +187,6 @@ router.get("/admin/:id", requirePermission("events.manage"), async (req, res) =>
     if (eventId === null) return res.status(400).json({ error: "ID no válido" });
     const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
     if (!event) return res.status(404).json({ error: "Evento no encontrado" });
-    const hasPublishedOdds = await db.execute(sql`SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${event.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01 LIMIT 1`);
-    if (hasPublishedOdds.rows.length === 0) return res.status(404).json({ error: "Evento no disponible" });
     const enriched = await enrichEvent(event);
     const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, event.id));
     const oddsRows = markets.length ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id))) : [];
@@ -204,6 +202,8 @@ router.get("/:id", async (req, res) => {
   try {
     const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, parseInt(req.params.id as string))).limit(1);
     if (!event) return res.status(404).json({ error: "Evento no encontrado" });
+    const hasPublishedOdds = await db.execute(sql`SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${event.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01 LIMIT 1`);
+    if (hasPublishedOdds.rows.length === 0) return res.status(404).json({ error: "Evento no disponible" });
     const enriched = await enrichEvent(event);
     const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, event.id));
     const oddsRows = markets.length > 0
