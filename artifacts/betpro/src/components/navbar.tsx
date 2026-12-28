@@ -25,6 +25,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  LayoutDashboard,
   Headset,
   LogOut,
   Shield,
@@ -250,6 +251,7 @@ export default function Navbar() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-48">
+                    <DropdownMenuItem asChild><Link href="/dashboard"><span className="flex items-center gap-2 w-full cursor-pointer"><LayoutDashboard className="w-4 h-4"/>Panel de usuario</span></Link></DropdownMenuItem>
                     <DropdownMenuItem asChild><Link href="/profile"><span className="flex items-center gap-2 w-full cursor-pointer"><User className="w-4 h-4" />Mi perfil</span></Link></DropdownMenuItem>
                     <DropdownMenuItem asChild><Link href="/bets"><span className="flex items-center gap-2 w-full cursor-pointer"><Ticket className="w-4 h-4" />Mis apuestas</span></Link></DropdownMenuItem>
                     <DropdownMenuItem asChild><Link href="/wallet"><span className="flex items-center gap-2 w-full cursor-pointer"><Wallet className="w-4 h-4" />Mi billetera</span></Link></DropdownMenuItem>
