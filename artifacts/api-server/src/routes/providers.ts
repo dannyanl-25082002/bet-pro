@@ -195,6 +195,9 @@ router.post("/sportscore/admin/import", requirePermission("events.manage"), asyn
     if (!match) return res.status(404).json({ error: "El partido ya no está disponible. Actualiza la lista." });
     if (!match.competition || normalizedName(match.competition) !== normalizedName(league.name)) return res.status(403).json({ error: "El partido no pertenece a la liga seleccionada." });
     if (!match.startsAt) return res.status(422).json({ error: "El proveedor no ofrece una fecha válida para este partido." });
+    if (match.status !== "live" && (match.status !== "upcoming" || Date.parse(match.startsAt) < Date.now())) {
+      return res.status(422).json({ error: "Solo se pueden importar partidos próximos o que estén en directo." });
+    }
 
     const [existingHome] = await db.select().from(teamsTable).where(and(eq(teamsTable.sportId, sportRow.id), eq(teamsTable.leagueId, league.id), eq(teamsTable.name, match.home))).limit(1);
     const [existingAway] = await db.select().from(teamsTable).where(and(eq(teamsTable.sportId, sportRow.id), eq(teamsTable.leagueId, league.id), eq(teamsTable.name, match.away))).limit(1);
