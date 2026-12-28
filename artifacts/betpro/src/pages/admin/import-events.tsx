@@ -53,8 +53,8 @@ export default function AdminImportEvents() {
       window.alert(result?.message ?? "Partido importado como borrador.");
     },
   });
-  const selectedByName = useMemo(() => new Map(
-    (discovery.data?.selectedLeagues ?? []).map(league => [normalize(league.name), league]),
+  const selectedByName = useMemo(() => new Map<string, League>(
+    (discovery.data?.selectedLeagues ?? []).map(league => [normalize(league.name), league] as const),
   ), [discovery.data?.selectedLeagues]);
   const eligibleMatches = (discovery.data?.matches ?? []).filter(match =>
     Boolean(match.competition && selectedByName.has(normalize(match.competition))),
