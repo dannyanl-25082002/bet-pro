@@ -65,7 +65,12 @@ export default function AdminImportEvents() {
     (discovery.data?.selectedLeagues ?? []).map(league => [normalize(league.name), league] as const),
   ), [discovery.data?.selectedLeagues]);
   const eligibleMatches = (discovery.data?.matches ?? []).filter(match =>
-    Boolean(match.competition && selectedByName.has(normalize(match.competition))),
+    Boolean(
+      match.competition &&
+      selectedByName.has(normalize(match.competition)) &&
+      match.startsAt &&
+      (match.status === "live" || (match.status === "upcoming" && Date.parse(match.startsAt) >= Date.now())),
+    ),
   );
 
   return (

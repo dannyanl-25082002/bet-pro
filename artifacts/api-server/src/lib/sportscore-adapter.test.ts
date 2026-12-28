@@ -132,28 +132,51 @@ test("ignores incomplete or malformed provider rows", () => {
   assert.equal(matches[0].status, "finished");
 });
 
-test("uses a 60-second process cache and does not make duplicate upstream calls", async () => {
+test("keeps upcoming and live fixture statuses recognizable", () => {
+  const matches = normalizeSportScoreMatches({
+    fixtures: [
+      { id: "finished", home: "Old A", away: "Old B", status: "FT", time: "2026-12-28T10:00:00Z" },
+      { id: "live", home: "Live A", away: "Live B", status: "1H", time: "2026-12-28T12:00:00Z" },
+      { id: "next", home: "Next A", away: "Next B", status: "NS", time: "2026-12-29T18:00:00Z" },
+    ],
+  }, "football");
+  assert.equal(matches.length, 3);
+  assert.equal(matches[0].status, "finished");
+  assert.equal(matches[1].status, "live");
+  assert.equal(matches[2].status, "upcoming");
+});
+
+test("uses dated fixtures for today and tomorrow and caches both requests for 60 seconds", async () => {
   clearSportScoreCache();
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input) => {
     calls += 1;
-    return new Response(JSON.stringify({ matches: [{ id: "1", home: "A", away: "B" }] }), {
+    const url = new URL(String(input));
+    const date = url.searchParams.get("date");
+    return new Response(JSON.stringify({ fixtures: [
+      { id: date + "-finished", home: "Old A", away: "Old B", status: "FT", time: date + "T10:00:00Z" },
+      { id: date + "-next", home: "A", away: "B", status: "NS", time: date + "T18:00:00Z" },
+    ] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   }) as typeof fetch;
 
   try {
+    const now = Date.parse("2026-12-28T12:00:00Z");
     const [first, second] = await Promise.all([
-      getSportScoreMatches("tennis", 10, 1_000),
-      getSportScoreMatches("tennis", 1, 1_000),
+      getSportScoreMatches("tennis", 10, now),
+      getSportScoreMatches("tennis", 1, now),
     ]);
+    const withFinished = await getSportScoreMatches("tennis", 10, now, true);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
+    assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
-    assert.equal(first.matches.length, 1);
+    assert.equal(withFinished.matches.length, 4);
+    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 2);
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();

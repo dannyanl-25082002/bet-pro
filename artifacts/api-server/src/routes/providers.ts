@@ -112,7 +112,8 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
       .where(and(eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.sportScoreSelected, true)));
     const selectedLeagueIds = new Set(selectedLeagues.map(league => league.id));
     if (selectedLeagueIds.size === 0) return res.status(409).json({ error: "NO_SELECTED_LEAGUES", message: "Selecciona al menos una liga antes de actualizar sus partidos." });
-    const feed = await getSportScoreMatches(sport as SportScoreSport, 50);
+    // Include completed fixtures here so imported events can be suspended for manual review.
+    const feed = await getSportScoreMatches(sport as SportScoreSport, 50, Date.now(), true);
     const importedEvents = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sportRow.id));
     const eventByExternalKey = new Map<number, typeof eventsTable.$inferSelect>(importedEvents.filter(event => event.externalId !== null).map(event => [event.externalId!, event] as const));
     let updated = 0;
@@ -195,6 +196,9 @@ router.post("/sportscore/admin/import", requirePermission("events.manage"), asyn
     if (!match) return res.status(404).json({ error: "El partido ya no está disponible. Actualiza la lista." });
     if (!match.competition || normalizedName(match.competition) !== normalizedName(league.name)) return res.status(403).json({ error: "El partido no pertenece a la liga seleccionada." });
     if (!match.startsAt) return res.status(422).json({ error: "El proveedor no ofrece una fecha válida para este partido." });
+    if (match.status !== "live" && (match.status !== "upcoming" || Date.parse(match.startsAt) < Date.now())) {
+      return res.status(422).json({ error: "Solo se pueden importar partidos próximos o que estén en directo." });
+    }
 
     const [existingHome] = await db.select().from(teamsTable).where(and(eq(teamsTable.sportId, sportRow.id), eq(teamsTable.leagueId, league.id), eq(teamsTable.name, match.home))).limit(1);
     const [existingAway] = await db.select().from(teamsTable).where(and(eq(teamsTable.sportId, sportRow.id), eq(teamsTable.leagueId, league.id), eq(teamsTable.name, match.away))).limit(1);
