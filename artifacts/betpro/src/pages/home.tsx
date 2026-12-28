@@ -118,8 +118,8 @@ export default function HomePage() {
         <section className="space-y-4" aria-label="Marcadores externos">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold">Marcadores recientes y en vivo</h2>
-              <p className="text-xs text-muted-foreground">Resultados externos informativos, independientes de las cuotas y apuestas.</p>
+              <h2 className="text-base font-bold">Próximos partidos y en vivo</h2>
+              <p className="text-xs text-muted-foreground">Encuentros programados y en directo. Los resultados terminados no aparecen en esta sección.</p>
             </div>
             <SportScoreAttribution />
           </div>
@@ -135,14 +135,14 @@ export default function HomePage() {
                   {query.isLoading && <p className="text-xs text-muted-foreground">Consultando marcadores...</p>}
                   {query.isError && <p className="text-xs text-muted-foreground">Fuente externa no disponible ahora.</p>}
                   {!query.isLoading && !query.isError && matches.length === 0 && (
-                    <p className="text-xs text-muted-foreground">No hay marcadores recientes disponibles.</p>
+                    <p className="text-xs text-muted-foreground">No hay partidos próximos o en directo disponibles.</p>
                   )}
                   {matches.slice(0, 4).map(match => (
                     <article key={match.externalId} className="border-t border-border pt-2">
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="text-[10px] text-muted-foreground truncate">{match.competition ?? label}</span>
                         <span className={match.status === "live" ? "text-[10px] font-bold text-destructive" : "text-[10px] text-muted-foreground"}>
-                          {match.status === "live" ? "EN VIVO" : match.statusText}
+                          {match.status === "live" ? "EN VIVO" : "PRÓXIMO"}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-xs font-semibold">
