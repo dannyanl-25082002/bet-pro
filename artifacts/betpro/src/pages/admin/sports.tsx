@@ -1,103 +1,95 @@
 import { useGetSports, useUpdateSport, customFetch } from "@workspace/api-client-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import AdminLayout from "./layout";
 
-type ProviderStatus = {
-  configured: boolean;
-  provider: string;
-  sport: string;
-  dailyBudget: number;
-  requestsUsedToday: number;
-  requestsRemaining: number;
-  lastSyncAt: string | null;
-  lastError: string | null;
-  importedFixtures: number;
-  oddsFixturesPerSync: number;
-  intervalMinutes: number;
+type ProviderRecord = {
+  id: number;
+  code: string;
+  name: string;
+  enabled: boolean;
+  supportsLive: boolean;
+  minPollIntervalSeconds: number;
+  commercialStatus: "unverified" | "approved" | "restricted" | "rejected";
+  termsUrl: string | null;
+  attributionText: string | null;
+  attributionUrl: string | null;
+  lastRun: { status: string; startedAt: string; finishedAt: string | null; message: string | null } | null;
 };
 
 export default function AdminSports() {
   const { data, isLoading, refetch } = useGetSports();
   const updateSport = useUpdateSport();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-
   const sports = Array.isArray(data) ? data : [];
-  const provider = useQuery({
-    queryKey: ["api-football-provider-status"],
-    queryFn: () => customFetch<ProviderStatus>("/api/sports/provider/status"),
+  const providers = useQuery({
+    queryKey: ["sports-provider-registry"],
+    queryFn: () => customFetch<{ data: ProviderRecord[] }>("/api/providers"),
     refetchInterval: 60_000,
-  });
-  const syncProvider = useMutation({
-    mutationFn: () => customFetch<{ importedFixtures: number; oddsRequested: number; status: ProviderStatus }>(
-      "/api/sports/provider/sync", { method: "POST" },
-    ),
-    onSuccess: async result => {
-      await queryClient.invalidateQueries();
-      await refetch();
-      toast({ title: "Sincronización completada", description: `${result.importedFixtures} partidos importados; ${result.oddsRequested} consultas de cuotas.` });
-    },
-    onError: (err: any) => {
-      toast({ title: "No se pudo sincronizar", description: err?.data?.error || "Comprueba la clave y el límite de API-Football.", variant: "destructive" });
-      provider.refetch();
-    },
   });
 
   const handleToggle = async (sport: any) => {
     try {
       await updateSport.mutateAsync({ id: sport.id, data: { isActive: !sport.isActive } });
-      refetch();
+      await refetch();
       toast({ title: "Deporte actualizado" });
     } catch (err: any) {
       toast({ title: "Error", description: err?.data?.error, variant: "destructive" });
     }
   };
 
-  const status = provider.data;
-  const formatDate = (value: string | null | undefined) => value
-    ? new Date(value).toLocaleString("es-CU", { dateStyle: "short", timeStyle: "short" })
-    : "Sin sincronizaciones";
+  const providerRows = providers.data?.data ?? [];
+  const statusLabel = (status: ProviderRecord["commercialStatus"]) => ({
+    unverified: "Términos sin verificar",
+    approved: "Uso autorizado",
+    restricted: "Uso restringido",
+    rejected: "No autorizado",
+  }[status]);
 
   return (
     <AdminLayout>
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-black">Deportes y proveedor de datos</h1>
-          <p className="text-sm text-muted-foreground mt-1">Gestiona los deportes visibles y el feed de partidos reales.</p>
+          <h1 className="text-2xl font-black">Deportes y proveedores de datos</h1>
+          <p className="text-sm text-muted-foreground mt-1">Gestiona los deportes visibles y supervisa las fuentes deportivas autorizadas.</p>
         </div>
 
-        <section className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-bold">API-Football · Fútbol</h2>
-              <p className="text-sm text-muted-foreground mt-1">Importa ligas, equipos, partidos y cuotas 1X2 disponibles en tu plan.</p>
-            </div>
-            <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${status?.configured ? "bg-primary/15 text-primary" : "bg-yellow-500/15 text-yellow-500"}`}>
-              {provider.isLoading ? "Comprobando..." : status?.configured ? "Clave detectada" : "Clave no detectada"}
-            </span>
+        <section className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="font-bold">Migración multideporte</h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              API-Football está retirado. Ya no se ejecutan sincronizaciones automáticas ni se importan cuotas desde proveedores.
+              Las cuotas y sus cambios permanecen bajo control manual del equipo.
+            </p>
           </div>
-          {status && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-              <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Solicitudes hoy</p><p className="text-lg font-bold tabular-nums">{status.requestsUsedToday}/{status.dailyBudget}</p></div>
-              <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Disponibles</p><p className="text-lg font-bold tabular-nums">{status.requestsRemaining}</p></div>
-              <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Partidos importados</p><p className="text-lg font-bold tabular-nums">{status.importedFixtures}</p></div>
-              <div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Intervalo automático</p><p className="text-lg font-bold tabular-nums">{status.intervalMinutes} min</p></div>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">Última sincronización: {formatDate(status?.lastSyncAt)}</p>
-          {!status?.configured && !provider.isLoading && (
-            <p className="text-sm text-yellow-500">Añade API_FOOTBALL_KEY en las variables de entorno del servicio backend de Render y espera el redeploy.</p>
-          )}
-          {status?.lastError && <p className="text-sm text-destructive">Último error: {status.lastError}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => syncProvider.mutate()} disabled={!status?.configured || syncProvider.isPending || (status?.requestsRemaining ?? 0) <= 0}>
-              {syncProvider.isPending ? "Sincronizando..." : "Sincronizar ahora"}
-            </Button>
-            <Button variant="outline" onClick={() => { provider.refetch(); refetch(); }}>Actualizar estado</Button>
+          <div className="rounded-lg border border-border p-3 text-sm">
+            <p className="font-semibold">Registro de proveedores</p>
+            {providers.isLoading ? (
+              <p className="text-muted-foreground mt-1">Consultando fuentes configuradas...</p>
+            ) : providers.isError ? (
+              <p className="text-destructive mt-1">No se pudo consultar el registro de proveedores.</p>
+            ) : providerRows.length === 0 ? (
+              <p className="text-muted-foreground mt-1">
+                Todavía no hay proveedores habilitados. Cada fuente deberá superar la revisión de cobertura, límites y autorización comercial antes de activarse.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {providerRows.map(provider => (
+                  <div key={provider.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+                    <div>
+                      <p className="font-medium">{provider.name}</p>
+                      <p className="text-xs text-muted-foreground">{statusLabel(provider.commercialStatus)} · {provider.supportsLive ? "Marcadores en directo" : "Sin directo"} · intervalo mínimo {provider.minPollIntervalSeconds}s</p>
+                    </div>
+                    <span className={provider.enabled ? "text-xs text-primary" : "text-xs text-muted-foreground"}>
+                      {provider.enabled ? "Activo" : "Desactivado"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Button className="mt-3" size="sm" variant="outline" onClick={() => providers.refetch()}>Actualizar estado</Button>
           </div>
-          <p className="text-xs text-muted-foreground">La sincronización automática se ejecuta cada 3 horas y limita las consultas de cuotas para respetar el plan gratuito. El proveedor puede no ofrecer cuotas para todos los partidos. Los eventos finalizados o cancelados quedan suspendidos para revisión y liquidación administrativa; nunca se liquidan apuestas automáticamente.</p>
         </section>
 
         <section className="space-y-3">
@@ -105,7 +97,7 @@ export default function AdminSports() {
           {isLoading ? (
             <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="bg-card border border-border rounded-lg h-16 animate-pulse" />)}</div>
           ) : sports.length === 0 ? (
-            <div className="bg-card border border-border rounded-xl p-5 text-sm text-muted-foreground">Todavía no hay deportes. La primera sincronización de API-Football creará Fútbol si la clave es válida.</div>
+            <div className="bg-card border border-border rounded-xl p-5 text-sm text-muted-foreground">No hay deportes registrados todavía.</div>
           ) : (
             <div className="bg-card border border-border rounded-xl overflow-hidden">
               <table className="w-full text-sm">

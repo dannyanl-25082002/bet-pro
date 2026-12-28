@@ -1,6 +1,7 @@
 export * from "./users";
 export * from "./sports";
 export * from "./events";
+export * from "./providers";
 export * from "./bets";
 export * from "./deposits";
 export * from "./transactions";
