@@ -71,7 +71,7 @@ function nestedName(source: Record<string, unknown>, keys: string[]): string | n
 
 function statusCode(statusText: string): string {
   const value = statusText.toLowerCase();
-  if (/live|in.?play|half.?time|quarter|set [1-5]|period/.test(value)) return "live";
+  if (/live|in.?play|half|quarter|set [1-5]|period/.test(value)) return "live";
   if (/finished|full.?time|ended|final/.test(value)) return "finished";
   if (/postponed|suspend/.test(value)) return "suspended";
   if (/cancel|abandon/.test(value)) return "cancelled";
@@ -127,7 +127,7 @@ export async function getSportScoreMatches(
 
   const url = new URL("/api/widget/matches/", API_BASE);
   url.searchParams.set("sport", sport);
-  url.searchParams.set("limit", String(safeLimit));
+  // Always cache the full supported page so a small first request cannot truncate later callers.\n  url.searchParams.set("limit", "50");
   const response = await fetch(url, {
     method: "GET",
     headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
