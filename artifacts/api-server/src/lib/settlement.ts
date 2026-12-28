@@ -1,12 +1,6 @@
 /**
  * Liquidación de selecciones a partir del marcador final.
- *
- * - "won" / "lost": resultado claro.
- * - "cancelled": selección anulada (push). El stake de esa selección se devuelve
- *   (en combinadas la cuota de esa pierna deja de contar).
- * - "manual": el sistema no puede decidir con seguridad (mercado no soportado,
- *   etiqueta ambigua, línea de cuarto de punto...). La selección se queda
- *   pendiente y un admin debe resolverla a mano. NUNCA se reembolsa en silencio.
+ * Los mercados que no pueden resolverse con el marcador disponible pasan a revisión manual.
  */
 export type Resolution = "won" | "lost" | "cancelled";
 export type Outcome = Resolution | "manual";
@@ -20,13 +14,22 @@ export function numberFromLabel(label: string): number | null {
   return match ? Number(match[0]) : null;
 }
 
-/** Líneas de cuarto de punto (x.25 / x.75) no se resuelven automáticamente. */
 function isQuarterLine(value: number): boolean {
   return Math.abs((value * 2) % 1) > 1e-9;
 }
 
 function isAwayChoice(choice: string): boolean {
   return choice.includes("visitante") || choice.includes("away");
+}
+
+function resolveTotal(choice: string, total: number): Outcome {
+  const threshold = numberFromLabel(choice);
+  if (threshold === null || isQuarterLine(threshold)) return "manual";
+  const isOver = choice.includes("mas de") || choice.includes("over");
+  const isUnder = choice.includes("menos de") || choice.includes("under");
+  if (isOver === isUnder) return "manual";
+  if (total === threshold) return "cancelled";
+  return isOver ? (total > threshold ? "won" : "lost") : (total < threshold ? "won" : "lost");
 }
 
 export function resolveSelection(type: string, label: string, homeScore: number, awayScore: number): Outcome {
@@ -50,13 +53,11 @@ export function resolveSelection(type: string, label: string, homeScore: number,
   }
 
   if (marketType === "over_under" || marketType === "over/under" || marketType === "totals") {
-    const threshold = numberFromLabel(choice);
-    if (threshold === null || isQuarterLine(threshold)) return "manual";
-    const isOver = choice.includes("mas de") || choice.includes("over");
-    const isUnder = choice.includes("menos de") || choice.includes("under");
-    if (isOver === isUnder) return "manual";
-    if (total === threshold) return "cancelled"; // push en línea entera
-    return isOver ? (total > threshold ? "won" : "lost") : (total < threshold ? "won" : "lost");
+    return resolveTotal(choice, total);
+  }
+
+  if (marketType === "team_total_home" || marketType === "team_total_away") {
+    return resolveTotal(choice, marketType === "team_total_home" ? homeScore : awayScore);
   }
 
   if (marketType === "handicap" || marketType === "asian_handicap") {
@@ -65,7 +66,7 @@ export function resolveSelection(type: string, label: string, homeScore: number,
     const away = isAwayChoice(choice);
     const own = (away ? awayScore : homeScore) + handicap;
     const other = away ? homeScore : awayScore;
-    if (own === other) return "cancelled"; // push
+    if (own === other) return "cancelled";
     return own > other ? "won" : "lost";
   }
 
@@ -80,6 +81,18 @@ export function resolveSelection(type: string, label: string, homeScore: number,
     const match = choice.match(/(\d+)\s*[-:]\s*(\d+)/);
     if (!match) return "manual";
     return Number(match[1]) === homeScore && Number(match[2]) === awayScore ? "won" : "lost";
+  }
+
+  if (marketType === "total_odd_even") {
+    if (choice === "par" || choice === "even") return total % 2 === 0 ? "won" : "lost";
+    if (choice === "impar" || choice === "odd") return total % 2 !== 0 ? "won" : "lost";
+    return "manual";
+  }
+
+  if (marketType === "clean_sheet_home" || marketType === "clean_sheet_away") {
+    if (choice !== "si" && choice !== "yes" && choice !== "no") return "manual";
+    const cleanSheet = marketType === "clean_sheet_home" ? awayScore === 0 : homeScore === 0;
+    return (choice === "si" || choice === "yes") === cleanSheet ? "won" : "lost";
   }
 
   return "manual";
