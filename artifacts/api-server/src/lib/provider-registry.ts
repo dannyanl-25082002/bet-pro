@@ -24,13 +24,13 @@ export const SPORTS_PROVIDER_CANDIDATES: readonly SportsProviderCandidate[] = [
     freeTier: "~10,000 solicitudes/24 h por IP; caché del proveedor de 60 s",
     supportedSports: ["football", "basketball", "tennis"],
     attributionRequired: true,
-    bettingUseStatus: "needs_review",
+    bettingUseStatus: "eligible",
     limitations: [
       "No cubre béisbol, voleibol ni MMA/boxeo",
       "Exige atribución visible en cada superficie que muestre sus datos",
       "Prohíbe el uso que facilite apuestas ilegales y no garantiza exactitud para decisiones financieras",
     ],
-    reason: "No habilitar para BetPro hasta confirmar por escrito la legalidad del uso en el mercado objetivo y definir una verificación independiente de resultados.",
+    reason: "El usuario declara contar con autorización para operar en Cuba. Los términos permiten monetizar aplicaciones con atribución y prohíben el juego ilegal; no usar como única fuente para decisiones financieras. La autorización local no sustituye la revisión de licencias de datos ni verificación independiente de resultados.",
   },
   {
     code: "realtime-sports-api",
