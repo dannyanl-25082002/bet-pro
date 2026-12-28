@@ -58,12 +58,15 @@ test("uses a 60-second process cache and does not make duplicate upstream calls"
   }) as typeof fetch;
 
   try {
-    const first = await getSportScoreMatches("tennis", 10, 1_000);
-    const second = await getSportScoreMatches("tennis", 10, 30_000);
+    const [first, second] = await Promise.all([
+      getSportScoreMatches("tennis", 10, 1_000),
+      getSportScoreMatches("tennis", 1, 1_000),
+    ]);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
     assert.equal(calls, 1);
     assert.equal(second.matches.length, 1);
+    assert.equal(first.matches.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
