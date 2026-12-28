@@ -1,10 +1,13 @@
+import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";
 import Layout from "@/components/layout";
 import EventCard from "@/components/event-card";
 import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";
 
 export default function LivePage() {
-  const { data: liveEvents, isLoading } = useGetLiveEvents();
-  const { data: markets } = useGetMarkets({});
+  const { data: liveEvents, isLoading, isFetching, dataUpdatedAt } = useGetLiveEvents({
+    query: { refetchInterval: 15_000, refetchIntervalInBackground: false, staleTime: 10_000 },
+  });
+  const { data: markets } = useGetMarkets({}, { query: { refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 15_000 } });
 
   const events = Array.isArray(liveEvents) ? liveEvents : [];
   const allMarkets = Array.isArray(markets) ? markets : [];
@@ -16,6 +19,9 @@ export default function LivePage() {
         <div className="flex items-center gap-3">
           <span className="w-3 h-3 rounded-full bg-destructive animate-pulse" />
           <h1 className="text-2xl font-black">En Vivo</h1>
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {isFetching ? "Actualizando..." : dataUpdatedAt ? `Actualizado ${new Date(dataUpdatedAt).toLocaleTimeString()}` : "Actualización automática cada 15 s"}
+          </span>
           {events.length > 0 && (
             <span className="bg-destructive/20 text-destructive text-xs font-bold px-2 py-0.5 rounded-full">{events.length} activos</span>
           )}
