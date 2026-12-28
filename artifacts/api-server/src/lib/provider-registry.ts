@@ -51,7 +51,7 @@ export const SPORTS_PROVIDER_CANDIDATES: readonly SportsProviderCandidate[] = [
   {
     code: "api-sports",
     name: "API-Sports",
-    baseUrl: "https://v3.football.api-sports.io",
+    baseUrl: "https://api-sports.io",
     termsUrl: "https://www.api-football.com/terms",
     freeTier: "100 solicitudes diarias por API, según el plan gratuito publicado",
     supportedSports: ["football", "basketball", "baseball", "volleyball", "combat"],
