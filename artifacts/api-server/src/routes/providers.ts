@@ -3,11 +3,24 @@ import { db, sportsProvidersTable, providerSyncRunsTable } from "@workspace/db";
 import { desc, eq } from "drizzle-orm";
 import { requirePermission } from "../middlewares/auth.middleware";
 import { SPORTS_CATALOG } from "../lib/sports-provider";
+import { SPORTS_PROVIDER_CANDIDATES } from "../lib/provider-registry";
 
 const router = Router();
 
 // The catalog is public metadata; provider configuration and operational status are staff-only.
 router.get("/catalog", (_req, res) => res.json(SPORTS_CATALOG));
+
+// Candidate sources are informational only. They are not registered, enabled, or polled by this endpoint.
+router.get("/candidates", requirePermission("events.manage"), (_req, res) => {
+  return res.json({
+    data: SPORTS_PROVIDER_CANDIDATES.map(candidate => ({
+      ...candidate,
+      supportedSports: candidate.supportedSports,
+      activationAllowed: false,
+    })),
+    message: "Los candidatos no están habilitados. La activación requiere revisión comercial, autorización de apuestas y jurisdicción.",
+  });
+});
 
 router.get("/", requirePermission("events.manage"), async (req, res) => {
   try {
