@@ -11,12 +11,14 @@ import { CreditCard, Smartphone, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type PaymentForm = {
+  financialRules: { minDeposit: number; minWithdrawal: number; depositFeePercent: number; withdrawalFeePercent: number };
   transfermovil: { enabled: boolean; cardNumber: string; holderName: string; bank: string; instructions: string };
   enzona: { enabled: boolean; accountNumber: string; holderName: string; instructions: string };
   saldoMovil: { enabled: boolean; phone: string; holderName: string; carrier: string; instructions: string };
 };
 
 const DEFAULTS: PaymentForm = {
+  financialRules: { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 },
   transfermovil: { enabled: false, cardNumber: "", holderName: "", bank: "", instructions: "Realiza la transferencia al número de tarjeta indicado y guarda el comprobante." },
   enzona: { enabled: false, accountNumber: "", holderName: "", instructions: "Paga desde tu app EnZona al número de cuenta indicado." },
   saldoMovil: { enabled: false, phone: "", holderName: "", carrier: "ETECSA", instructions: "Envía el saldo al número de teléfono indicado." },
@@ -32,6 +34,7 @@ export default function AdminPaymentSettings() {
     if (data) {
       const d = data as any;
       setForm({
+        financialRules: { ...DEFAULTS.financialRules, ...(d.financialRules ?? {}) },
         transfermovil: { ...DEFAULTS.transfermovil, ...d.transfermovil },
         enzona: { ...DEFAULTS.enzona, ...d.enzona },
         saldoMovil: { ...DEFAULTS.saldoMovil, ...d.saldoMovil },
@@ -67,7 +70,21 @@ export default function AdminPaymentSettings() {
           <h2 className="font-semibold text-sm">Cómo funcionan los retiros</h2>
           <p className="text-xs text-muted-foreground">El usuario solicita el retiro usando el mismo método con el que depositó, indica su destino y queda pendiente de revisión. En el panel, abre Retiros para aprobar, rechazar o marcar como pagado manualmente.</p>
         </div>
+
         <form onSubmit={handleSave} className="space-y-6">
+          <section className="rounded-xl border border-primary/30 bg-card p-5 space-y-4">
+            <div>
+              <h2 className="font-bold text-base">Comisiones y límites financieros</h2>
+              <p className="text-xs text-muted-foreground">Se aplican automáticamente al crear cada solicitud. Los cambios no modifican solicitudes pendientes ni el historial.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1"><Label>Mínimo de depósito (CUP)</Label><Input type="number" min="0.01" step="0.01" value={form.financialRules.minDeposit} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, minDeposit: Number(e.target.value) } }))} /></div>
+              <div className="space-y-1"><Label>Comisión de depósito (%)</Label><Input type="number" min="0" max="100" step="0.01" value={form.financialRules.depositFeePercent} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, depositFeePercent: Number(e.target.value) } }))} /></div>
+              <div className="space-y-1"><Label>Mínimo de retiro (CUP)</Label><Input type="number" min="0.01" step="0.01" value={form.financialRules.minWithdrawal} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, minWithdrawal: Number(e.target.value) } }))} /></div>
+              <div className="space-y-1"><Label>Comisión de retiro (%)</Label><Input type="number" min="0" max="100" step="0.01" value={form.financialRules.withdrawalFeePercent} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, withdrawalFeePercent: Number(e.target.value) } }))} /></div>
+            </div>
+            <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">Ejemplo: depósito de 200 CUP acredita 180 CUP; retiro de 300 CUP descuenta 300 CUP y paga 210 CUP.</div>
+          </section>
 
           {/* TRANSFERMÓVIL */}
           <div className="bg-card border border-border rounded-xl p-5 space-y-4">
