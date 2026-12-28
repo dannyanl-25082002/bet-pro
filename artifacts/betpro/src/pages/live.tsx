@@ -1,4 +1,3 @@
-import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";
 import Layout from "@/components/layout";
 import EventCard from "@/components/event-card";
 import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";
