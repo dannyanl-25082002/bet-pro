@@ -206,7 +206,7 @@ router.post("/sportscore/admin/import", requirePermission("events.manage"), asyn
       if (duplicate.sportId !== sportRow.id || duplicate.leagueId !== league.id || duplicate.homeTeamId !== home.id || duplicate.awayTeamId !== away.id) return res.status(409).json({ error: "Conflicto de identificador externo; no se creó un duplicado." });
       return res.json({ event: duplicate, alreadyImported: true, message: "Este partido ya fue importado." });
     }
-    const status = (["upcoming", "live", "finished", "cancelled", "suspended"].includes(match.status) ? match.status : "upcoming") as typeof eventsTable.$inferSelect.status;
+    const status = match.status === "live" ? "live" : ["finished", "cancelled", "suspended"].includes(match.status) ? "suspended" : "upcoming";
     const [event] = await db.insert(eventsTable).values({
       externalId: externalKey, sportId: sportRow.id, leagueId: league.id, homeTeamId: home.id, awayTeamId: away.id,
       startTime: new Date(match.startsAt), status, homeScore: match.homeScore, awayScore: match.awayScore, isFeatured: false,
