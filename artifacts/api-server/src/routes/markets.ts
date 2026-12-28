@@ -10,7 +10,11 @@ import { writeAudit } from "../lib/audit";
 const router = Router();
 router.param("id", validateIdParam);
 
-const MARKET_TYPES = ["winner", "double_chance", "over_under", "handicap", "both_score", "exact_score", "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom"];
+const MARKET_TYPES = [
+  "winner", "double_chance", "over_under", "handicap", "both_score", "exact_score",
+  "team_total_home", "team_total_away", "total_odd_even", "clean_sheet_home", "clean_sheet_away",
+  "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom",
+];
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
   const described = describeDbError(err, operation);
@@ -26,8 +30,6 @@ function formatMarket(market: typeof marketsTable.$inferSelect, odds: typeof odd
 // GET /api/markets
 router.get("/", async (req, res) => {
   try {
-    // Sin filtros se devuelven solo los mercados de los eventos abiertos (próximos y en vivo, hasta 200):
-    // antes se leían todos los mercados y todas las cuotas de la base en cada visita a la portada.
     let eventIds: number[] | null = null;
     if (req.query.eventId !== undefined) {
       const id = parseId(req.query.eventId);
