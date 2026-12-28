@@ -88,6 +88,6 @@ export function evaluateProviderReadiness(
   if (!review.commercialApproved) blockers.push("Falta aprobación de uso comercial.");
   if (!review.jurisdictionApproved) blockers.push("Falta revisión de la jurisdicción de operación.");
   if (!review.adapterVerified) blockers.push("El adaptador técnico no está verificado.");
-  if (!review.credentialConfigured) blockers.push("Falta configurar la credencial del proveedor.");
+  if (candidate.requiresCredential && !review.credentialConfigured) blockers.push("Falta configurar la credencial del proveedor.");
   return { ready: blockers.length === 0, blockers };
 }
