@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import Layout from "@/components/layout";
-import { createWithdrawal as submitWithdrawal, useGetWallet } from "@workspace/api-client-react";
+import { createWithdrawal as submitWithdrawal, useGetWallet, useGetPaymentInfo } from "@workspace/api-client-react";
 import { fingerprintFinancialRequest, getFinancialRequestKey, clearFinancialRequestKey } from "@/lib/financial-request-idempotency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,11 @@ export default function WithdrawPage() {
   const [form, setForm] = useState({ amount: "", toPhone: "", holderName: "", notes: "" });
   const [submitted, setSubmitted] = useState(false);
   const { data: wallet } = useGetWallet();
+  const { data: paymentInfo } = useGetPaymentInfo();
+  const rules = (paymentInfo as any)?.financialRules ?? { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+  const withdrawalAmount = Number(form.amount) || 0;
+  const withdrawalFee = Math.round(withdrawalAmount * rules.withdrawalFeePercent) / 100;
+  const withdrawalNet = Math.max(0, withdrawalAmount - withdrawalFee);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -80,6 +85,13 @@ export default function WithdrawPage() {
   return (
     <Layout>
       <div className="max-w-lg mx-auto px-4 py-6 space-y-6">
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-1 text-sm">
+          <p className="font-semibold">Comisión y mínimo de retiro</p>
+          <p>Retiro mínimo: <strong>{Number(rules.minWithdrawal).toFixed(2)} CUP</strong>.</p>
+          <p>Se descuenta una comisión del <strong>{rules.withdrawalFeePercent}%</strong> del importe solicitado.</p>
+          <p>Ejemplo: al solicitar 300 CUP se descuentan 300 CUP del saldo; la comisión es 90 CUP y recibirás 210 CUP.</p>
+          {withdrawalAmount > 0 && <div className="border-t border-border/60 pt-2 mt-2 text-xs space-y-1"><p>Importe descontado del saldo: {withdrawalAmount.toFixed(2)} CUP</p><p>Comisión ({rules.withdrawalFeePercent}%): {withdrawalFee.toFixed(2)} CUP</p><p className="font-bold text-foreground">Importe neto a recibir: {withdrawalNet.toFixed(2)} CUP</p></div>}
+        </div>
         <div>
           <h1 className="text-2xl font-black">Retirar</h1>
           <p className="text-muted-foreground text-sm">Saldo total disponible: <span className="text-primary font-bold">${balance.toFixed(2)}</span></p>
@@ -100,7 +112,7 @@ export default function WithdrawPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">
             <Label htmlFor="amount">Monto a retirar (CUP) *</Label>
-            <Input id="amount" type="number" min="1" max={selectedMethodBalance} placeholder="100.00" value={form.amount} onChange={set("amount")} required />
+            <Input id="amount" type="number" min={rules.minWithdrawal} max={selectedMethodBalance} placeholder="100.00" value={form.amount} onChange={set("amount")} required />
           </div>
           <div className="space-y-1">
             <Label htmlFor="toPhone">{selectedMethod === "crypto" ? "Dirección de billetera destino *" : "Número de teléfono destino *"}</Label>
