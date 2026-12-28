@@ -82,7 +82,7 @@ export function evaluateProviderReadiness(
   const blockers: string[] = [];
   if (candidate.bettingUseStatus === "not_permitted") {
     blockers.push("El proveedor no permite usar sus datos para decisiones de apuestas.");
-  } else if (candidate.bettingUseStatus === "needs_review" && !review.bettingUseApproved) {
+  } else if (!review.bettingUseApproved) {
     blockers.push("Falta autorización expresa para uso en una plataforma de apuestas.");
   }
   if (!review.commercialApproved) blockers.push("Falta aprobación de uso comercial.");
