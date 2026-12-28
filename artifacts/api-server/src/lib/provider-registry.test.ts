@@ -43,7 +43,7 @@ test("SportScore can only pass after explicit wagering, jurisdiction, and techni
     bettingUseApproved: true,
     jurisdictionApproved: true,
     adapterVerified: true,
-    credentialConfigured: true,
+    credentialConfigured: false,
   });
   assert.equal(result.ready, true);
 });
