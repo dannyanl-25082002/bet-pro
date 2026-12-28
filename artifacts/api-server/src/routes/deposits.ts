@@ -185,7 +185,7 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
           WHERE user_id = ${deposit.userId} AND method = ${deposit.method}`);
         await tx.execute(sql`UPDATE users SET balance = balance + ${deposit.netAmount} WHERE id = ${deposit.userId}`);
         await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.netAmount, description: `Depósito #${deposit.id} aprobado (bruto ${deposit.amount}, comisión ${deposit.feeAmount})` });
-        await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.amount, metadata: { method: deposit.method } });
+        await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.netAmount, metadata: { method: deposit.method, grossAmount: deposit.amount, feePercent: deposit.feePercent, feeAmount: deposit.feeAmount, netAmount: deposit.netAmount } });
       }
       await tx.insert(auditLogTable).values({
         action: `deposit_${action}`, entityType: "deposit", entityId: deposit.id,
