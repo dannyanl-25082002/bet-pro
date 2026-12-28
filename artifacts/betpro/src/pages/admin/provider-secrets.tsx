@@ -40,7 +40,7 @@ export default function AdminProviderSecrets() {
   const [prefixes, setPrefixes] = useState<Record<number, string>>({});
   const [newProvider, setNewProvider] = useState({
     code: "", name: "", baseUrl: "", minPollIntervalSeconds: "60",
-    commercialStatus: "unverified", termsUrl: "", attributionText: "", attributionUrl: "",
+    termsUrl: "", attributionText: "", attributionUrl: "",
   });
 
   const providers = useQuery({
@@ -56,7 +56,7 @@ export default function AdminProviderSecrets() {
       body: JSON.stringify({ ...body, minPollIntervalSeconds: Number(body.minPollIntervalSeconds) }),
     }),
     onSuccess: () => {
-      setNewProvider({ code: "", name: "", baseUrl: "", minPollIntervalSeconds: "60", commercialStatus: "unverified", termsUrl: "", attributionText: "", attributionUrl: "" });
+      setNewProvider({ code: "", name: "", baseUrl: "", minPollIntervalSeconds: "60", termsUrl: "", attributionText: "", attributionUrl: "" });
       refresh();
       toast({ title: "Proveedor registrado", description: "Permanece desactivado hasta completar la revisión y conectar un adaptador." });
     },
@@ -111,12 +111,7 @@ export default function AdminProviderSecrets() {
             <Input placeholder="Nombre del proveedor" value={newProvider.name} onChange={e => setNewProvider(v => ({ ...v, name: e.target.value }))} required />
             <Input className="sm:col-span-2" type="url" placeholder="URL base HTTPS" value={newProvider.baseUrl} onChange={e => setNewProvider(v => ({ ...v, baseUrl: e.target.value }))} required />
             <Input type="number" min="15" max="86400" placeholder="Intervalo mínimo en segundos" value={newProvider.minPollIntervalSeconds} onChange={e => setNewProvider(v => ({ ...v, minPollIntervalSeconds: e.target.value }))} required />
-            <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={newProvider.commercialStatus} onChange={e => setNewProvider(v => ({ ...v, commercialStatus: e.target.value }))}>
-              <option value="unverified">Pendiente de revisión</option>
-              <option value="approved">Uso comercial aprobado</option>
-              <option value="restricted">Uso restringido</option>
-              <option value="rejected">No autorizado</option>
-            </select>
+            <p className="sm:col-span-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">Estado comercial inicial: Pendiente de revisión. La aprobación no se puede conceder desde este formulario.</p>
             <Input className="sm:col-span-2" type="url" placeholder="URL HTTPS de términos de uso" value={newProvider.termsUrl} onChange={e => setNewProvider(v => ({ ...v, termsUrl: e.target.value }))} />
             <Input placeholder="Texto de atribución (opcional)" value={newProvider.attributionText} onChange={e => setNewProvider(v => ({ ...v, attributionText: e.target.value }))} />
             <Input type="url" placeholder="URL de atribución (opcional)" value={newProvider.attributionUrl} onChange={e => setNewProvider(v => ({ ...v, attributionUrl: e.target.value }))} />
