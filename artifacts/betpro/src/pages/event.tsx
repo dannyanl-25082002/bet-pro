@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "wouter";
 import Layout from "@/components/layout";
 import { useGetEvent } from "@workspace/api-client-react";
 import { useBetSlip } from "@/lib/betslip";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, CalendarClock, Clock, Zap, Search, Radio, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CalendarClock, Zap, Search, Radio, ShieldCheck } from "lucide-react";
 import ErrorState from "@/components/error-state";
 import { useToast } from "@/hooks/use-toast";
 
