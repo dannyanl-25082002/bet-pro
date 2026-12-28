@@ -9,11 +9,12 @@ export const SPORTS_CATALOG = [
 
 export type SportCode = typeof SPORTS_CATALOG[number]["code"];
 export type NormalizedEventStatus = "upcoming" | "live" | "finished" | "cancelled" | "suspended";
+export type ParticipantRole = "home" | "away" | "competitor" | "fighter" | "player";
 
 export interface NormalizedParticipant {
   externalId: string;
   name: string;
-  role: "home" | "away" | "competitor" | "fighter" | "player";
+  role: ParticipantRole;
   country?: string | null;
   imageUrl?: string | null;
 }
@@ -51,10 +52,56 @@ export function safePollIntervalSeconds(configured: number, providerMinimum: num
   return Math.max(...values);
 }
 
+const EVENT_STATUSES: readonly string[] = ["upcoming", "live", "finished", "cancelled", "suspended"];
+const PARTICIPANT_ROLES: readonly string[] = ["home", "away", "competitor", "fighter", "player"];
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isValidTimestamp(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+    && Number.isFinite(Date.parse(value));
+}
+
+function isValidScoreValue(value: unknown): boolean {
+  return value === undefined || value === null
+    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+}
+
+/** Reject malformed or incomplete provider payloads before they reach persistence. */
 export function isValidNormalizedEvent(event: NormalizedSportsEvent): boolean {
-  if (!event.externalId.trim() || !event.competition.externalId.trim() || !event.competition.name.trim()) return false;
-  if (!Number.isFinite(new Date(event.startsAt).getTime())) return false;
+  if (!event || typeof event !== "object") return false;
+  if (!isNonEmptyString(event.externalId)) return false;
   if (!SPORTS_CATALOG.some(sport => sport.code === event.sport)) return false;
-  if (event.participants.length < 2 || event.participants.some(item => !item.externalId.trim() || !item.name.trim())) return false;
+  if (!event.competition || typeof event.competition !== "object"
+    || !isNonEmptyString(event.competition.externalId)
+    || !isNonEmptyString(event.competition.name)) return false;
+  if (!isValidTimestamp(event.startsAt)) return false;
+  if (!EVENT_STATUSES.includes(event.status)) return false;
+  if (!Array.isArray(event.participants) || event.participants.length < 2) return false;
+
+  const participantIds = new Set<string>();
+  for (const participant of event.participants) {
+    if (!participant || typeof participant !== "object"
+      || !isNonEmptyString(participant.externalId)
+      || !isNonEmptyString(participant.name)
+      || !PARTICIPANT_ROLES.includes(participant.role)) return false;
+    if (participantIds.has(participant.externalId)) return false;
+    participantIds.add(participant.externalId);
+    if (participant.country !== undefined && participant.country !== null && typeof participant.country !== "string") return false;
+    if (participant.imageUrl !== undefined && participant.imageUrl !== null && typeof participant.imageUrl !== "string") return false;
+  }
+
+  if (event.score !== undefined) {
+    if (!event.score || typeof event.score !== "object"
+      || !isValidScoreValue(event.score.home)
+      || !isValidScoreValue(event.score.away)
+      || (event.score.detail !== undefined && event.score.detail !== null
+        && (typeof event.score.detail !== "object" || Array.isArray(event.score.detail)))) return false;
+  }
+  if (event.sourceUpdatedAt !== undefined && event.sourceUpdatedAt !== null
+    && !isValidTimestamp(event.sourceUpdatedAt)) return false;
+
   return true;
 }
