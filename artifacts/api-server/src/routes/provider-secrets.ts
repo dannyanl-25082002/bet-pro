@@ -5,6 +5,7 @@ import {
 } from "@workspace/db";
 import { requireSuperAdmin } from "../middlewares/auth.middleware";
 import { encryptProviderSecret, decryptProviderSecret } from "../lib/provider-secret-crypto";
+import { isSelfAssignableCommercialStatus } from "../lib/provider-commercial-status";
 
 const router = Router();
 router.use(requireSuperAdmin);
@@ -33,9 +34,6 @@ function safeCode(value: unknown): string | null {
 function validPoll(value: unknown): number | null {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 15 && n <= 86400 ? n : null;
-}
-function validCommercialStatus(value: unknown): value is "unverified" | "approved" | "restricted" | "rejected" {
-  return ["unverified", "approved", "restricted", "rejected"].includes(String(value));
 }
 function isUniqueViolation(error: unknown) {
   const e = error as { code?: string; cause?: { code?: string } } | null;
@@ -85,8 +83,9 @@ router.post("/", async (req, res) => {
   const baseUrl = validHttpsUrl(req.body?.baseUrl);
   const minPollIntervalSeconds = validPoll(req.body?.minPollIntervalSeconds ?? 60);
   const termsUrl = req.body?.termsUrl ? validHttpsUrl(req.body.termsUrl) : null;
-  const commercialStatus = req.body?.commercialStatus ?? "unverified";
-  if (!code || !name || !baseUrl || !minPollIntervalSeconds || !validCommercialStatus(commercialStatus)
+  const commercialStatus = "unverified" as const;
+  if (!code || !name || !baseUrl || !minPollIntervalSeconds
+      || (req.body?.commercialStatus !== undefined && req.body.commercialStatus !== "unverified")
       || (req.body?.termsUrl && !termsUrl)) {
     return res.status(400).json({ error: "Revisa código, nombre, URL HTTPS, intervalo y estado comercial" });
   }
@@ -127,7 +126,9 @@ router.patch("/:providerId", async (req, res) => {
     updates.minPollIntervalSeconds = interval;
   }
   if (body.commercialStatus !== undefined) {
-    if (!validCommercialStatus(body.commercialStatus)) return res.status(400).json({ error: "Estado comercial no válido" });
+    if (!isSelfAssignableCommercialStatus(body.commercialStatus)) {
+      return res.status(403).json({ error: "La aprobación comercial requiere una revisión independiente y no puede asignarse desde este endpoint", code: "COMMERCIAL_APPROVAL_REQUIRES_REVIEW" });
+    }
     updates.commercialStatus = body.commercialStatus;
   }
   if (body.termsUrl !== undefined) {
