@@ -25,6 +25,13 @@ export const sportsProvidersTable = pgTable("sports_providers", {
   providerCommercialStatusCheck: check("sports_providers_commercial_status_check",
     sql`${table.commercialStatus} IN ('unverified', 'approved', 'restricted', 'rejected')`),
   providerPollIntervalCheck: check("sports_providers_poll_interval_check", sql`${table.minPollIntervalSeconds} >= 15`),
+  providerEnabledAuthorizationCheck: check("sports_providers_enabled_authorization_check", sql`
+    NOT ${table.enabled} OR (
+      ${table.commercialStatus} = 'approved'
+      AND ${table.termsUrl} IS NOT NULL
+      AND length(trim(${table.termsUrl})) > 0
+    )
+  `),
 }));
 
 /**
