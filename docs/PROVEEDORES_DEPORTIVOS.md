@@ -17,7 +17,7 @@ BetPro es una plataforma de apuestas. Por tanto, no basta con que una API tenga 
 | Proveedor | Cobertura útil para BetPro | Plan gratuito | Estado |
 |---|---|---|---|
 | SportScore | Fútbol, baloncesto, tenis | ~10.000 llamadas/24 h/IP; atribución visible | Pendiente de aprobación expresa para apuestas y revisión de jurisdicción. No usar como única fuente financiera. |
-| Realtime Sports API | Fútbol americano, baloncesto, béisbol, UFC/boxeo | 1.000 llamadas primer mes; luego 125/mes | No apto para decisiones de apuestas según sus FAQ. |
+| Realtime Sports API | Fútbol (23 competiciones), fútbol americano, baloncesto, béisbol, UFC/boxeo | 1.000 llamadas primer mes; luego 125/mes | No apto para decisiones de apuestas según sus FAQ. |
 | API-Sports | Fútbol, baloncesto, béisbol, voleibol, MMA | 100 llamadas/día por API | Requiere autorización/licencias adicionales para publicación y uso en apuestas. |
 
 Ninguno cubre por sí solo los seis deportes solicitados con una autorización gratuita clara para el uso previsto. La cobertura combinada tampoco resuelve las restricciones de licencia.
