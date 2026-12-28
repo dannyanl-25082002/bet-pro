@@ -1,12 +1,34 @@
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import Layout from "@/components/layout";
 import EventCard from "@/components/event-card";
-import { useGetFeaturedEvents, useGetLiveEvents, useGetEvents, useGetSports, useGetMarkets } from "@workspace/api-client-react";
+import SportScoreAttribution from "@/components/sportscore-attribution";
+import { useGetFeaturedEvents, useGetLiveEvents, useGetEvents, useGetSports, useGetMarkets, customFetch } from "@workspace/api-client-react";
 import { Zap, TrendingUp, ChevronRight } from "lucide-react";
 import ErrorState from "@/components/error-state";
 
 // Refresco automático de la portada (se pausa con la pestaña en segundo plano).
 const LIVE_REFRESH = { query: { refetchInterval: 30000 } as any };
+const EXTERNAL_SPORTS = [
+  { code: "football", slug: "futbol", label: "Fútbol" },
+  { code: "basketball", slug: "baloncesto", label: "Baloncesto" },
+  { code: "tennis", slug: "tenis", label: "Tenis" },
+] as const;
+
+interface SportScoreFeed {
+  data: Array<{
+    externalId: string;
+    home: string;
+    away: string;
+    homeScore: number | null;
+    awayScore: number | null;
+    status: string;
+    statusText: string;
+    startsAt: string | null;
+    competition: string | null;
+  }>;
+  warning?: string;
+}
 
 export default function HomePage() {
   const { data: featuredEvents, isLoading: loadingFeatured, isError: featuredError, refetch: refetchFeatured } = useGetFeaturedEvents(LIVE_REFRESH);
@@ -15,17 +37,43 @@ export default function HomePage() {
   const { data: sports } = useGetSports();
   const { data: markets } = useGetMarkets({ eventId: undefined }, LIVE_REFRESH);
 
+  const footballFeed = useQuery({
+    queryKey: ["sportscore-matches", "football"],
+    queryFn: () => customFetch<SportScoreFeed>("/api/providers/sportscore/matches?sport=football&limit=6"),
+    staleTime: 60000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+  const basketballFeed = useQuery({
+    queryKey: ["sportscore-matches", "basketball"],
+    queryFn: () => customFetch<SportScoreFeed>("/api/providers/sportscore/matches?sport=basketball&limit=6"),
+    staleTime: 60000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+  const tennisFeed = useQuery({
+    queryKey: ["sportscore-matches", "tennis"],
+    queryFn: () => customFetch<SportScoreFeed>("/api/providers/sportscore/matches?sport=tennis&limit=6"),
+    staleTime: 60000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+
   const liveEvents = Array.isArray(liveData) ? liveData : [];
   const upcomingEvents = (upcomingData as any)?.data ?? [];
   const featured = Array.isArray(featuredEvents) ? featuredEvents : [];
-
   const getEventMarkets = (eventId: number) => {
     const allMarkets = Array.isArray(markets) ? markets : [];
     return allMarkets.filter((m: any) => m.eventId === eventId);
   };
 
-  const eventSportIds = new Set([...liveEvents, ...upcomingEvents, ...featured].map((event: any) => event.sportId));
-  const sportsList = Array.isArray(sports) ? sports.filter((s: any) => s.isActive && eventSportIds.has(s.id)) : [];
+  // Los deportes activos deben seguir visibles aunque todavía no existan eventos propios.
+  const sportsList = Array.isArray(sports) ? sports.filter((s: any) => s.isActive) : [];
+  const externalFeeds = [
+    { ...EXTERNAL_SPORTS[0], query: footballFeed },
+    { ...EXTERNAL_SPORTS[1], query: basketballFeed },
+    { ...EXTERNAL_SPORTS[2], query: tennisFeed },
+  ];
 
   return (
     <Layout>
@@ -50,11 +98,11 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Sports quick nav */}
+        {/* Sports quick nav: no depende de que existan eventos internos */}
         <div>
           <h2 className="text-sm font-bold text-muted-foreground uppercase tracking-wider mb-3">Deportes</h2>
           <div className="flex gap-2 flex-wrap">
-            {sportsList.length === 0 && <p className="text-sm text-muted-foreground">No hay deportes con partidos disponibles en este momento.</p>}
+            {sportsList.length === 0 && <p className="text-sm text-muted-foreground">No hay deportes habilitados en este momento.</p>}
             {sportsList.map((sport: any) => (
               <Link key={sport.id} href={`/sports/${sport.slug}`}>
                 <span className="flex items-center gap-1.5 px-3 py-1.5 bg-card border border-border rounded-lg text-sm cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors">
@@ -65,6 +113,53 @@ export default function HomePage() {
             ))}
           </div>
         </div>
+
+        {/* Resultados externos informativos; nunca se convierten en eventos o mercados de apuestas */}
+        <section className="space-y-4" aria-label="Marcadores externos">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">Marcadores recientes y en vivo</h2>
+              <p className="text-xs text-muted-foreground">Resultados externos informativos, independientes de las cuotas y apuestas.</p>
+            </div>
+            <SportScoreAttribution />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {externalFeeds.map(({ code, slug, label, query }) => {
+              const matches = query.data?.data ?? [];
+              return (
+                <div key={code} className="rounded-xl border border-border bg-card p-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold">{label}</h3>
+                    <Link href={`/sports/${slug}`}><span className="text-xs text-primary hover:underline">Ver deporte</span></Link>
+                  </div>
+                  {query.isLoading && <p className="text-xs text-muted-foreground">Consultando marcadores...</p>}
+                  {query.isError && <p className="text-xs text-muted-foreground">Fuente externa no disponible ahora.</p>}
+                  {!query.isLoading && !query.isError && matches.length === 0 && (
+                    <p className="text-xs text-muted-foreground">No hay marcadores recientes disponibles.</p>
+                  )}
+                  {matches.slice(0, 4).map(match => (
+                    <article key={match.externalId} className="border-t border-border pt-2">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[10px] text-muted-foreground truncate">{match.competition ?? label}</span>
+                        <span className={match.status === "live" ? "text-[10px] font-bold text-destructive" : "text-[10px] text-muted-foreground"}>
+                          {match.status === "live" ? "EN VIVO" : match.statusText}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                        <span className="min-w-0 truncate">{match.home}</span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          {match.homeScore === null || match.awayScore === null ? "vs" : `${match.homeScore} - ${match.awayScore}`}
+                        </span>
+                        <span className="min-w-0 truncate text-right">{match.away}</span>
+                      </div>
+                      {match.startsAt && <p className="mt-1 text-[10px] text-muted-foreground">{new Date(match.startsAt).toLocaleString("es-CU")}</p>}
+                    </article>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Featured events */}
         {featured.length > 0 && (
