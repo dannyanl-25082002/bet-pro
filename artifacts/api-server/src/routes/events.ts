@@ -93,7 +93,7 @@ router.get("/", async (req, res) => {
     const { sportId, leagueId, status } = req.query;
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
-    const conditions = [];
+    const conditions = [sql`EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${eventsTable.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01)`];
     if (sportId) {
       const id = parseId(sportId);
       if (id === null) return res.status(400).json({ error: "sportId no válido" });
@@ -121,7 +121,7 @@ router.get("/", async (req, res) => {
 // GET /api/events/featured
 router.get("/featured", async (req, res) => {
   try {
-    const events = await db.select().from(eventsTable).where(eq(eventsTable.isFeatured, true)).orderBy(eventsTable.startTime).limit(10);
+    const events = await db.select().from(eventsTable).where(and(eq(eventsTable.isFeatured, true), sql`EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${eventsTable.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01)`)).orderBy(eventsTable.startTime).limit(10);
     return res.json(await withRelations(events));
   } catch (err) {
     req.log.error(err);
@@ -132,7 +132,7 @@ router.get("/featured", async (req, res) => {
 // GET /api/events/live
 router.get("/live", async (req, res) => {
   try {
-    const events = await db.select().from(eventsTable).where(eq(eventsTable.status, "live")).orderBy(eventsTable.startTime);
+    const events = await db.select().from(eventsTable).where(and(eq(eventsTable.status, "live"), sql`EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${eventsTable.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01)`)).orderBy(eventsTable.startTime);
     return res.json(await withRelations(events));
   } catch (err) {
     req.log.error(err);
@@ -163,6 +163,39 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     return res.status(201).json(await enrichEvent(event));
   } catch (err) {
     if (handleDbError(err, res)) return;
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// Administrative event listing includes drafts without odds; public catalogue does not.
+router.get("/admin", requirePermission("events.manage"), async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
+    const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(eventsTable);
+    const rows = await db.select().from(eventsTable).orderBy(desc(eventsTable.startTime)).limit(limit).offset((page - 1) * limit);
+    return res.json({ data: await withRelations(rows), total: count, page, limit });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+// Admin detail endpoint deliberately exposes unpublished drafts to authorized event managers.
+router.get("/admin/:id", requirePermission("events.manage"), async (req, res) => {
+  try {
+    const eventId = parseId(req.params.id);
+    if (eventId === null) return res.status(400).json({ error: "ID no válido" });
+    const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
+    if (!event) return res.status(404).json({ error: "Evento no encontrado" });
+    const hasPublishedOdds = await db.execute(sql`SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${event.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01 LIMIT 1`);
+    if (hasPublishedOdds.rows.length === 0) return res.status(404).json({ error: "Evento no disponible" });
+    const enriched = await enrichEvent(event);
+    const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, event.id));
+    const oddsRows = markets.length ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id))) : [];
+    return res.json({ ...enriched, markets: markets.map(m => ({ ...m, odds: oddsRows.filter(o => o.marketId === m.id).map(o => ({ ...o, value: Number(o.value) })) })) });
+  } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
   }
