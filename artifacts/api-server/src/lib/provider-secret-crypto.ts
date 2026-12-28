@@ -11,10 +11,15 @@ function encryptionKey(): Buffer {
   return Buffer.from(configured, "hex");
 }
 
-export function encryptProviderSecret(plaintext: string) {
+function associatedData(providerId: number): Buffer {
+  return Buffer.from(`betpro:sports-provider-secret:v${KEY_VERSION}:provider:${providerId}`, "utf8");
+}
+
+export function encryptProviderSecret(plaintext: string, providerId: number) {
   if (typeof plaintext !== "string" || plaintext.length === 0) throw new Error("PROVIDER_SECRET_EMPTY");
   const nonce = randomBytes(12);
   const cipher = createCipheriv(ALGORITHM, encryptionKey(), nonce);
+  cipher.setAAD(associatedData(providerId));
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   return {
     ciphertext: ciphertext.toString("base64"),
@@ -25,6 +30,7 @@ export function encryptProviderSecret(plaintext: string) {
 }
 
 export function decryptProviderSecret(input: {
+  providerId: number;
   ciphertext: string;
   nonce: string;
   authTag: string;
@@ -32,6 +38,7 @@ export function decryptProviderSecret(input: {
 }): string {
   if (input.keyVersion !== KEY_VERSION) throw new Error("PROVIDER_SECRET_KEY_VERSION_UNSUPPORTED");
   const decipher = createDecipheriv(ALGORITHM, encryptionKey(), Buffer.from(input.nonce, "base64"));
+  decipher.setAAD(associatedData(input.providerId));
   decipher.setAuthTag(Buffer.from(input.authTag, "base64"));
   return Buffer.concat([
     decipher.update(Buffer.from(input.ciphertext, "base64")),
