@@ -154,13 +154,10 @@ test("uses dated fixtures for today and tomorrow and caches both requests for 60
     calls += 1;
     const url = new URL(String(input));
     const date = url.searchParams.get("date");
-    return new Response(JSON.stringify({ fixtures: [{
-      id: date ?? "missing-date",
-      home: "A",
-      away: "B",
-      status: "NS",
-      time: date + "T18:00:00Z",
-    }] }), {
+    return new Response(JSON.stringify({ fixtures: [
+      { id: date + "-finished", home: "Old A", away: "Old B", status: "FT", time: date + "T10:00:00Z" },
+      { id: date + "-next", home: "A", away: "B", status: "NS", time: date + "T18:00:00Z" },
+    ] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -172,11 +169,14 @@ test("uses dated fixtures for today and tomorrow and caches both requests for 60
       getSportScoreMatches("tennis", 10, now),
       getSportScoreMatches("tennis", 1, now),
     ]);
+    const withFinished = await getSportScoreMatches("tennis", 10, now, true);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
     assert.equal(calls, 2);
     assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
+    assert.equal(withFinished.matches.length, 4);
+    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 2);
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
