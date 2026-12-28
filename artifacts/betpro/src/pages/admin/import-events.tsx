@@ -53,6 +53,14 @@ export default function AdminImportEvents() {
       window.alert(result?.message ?? "Partido importado como borrador.");
     },
   });
+  const syncMatches = useMutation({
+    mutationFn: () => api.send<any>("/api/providers/sportscore/admin/sync", { sport }),
+    onSuccess: (result: any) => {
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+      window.alert(result?.message ?? ("Partidos actualizados: " + (result?.updated ?? 0)));
+    },
+  });
   const selectedByName = useMemo(() => new Map<string, League>(
     (discovery.data?.selectedLeagues ?? []).map(league => [normalize(league.name), league] as const),
   ), [discovery.data?.selectedLeagues]);
@@ -130,7 +138,7 @@ export default function AdminImportEvents() {
                   <h2 className="font-bold">3. Partidos importables</h2>
                   <p className="text-xs text-muted-foreground">Solo aparecen aquí partidos de ligas seleccionadas.</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => discovery.refetch()}>Actualizar partidos</Button>
+                <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => discovery.refetch()}>Actualizar partidos disponibles</Button><Button size="sm" onClick={() => syncMatches.mutate()} disabled={syncMatches.isPending || discovery.isLoading}>{syncMatches.isPending ? "Actualizando marcadores..." : "Actualizar eventos importados"}</Button></div>
               </div>
               {eligibleMatches.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
@@ -163,6 +171,7 @@ export default function AdminImportEvents() {
                 );
               })}
               {importMatch.isError && <p className="text-sm text-destructive">{errorMessage(importMatch.error)}</p>}
+              {syncMatches.isError && <p className="text-sm text-destructive">{errorMessage(syncMatches.error)}</p>}
             </section>
           </>
         )}
