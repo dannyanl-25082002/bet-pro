@@ -17,6 +17,7 @@ import PrivacyPage from "@/pages/privacy";
 import ResponsibleGamingPage from "@/pages/responsible-gaming";
 import ResponsibleGamingControlsPage from "@/pages/responsible-gaming-controls";
 import HomePage from "@/pages/home";
+import DashboardPage from "@/pages/dashboard";
 import SportPage from "@/pages/sport";
 import EventPage from "@/pages/event";
 import LivePage from "@/pages/live";
@@ -78,6 +79,7 @@ function Router() {
     <Switch>
       <Route path="/" component={HomePage} />
       <Route path="/sports/:slug" component={SportPage} />
+      <Route path="/dashboard">{() => <PrivateRoute component={DashboardPage} />}</Route>
       <Route path="/event/:id" component={EventPage} />
       <Route path="/live" component={LivePage} />
       <Route path="/bets">{() => <PrivateRoute component={BetsPage} />}</Route>
