@@ -90,11 +90,11 @@ router.get("/sportscore/admin/matches", requirePermission("events.manage"), asyn
     if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED", message: "Registra primero el deporte correspondiente en BetPro." });
     const result = await getSportScoreMatches(sport as SportScoreSport, 50);
     const leagues = await db.select().from(leaguesTable).where(eq(leaguesTable.sportId, sportRow.id)).orderBy(leaguesTable.name);
-    const selectedNames = new Set(leagues.filter(row => row.isActive).map(row => normalizedName(row.name)));
+    const selectedNames = new Set(leagues.filter(row => row.sportScoreSelected).map(row => normalizedName(row.name)));
     const competitions = [...new Set(result.matches.map(match => match.competition).filter((name): name is string => Boolean(name)))]
       .sort((a, b) => a.localeCompare(b))
       .map(name => ({ name, selected: selectedNames.has(normalizedName(name)), league: leagues.find(row => normalizedName(row.name) === normalizedName(name)) ?? null }));
-    return res.json({ provider: "SportScore", sport, matches: result.matches, competitions, selectedLeagues: leagues.filter(row => row.isActive), cachedAt: result.cachedAt, attribution: { text: "Powered by SportScore", url: "https://sportscore.com/" } });
+    return res.json({ provider: "SportScore", sport, matches: result.matches, competitions, selectedLeagues: leagues.filter(row => row.sportScoreSelected), cachedAt: result.cachedAt, attribution: { text: "Powered by SportScore", url: "https://sportscore.com/" } });
   } catch (error) {
     req.log.warn({ err: error, sport }, "SportScore admin discovery failed");
     return res.status(502).json({ error: "SPORTSCORE_UPSTREAM_UNAVAILABLE", message: "No se pudieron consultar los partidos." });
@@ -112,12 +112,12 @@ router.post("/sportscore/admin/leagues", requirePermission("events.manage"), asy
     const existing = await db.select().from(leaguesTable).where(eq(leaguesTable.sportId, sportRow.id));
     const league = existing.find(row => normalizedName(row.name) === normalizedName(name));
     if (league) {
-      const [updated] = await db.update(leaguesTable).set({ isActive: selected }).where(eq(leaguesTable.id, league.id)).returning();
+      const [updated] = await db.update(leaguesTable).set({ sportScoreSelected: selected }).where(eq(leaguesTable.id, league.id)).returning();
       await writeAudit(db, { action: selected ? "select_sportscore_league" : "deselect_sportscore_league", entityType: "league", entityId: league.id, performedBy: req.userId!, details: name + " (" + sport + ")" });
       return res.json(updated);
     }
     if (!selected) return res.status(404).json({ error: "La liga todavía no está registrada en BetPro." });
-    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country: "Internacional", isActive: true }).returning();
+    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country: "Internacional", isActive: true, sportScoreSelected: true }).returning();
     await writeAudit(db, { action: "select_sportscore_league", entityType: "league", entityId: created.id, performedBy: req.userId!, details: name + " (" + sport + ")" });
     return res.status(201).json(created);
   } catch (error) {
@@ -134,7 +134,7 @@ router.post("/sportscore/admin/import", requirePermission("events.manage"), asyn
   try {
     const sportRow = await sportForCode(sport as SportScoreSport);
     if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED" });
-    const [league] = await db.select().from(leaguesTable).where(and(eq(leaguesTable.id, leagueId), eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.isActive, true))).limit(1);
+    const [league] = await db.select().from(leaguesTable).where(and(eq(leaguesTable.id, leagueId), eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.sportScoreSelected, true))).limit(1);
     if (!league) return res.status(403).json({ error: "La liga no está seleccionada. Actívala antes de importar partidos." });
     const feed = await getSportScoreMatches(sport as SportScoreSport, 50);
     const match = feed.matches.find(row => row.externalId === externalId);
