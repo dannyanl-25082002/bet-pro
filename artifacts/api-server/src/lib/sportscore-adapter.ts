@@ -28,6 +28,7 @@ const API_BASE = "https://sportscore.com";
 const CACHE_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const cache = new Map<SportScoreSport, CacheEntry>();
+const inFlight = new Map<SportScoreSport, Promise<CacheEntry>>();
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -71,8 +72,8 @@ function nestedName(source: Record<string, unknown>, keys: string[]): string | n
 
 function statusCode(statusText: string): string {
   const value = statusText.toLowerCase();
-  if (/live|in.?play|half|quarter|set [1-5]|period/.test(value)) return "live";
-  if (/finished|full.?time|ended|final/.test(value)) return "finished";
+  if (/live|in.?play|half|\bht\b|quarter|set [1-5]|period/.test(value)) return "live";
+  if (/finished|full.?time|\bft\b|\baet\b|ended|final/.test(value)) return "finished";
   if (/postponed|suspend/.test(value)) return "suspended";
   if (/cancel|abandon/.test(value)) return "cancelled";
   return "upcoming";
@@ -125,24 +126,45 @@ export async function getSportScoreMatches(
     return { matches: existing.matches.slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
   }
 
-  const url = new URL("/api/widget/matches/", API_BASE);
-  url.searchParams.set("sport", sport);
-  // Always cache the full supported page so a small first request cannot truncate later callers.\n  url.searchParams.set("limit", "50");
-  const response = await fetch(url, {
-    method: "GET",
-    headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+  const pending = inFlight.get(sport);
+  if (pending) {
+    const entry = await pending;
+    return { matches: entry.matches.slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: true };
+  }
 
-  const payload: unknown = await response.json();
-  const matches = normalizeSportScoreMatches(payload, sport);
-  const cachedAt = new Date(now).toISOString();
-  cache.set(sport, { expiresAt: now + CACHE_TTL_MS, cachedAt, matches });
-  return { matches: matches.slice(0, safeLimit), cachedAt, cacheHit: false };
+  const request = (async (): Promise<CacheEntry> => {
+    const url = new URL("/api/widget/matches/", API_BASE);
+    url.searchParams.set("sport", sport);
+    // Cache the full page so a small first request cannot truncate later callers.
+    url.searchParams.set("limit", "50");
+    const response = await fetch(url, {
+      method: "GET",
+      headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+
+    const payload: unknown = await response.json();
+    const entry: CacheEntry = {
+      expiresAt: now + CACHE_TTL_MS,
+      cachedAt: new Date(now).toISOString(),
+      matches: normalizeSportScoreMatches(payload, sport),
+    };
+    cache.set(sport, entry);
+    return entry;
+  })();
+
+  inFlight.set(sport, request);
+  try {
+    const entry = await request;
+    return { matches: entry.matches.slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: false };
+  } finally {
+    if (inFlight.get(sport) === request) inFlight.delete(sport);
+  }
 }
 
 /** Test helper: clears only this process-local cache. */
 export function clearSportScoreCache(): void {
   cache.clear();
+  inFlight.clear();
 }
