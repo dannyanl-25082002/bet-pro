@@ -59,6 +59,7 @@ export const SPORTS_PROVIDER_CANDIDATES: readonly SportsProviderCandidate[] = [
     freeTier: "100 solicitudes diarias por API, según el plan gratuito publicado",
     supportedSports: ["football", "basketball", "baseball", "volleyball", "combat"],
     attributionRequired: false,
+    requiresCredential: true,
     bettingUseStatus: "needs_review",
     limitations: [
       "No cubre tenis en el catálogo consultado",
