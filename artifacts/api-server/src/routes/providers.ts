@@ -101,6 +101,60 @@ router.get("/sportscore/admin/matches", requirePermission("events.manage"), asyn
   }
 });
 
+
+router.post("/sportscore/admin/sync", requirePermission("events.manage"), async (req, res) => {
+  const sport = req.body?.sport;
+  if (!SPORT_SCORE_SPORTS.has(sport)) return res.status(400).json({ error: "SPORTSCORE_UNSUPPORTED_SPORT" });
+  try {
+    const sportRow = await sportForCode(sport as SportScoreSport);
+    if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED" });
+    const selectedLeagues = await db.select().from(leaguesTable)
+      .where(and(eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.sportScoreSelected, true)));
+    const selectedLeagueIds = new Set(selectedLeagues.map(league => league.id));
+    if (selectedLeagueIds.size === 0) return res.status(409).json({ error: "NO_SELECTED_LEAGUES", message: "Selecciona al menos una liga antes de actualizar sus partidos." });
+    const feed = await getSportScoreMatches(sport as SportScoreSport, 50);
+    const importedEvents = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sportRow.id));
+    const eventByExternalKey = new Map(importedEvents.filter(event => event.externalId !== null).map(event => [event.externalId!, event]));
+    let updated = 0;
+    let scoreUpdates = 0;
+    let awaitingManualSettlement = 0;
+    for (const match of feed.matches) {
+      if (!match.competition || !match.startsAt) continue;
+      const league = selectedLeagues.find(item => normalizedName(item.name) === normalizedName(match.competition!));
+      if (!league) continue;
+      const event = eventByExternalKey.get(externalEventKey(sport + ":" + match.externalId));
+      if (!event || !selectedLeagueIds.has(event.leagueId) || event.status === "finished" || event.status === "cancelled") continue;
+      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      if (match.homeScore !== null && event.homeScore !== match.homeScore) updates.homeScore = match.homeScore;
+      if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
+      if (["finished", "cancelled", "suspended"].includes(match.status)) {
+        if (event.status === "upcoming" || event.status === "live") {
+          updates.status = "suspended";
+          awaitingManualSettlement++;
+        }
+      } else if (match.status === "live" && event.status === "upcoming") {
+        updates.status = "live";
+      }
+      const changed = Object.keys(updates).length > 1;
+      if (!changed) continue;
+      await db.update(eventsTable).set(updates).where(eq(eventsTable.id, event.id));
+      updated++;
+      if (updates.homeScore !== undefined || updates.awayScore !== undefined) scoreUpdates++;
+    }
+    if (updated > 0) await writeAudit(db, {
+      action: "sync_sportscore_events", entityType: "sport", entityId: sportRow.id, performedBy: req.userId!,
+      details: JSON.stringify({ sport, updated, scoreUpdates, awaitingManualSettlement }),
+    });
+    return res.json({
+      sport, updated, scoreUpdates, awaitingManualSettlement,
+      message: "Marcadores y estados actualizados. Los partidos finalizados o cancelados quedan suspendidos para revisión; no se liquida ninguna apuesta automáticamente.",
+    });
+  } catch (error) {
+    req.log.error({ err: error, sport }, "SportScore event refresh failed");
+    return res.status(502).json({ error: "SPORTSCORE_SYNC_FAILED", message: "No se pudieron actualizar los partidos importados." });
+  }
+});
+
 router.post("/sportscore/admin/leagues", requirePermission("events.manage"), async (req, res) => {
   const sport = req.body?.sport;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
