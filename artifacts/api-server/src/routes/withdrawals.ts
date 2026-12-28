@@ -296,8 +296,8 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
           SET retained_balance = GREATEST(retained_balance - ${w.amount}, 0), updated_at = NOW()
           WHERE user_id = ${w.userId} AND method = ${w.method}`);
         await tx.execute(sql`UPDATE users SET retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
-        await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado` });
-        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method, firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy } });
+        await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado (bruto ${w.amount}, comisión ${w.feeAmount}, neto pagado ${w.netAmount})` });
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method, grossAmount: w.amount, feePercent: w.feePercent, feeAmount: w.feeAmount, netAmount: w.netAmount, firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy } });
       } else {
         await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance + ${w.amount},
