@@ -189,7 +189,7 @@ router.put("/:providerId/credential", async (req, res) => {
     const [provider] = await db.select({ id: sportsProvidersTable.id }).from(sportsProvidersTable)
       .where(eq(sportsProvidersTable.id, providerId)).limit(1);
     if (!provider) return res.status(404).json({ error: "Proveedor no encontrado" });
-    const encrypted = encryptProviderSecret(secret);
+    const encrypted = encryptProviderSecret(secret, providerId);
     await db.insert(sportsProviderSecretsTable).values({
       providerId, ...encrypted, authHeaderName, authPrefix, updatedBy: req.userId!,
     }).onConflictDoUpdate({
@@ -228,7 +228,7 @@ export async function getDecryptedSportsProviderCredential(providerId: number) {
     .where(eq(sportsProviderSecretsTable.providerId, providerId)).limit(1);
   if (!row) return null;
   return {
-    secret: decryptProviderSecret(row),
+    secret: decryptProviderSecret({ ...row, providerId: row.providerId }),
     authHeaderName: row.authHeaderName,
     authPrefix: row.authPrefix,
   };
