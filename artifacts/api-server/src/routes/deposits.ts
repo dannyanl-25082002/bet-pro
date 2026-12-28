@@ -16,6 +16,24 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 const DEPOSIT_LIMITS = { min: envNumber("MIN_DEPOSIT", 1), max: envNumber("MAX_DEPOSIT", 1_000_000) };
+const DEFAULT_FINANCIAL_RULES = { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+async function readFinancialRules() {
+  const [row] = await db.select({ value: settingsTable.value }).from(settingsTable).where(eq(settingsTable.key, "financial_rules")).limit(1);
+  if (!row) return DEFAULT_FINANCIAL_RULES;
+  try {
+    const parsed = JSON.parse(row.value);
+    const rules = { ...DEFAULT_FINANCIAL_RULES, ...parsed };
+    return Object.fromEntries(Object.entries(DEFAULT_FINANCIAL_RULES).map(([key, fallback]) => {
+      const n = Number((rules as any)[key]);
+      return [key, Number.isFinite(n) ? n : fallback];
+    })) as typeof DEFAULT_FINANCIAL_RULES;
+  } catch { return DEFAULT_FINANCIAL_RULES; }
+}
+function feeSnapshot(amount: number, percent: number) {
+  const fee = Math.round((amount * percent / 100 + Number.EPSILON) * 100) / 100;
+  return { fee: fee.toFixed(2), net: (Math.round((amount - fee + Number.EPSILON) * 100) / 100).toFixed(2) };
+}
+
 const MAX_PENDING_DEPOSITS = 5;
 
 async function isPaymentMethodEnabled(method: string): Promise<boolean> {
@@ -84,6 +102,9 @@ router.post("/", requireAuth, async (req, res) => {
     const parsed = parseDepositInput(req.body, DEPOSIT_LIMITS);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount, method, fromPhone, reference, txHash, proofImageUrl, notes } = parsed.value;
+    const rules = await readFinancialRules();
+    if (amount < rules.minDeposit) return res.status(400).json({ error: `El depósito mínimo es ${rules.minDeposit.toFixed(2)} CUP.` });
+    const snapshot = feeSnapshot(amount, rules.depositFeePercent);
     if (!(await isPaymentMethodEnabled(method))) {
       return res.status(409).json({ error: "Este método de depósito no está habilitado actualmente. Consulta los métodos disponibles en la pantalla de depósitos." });
     }
@@ -104,6 +125,7 @@ router.post("/", requireAuth, async (req, res) => {
     const [deposit] = await db.insert(depositsTable).values({
       userId: req.userId!,
       amount: amount.toFixed(2),
+      feePercent: rules.depositFeePercent.toFixed(4), feeAmount: snapshot.fee, netAmount: snapshot.net,
       method,
       fromPhone,
       reference,
@@ -159,10 +181,10 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
       if (action === "approved") {
         await tx.insert(userPaymentBalancesTable).values({ userId: deposit.userId, method: deposit.method }).onConflictDoNothing();
         await tx.execute(sql`UPDATE user_payment_balances
-          SET available_balance = available_balance + ${deposit.amount}, updated_at = NOW()
+          SET available_balance = available_balance + ${deposit.netAmount}, updated_at = NOW()
           WHERE user_id = ${deposit.userId} AND method = ${deposit.method}`);
-        await tx.execute(sql`UPDATE users SET balance = balance + ${deposit.amount} WHERE id = ${deposit.userId}`);
-        await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.amount, description: `Depósito #${deposit.id} aprobado` });
+        await tx.execute(sql`UPDATE users SET balance = balance + ${deposit.netAmount} WHERE id = ${deposit.userId}`);
+        await tx.insert(transactionsTable).values({ userId: deposit.userId, type: "deposit", amount: deposit.netAmount, description: `Depósito #${deposit.id} aprobado (bruto ${deposit.amount}, comisión ${deposit.feeAmount})` });
         await recordFinancialOperation(tx, { idempotencyKey: `deposit-credit:${deposit.id}`, operationType: "deposit_credit", userId: deposit.userId, referenceType: "deposit", referenceId: deposit.id, amount: deposit.amount, metadata: { method: deposit.method } });
       }
       await tx.insert(auditLogTable).values({
@@ -175,7 +197,7 @@ router.post("/:id/review", requirePermission("finance.deposits.review"), async (
     const updated = reviewResult;
 
     if (action === "approved") {
-      await createNotification({ userId: deposit.userId, type: "deposit", title: "Depósito aprobado", message: `Tu depósito de $${parseFloat(deposit.amount)} ha sido acreditado a tu saldo.`, email: true });
+      await createNotification({ userId: deposit.userId, type: "deposit", title: "Depósito aprobado", message: `Tu depósito de ${parseFloat(deposit.amount)} fue aprobado. Comisión: ${parseFloat(deposit.feeAmount)}. Acreditado: ${parseFloat(deposit.netAmount)} CUP.`, email: true });
     } else if (action === "rejected") {
       await createNotification({ userId: deposit.userId, type: "deposit", title: "Depósito rechazado", message: `Tu depósito de $${parseFloat(deposit.amount)} fue rechazado. ${adminNotes || ""}`, email: true });
     } else {
