@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { customFetch } from "@workspace/api-client-react";
 import Navbar from "@/components/navbar";
 import BetSlip from "@/components/betslip";
-import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift, KeyRound } from "lucide-react";
+import { Users, UserCog, TrendingUp, ArrowDownLeft, ArrowUpRight, Activity, BarChart2, Settings, FileText, Shield, Home, Headset, SlidersHorizontal, LockKeyhole, ClipboardCheck, ShieldCheck, Gift, KeyRound, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -11,6 +11,7 @@ const NAV = [
   { label: "Usuarios", href: "/admin/users", icon: Users, permission: "users.read" },
   { label: "Administradores", href: "/admin/staff", icon: UserCog, permission: "admins.manage" },
   { label: "Eventos", href: "/admin/events", icon: Activity, permission: "events.manage" },
+  { label: "Importar partidos", href: "/admin/import-events", icon: Download, permission: "events.manage" },
   { label: "Deportes y feed", href: "/admin/sports", icon: Activity, permission: "events.manage" },
   { label: "Credenciales API", href: "/admin/provider-secrets", icon: KeyRound, superAdminOnly: true },
   { label: "Apuestas", href: "/admin/bets", icon: TrendingUp, permission: "bets.read" },

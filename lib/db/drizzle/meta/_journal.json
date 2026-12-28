@@ -21,6 +21,7 @@
     {"idx":16,"version":"7","when":1798319200000,"tag":"0016_admin_mfa_break_glass","breakpoints":true},
     {"idx":17,"version":"7","when":1798398000000,"tag":"0017_api_football_provider","breakpoints":true},
     {"idx":18,"version":"7","when":1798404464896,"tag":"0018_multisport_provider_foundation","breakpoints":true},
-    {"idx":19,"version":"7","when":1798405000000,"tag":"0019_superadmin_provider_secrets","breakpoints":true}
+    {"idx":19,"version":"7","when":1798405000000,"tag":"0019_superadmin_provider_secrets","breakpoints":true},
+    {"idx":20,"version":"7","when":1798406000000,"tag":"0020_sportscore_selected_leagues","breakpoints":true}
   ]
 }

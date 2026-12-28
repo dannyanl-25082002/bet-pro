@@ -31,6 +31,7 @@ import AdminDashboard from "@/pages/admin/dashboard";
 import AdminUsers from "@/pages/admin/users";
 import AdminUserDetail from "@/pages/admin/user-detail";
 import AdminEvents from "@/pages/admin/events";
+import AdminImportEvents from "@/pages/admin/import-events";
 import AdminSports from "@/pages/admin/sports";
 import AdminProviderSecrets from "@/pages/admin/provider-secrets";
 import AdminDeposits from "@/pages/admin/deposits";
@@ -100,6 +101,7 @@ function Router() {
       <Route path="/admin/users">{() => <PrivateRoute component={AdminUsers} adminOnly />}</Route>
       <Route path="/admin/users/:id">{() => <PrivateRoute component={AdminUserDetail} adminOnly />}</Route>
       <Route path="/admin/events">{() => <PrivateRoute component={AdminEvents} adminOnly />}</Route>
+      <Route path="/admin/import-events">{() => <PrivateRoute component={AdminImportEvents} adminOnly />}</Route>
       <Route path="/admin/sports">{() => <PrivateRoute component={AdminSports} adminOnly />}</Route>
       <Route path="/admin/provider-secrets">{() => <PrivateRoute component={AdminProviderSecrets} adminOnly />}</Route>
       <Route path="/admin/deposits">{() => <PrivateRoute component={AdminDeposits} adminOnly />}</Route>

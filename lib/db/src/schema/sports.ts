@@ -20,6 +20,7 @@ export const leaguesTable = pgTable("leagues", {
   country: text("country").notNull(),
   logoUrl: text("logo_url"),
   isActive: boolean("is_active").notNull().default(true),
+  sportScoreSelected: boolean("sportscore_selected").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
