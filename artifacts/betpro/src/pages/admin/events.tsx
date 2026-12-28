@@ -225,7 +225,7 @@ function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => v
 function MarketsPanel({ eventId }: { eventId: number }) {
   const { toast } = useToast();
   const refresh = useRefreshEvents();
-  const detail = useQuery({ queryKey: ["admin-event", eventId], queryFn: () => api.get<any>(`/api/events/${eventId}`) });
+  const detail = useQuery({ queryKey: ["admin-event", eventId], queryFn: () => api.get<any>(`/api/events/admin/${eventId}`) });
   const toggle = useMutation({
     mutationFn: ({ id, body }: { id: number; body: { isLocked?: boolean; isActive?: boolean } }) => api.send("PATCH", `/api/markets/${id}`, body),
     onSuccess: () => refresh(eventId),
@@ -313,7 +313,7 @@ export default function AdminEvents() {
   const { toast } = useToast();
   const refresh = useRefreshEvents();
 
-  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["admin-events", page], queryFn: () => api.get<any>(`/api/events?page=${page}&limit=20`) });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["admin-events", page], queryFn: () => api.get<any>(`/api/events/admin?page=${page}&limit=20`) });
   const events: any[] = data?.data ?? [];
   const total: number = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / 20));
