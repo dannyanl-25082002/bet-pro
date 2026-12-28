@@ -7,7 +7,7 @@ services:
     rootDir: .
     # NODE_ENV=production hace que pnpm omita las devDependencies (esbuild, tipos), necesarias para compilar:
     # por eso se instala con --prod=false.
-    buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/api-server run build
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/api-server run build
     startCommand: node artifacts/api-server/dist/index.mjs
     healthCheckPath: /api/readyz
     envVars:
@@ -49,14 +49,14 @@ services:
         value: 1
       # URL pública del frontend, usada en los enlaces de recuperación de contraseña. Defínela en el panel de Render.
       - key: APP_URL
-        value: https://betpro-frontend-p3dv.onrender.com
+        value: https://betpro-frontend.onrender.com
       # CORS_ORIGINS no es necesario: el frontend usa el rewrite /api/* del mismo origen.
 
   - type: web
     name: betpro-frontend
     runtime: static
     rootDir: .
-    buildCommand: npm install -g pnpm && pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/betpro run build
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @workspace/betpro run build
     staticPublishPath: artifacts/betpro/dist/public
     envVars:
       - key: NODE_VERSION
@@ -99,7 +99,7 @@ services:
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://betpro-api-p3dv.onrender.com/api/*
+        destination: https://betpro-api-6ra0.onrender.com/api/*
       - type: rewrite
         source: /*
         destination: /index.html
