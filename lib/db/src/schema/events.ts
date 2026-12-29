@@ -13,7 +13,7 @@ export const eventsTable = pgTable("events", {
   leagueId: integer("league_id").notNull().references(() => leaguesTable.id),
   homeTeamId: integer("home_team_id").notNull().references(() => teamsTable.id),
   awayTeamId: integer("away_team_id").notNull().references(() => teamsTable.id),
-  startTime: timestamp("start_time").notNull(),
+  startTime: timestamp("start_time").notNull(),\n  round: text("round"),\n  phase: text("phase"),\n  venue: text("venue"),\n  sportDetails: text("sport_details"),
   status: eventStatusEnum("status").notNull().default("upcoming"),
   homeScore: integer("home_score"),
   awayScore: integer("away_score"),
