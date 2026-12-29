@@ -5,7 +5,7 @@ import { requirePermission } from "../middlewares/auth.middleware";
 import { writeAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { settleBetFunding } from "../lib/funds";
-import { resolveSelection, type Resolution } from "../lib/settlement";
+import { type Resolution } from "../lib/settlement";
 import { resolveSelectionWithStatistics, type SettlementStatistics } from "../lib/settlement-context";
 import { applyOddsBoost, combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
