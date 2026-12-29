@@ -87,7 +87,11 @@ export default function AdminWithdrawals() {
                   <p className="text-xs text-muted-foreground">{formatDate(w.createdAt)}</p>
                 </div>
                 <div className="text-right ml-4">
-                  <p className="text-xl font-black text-destructive">${Number(w.amount).toFixed(2)}</p>
+                  <div className="space-y-0.5">
+                    <p className="text-xl font-black text-destructive">{Number(w.amount).toFixed(2)} CUP</p>
+                    <p className="text-[11px] text-muted-foreground">Comisión ({Number(w.feePercent ?? 0)}%): {Number(w.feeAmount ?? 0).toFixed(2)} CUP</p>
+                    <p className="text-xs font-semibold text-primary">A pagar: {Number(w.netAmount ?? w.amount).toFixed(2)} CUP</p>
+                  </div>
                   <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_COLOR[w.status] ?? "bg-muted")}>{STATUS_LABEL[w.status] ?? w.status}</span>
                 </div>
               </div>

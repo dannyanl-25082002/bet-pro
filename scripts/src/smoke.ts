@@ -711,8 +711,9 @@ async function main() {
 
   log("\n4. Depósito");
   const reference = `SMK${stamp}`;
-  const depositBody = { amount: 100, method: "transfermovil", fromPhone: "5355550000", reference, proofImageUrl: PROOF };
+  const depositBody = { amount: 400, method: "transfermovil", fromPhone: "5355550000", reference, proofImageUrl: PROOF };
   check("monto negativo se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, amount: -5, reference: `${reference}N` } })).status === 400);
+  check("depósito inferior al mínimo de 200 CUP se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, amount: 199.99, reference: `${reference}MIN` } })).status === 400);
   check("método inexistente se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, method: "paypal", reference: `${reference}M` } })).status === 400);
   const deposit = await api("POST", "/api/deposits", { token, body: depositBody });
   check("depósito válido responde 201", deposit.status === 201, deposit.data);
@@ -728,7 +729,7 @@ async function main() {
   const secondApproval = await api("POST", `/api/deposits/${adminDeposit?.id}/review`, { token: admin, body: { action: "approved" } });
   check("aprobar dos veces se rechaza (400)", secondApproval.status === 400, secondApproval.data);
   let wallet = (await api("GET", "/api/wallet", { token })).data;
-  check("saldo = 100 tras aprobar", wallet?.balance === 100, wallet);
+  check("saldo = 360 tras depósito bruto de 400 CUP y comisión del 10%", wallet?.balance === 360 && Number(deposit.data?.feeAmount) === 40 && Number(deposit.data?.netAmount) === 360, { wallet, deposit: { feeAmount: deposit.data?.feeAmount, netAmount: deposit.data?.netAmount } });
 
   log("\n5. Apuesta");
   const events = await api("GET", "/api/events?status=upcoming&limit=50");
@@ -797,7 +798,7 @@ async function main() {
   });
   check("la misma promoción no supera el límite de un uso por usuario/global (409)", promoLimit.status === 409 && promoLimit.data?.code === "PROMO_LIMIT", promoLimit.data);
   wallet = (await api("GET", "/api/wallet", { token })).data;
-  check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
+  check("saldo = depósito neto menos apuesta y retenido = apuesta", Math.abs(wallet?.balance - (360 - stake)) < 0.005 && Math.abs(wallet?.retainedBalance - stake) < 0.005, wallet);
 
   log("\\n5a. Protección de cotizaciones Cash Out");
   const quoteLimiter = createRateLimiter();
@@ -866,7 +867,7 @@ async function main() {
   check("reutilizar la clave de Cash Out con otra cotización se rechaza (409)",
     reusedCashoutKey.status === 409 && reusedCashoutKey.data?.code === "CASHOUT_IDEMPOTENCY_REUSED",
     reusedCashoutKey.data);
-  const cashoutBaselineBalance = 90 - cashoutStake + cashoutAmount;
+  const cashoutBaselineBalance = 360 - stake - cashoutStake + cashoutAmount;
   wallet = (await api("GET", "/api/wallet", { token })).data;
   check("saldo y retenido quedan conciliados después del Cash Out",
     Math.abs(wallet?.balance - cashoutBaselineBalance) < 0.005 && wallet?.retainedBalance === 10,
@@ -948,7 +949,7 @@ async function main() {
 
   log("\n7. Retiro");
   const available = wallet?.paymentBalances?.find((b: any) => b.method === "transfermovil")?.availableBalance ?? 0;
-  const withdrawAmount = Math.min(20, Math.floor(available));
+  const withdrawAmount = Math.min(300, Math.floor(available));
   if (withdrawAmount >= 1) {
     const balanceBefore = wallet.balance;
     check("retiro con monto cero se rechaza (400)", (await api("POST", "/api/withdrawals", { token, body: { amount: 0, method: "transfermovil", toPhone: "5355550001", holderName: "Smoke Test" } })).status === 400);
@@ -963,6 +964,7 @@ async function main() {
     const withdrawal = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 201) ?? withdrawalAttemptA;
     const withdrawalReplay = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 200) ?? withdrawalAttemptB;
     check("dos retiros simultáneos con la misma clave crean una sola reserva", withdrawal.status === 201 && withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, { first: withdrawalAttemptA, second: withdrawalAttemptB });
+    check("retiro guarda comisión y neto calculados al 30%", Number(withdrawal.data?.feePercent) === 30 && Number(withdrawal.data?.feeAmount) === Number((withdrawAmount * 0.3).toFixed(2)) && Number(withdrawal.data?.netAmount) === Number((withdrawAmount * 0.7).toFixed(2)), { feePercent: withdrawal.data?.feePercent, feeAmount: withdrawal.data?.feeAmount, netAmount: withdrawal.data?.netAmount });
     const withdrawalConflict = await api("POST", "/api/withdrawals", { token, body: { ...withdrawalBody, notes: "contenido diferente" }, headers: { "Idempotency-Key": withdrawalKey } });
     check("reutilizar clave de retiro con otro contenido se rechaza (409)", withdrawalConflict.status === 409 && withdrawalConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", withdrawalConflict.data);
     wallet = (await api("GET", "/api/wallet", { token })).data;

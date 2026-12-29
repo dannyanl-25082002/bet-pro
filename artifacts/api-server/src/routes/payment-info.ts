@@ -43,7 +43,13 @@ router.get("/", async (req, res) => {
         return res.status(503).json({ error: "La configuración de métodos de pago necesita revisión administrativa" });
       }
     }
+    const [rulesSetting] = await db.select({ value: settingsTable.value }).from(settingsTable)
+      .where(eq(settingsTable.key, "financial_rules")).limit(1);
+    const defaults = { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+    let financialRules = defaults;
+    if (rulesSetting) { try { financialRules = { ...defaults, ...JSON.parse(rulesSetting.value) }; } catch { return res.status(503).json({ error: "Las reglas financieras necesitan revisión administrativa" }); } }
     return res.json({
+      financialRules,
       transfermovil: safeMethod(DEFAULTS.transfermovil, saved.transfermovil),
       enzona: safeMethod(DEFAULTS.enzona, saved.enzona),
       saldoMovil: safeMethod(DEFAULTS.saldoMovil, saved.saldoMovil),

@@ -12,6 +12,7 @@ import { CheckCircle, Copy, CreditCard, Smartphone, Wallet, Bitcoin, AlertCircle
 import { cn } from "@/lib/utils";
 
 type PaymentInfo = {
+  financialRules?: { minDeposit: number; minWithdrawal: number; depositFeePercent: number; withdrawalFeePercent: number };
   transfermovil?: { enabled?: boolean; cardNumber?: string; holderName?: string; bank?: string; instructions?: string };
   enzona?: { enabled?: boolean; accountNumber?: string; holderName?: string; instructions?: string };
   saldoMovil?: { enabled?: boolean; phone?: string; holderName?: string; carrier?: string; instructions?: string };
@@ -99,6 +100,11 @@ export default function DepositPage() {
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(f => ({ ...f, [key]: e.target.value }));
 
+  const rules = pi?.financialRules ?? { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+  const depositAmount = Number(form.amount) || 0;
+  const depositFee = Math.round(depositAmount * rules.depositFeePercent) / 100;
+  const depositNet = Math.max(0, depositAmount - depositFee);
+
   const enabledMethods = ALL_METHODS.filter(m => {
     if (!pi) return false;
     if (m.id === "transfermovil") return pi.transfermovil?.enabled;
@@ -174,6 +180,13 @@ export default function DepositPage() {
     <Layout>
       <div className="max-w-lg mx-auto px-4 py-6 space-y-6">
          <div><h1 className="text-2xl font-black">Depositar</h1><p className="text-sm text-muted-foreground mt-1">Los fondos aprobados solo podrán retirarse mediante este mismo método.</p></div>
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-1 text-sm">
+          <p className="font-semibold">Comisión y mínimo de depósito</p>
+          <p>Depósito mínimo: <strong>{rules.minDeposit.toFixed(2)} CUP</strong>.</p>
+          <p>Se descuenta una comisión del <strong>{rules.depositFeePercent}%</strong> al aprobar el depósito.</p>
+          <p>Ejemplo con los valores actuales: por {rules.minDeposit.toFixed(2)} CUP se descuentan {(rules.minDeposit * rules.depositFeePercent / 100).toFixed(2)} CUP y se acreditan {(rules.minDeposit * (1 - rules.depositFeePercent / 100)).toFixed(2)} CUP.</p>
+          {depositAmount > 0 && <div className="border-t border-border/60 pt-2 mt-2 text-xs space-y-1"><p>Importe enviado: {depositAmount.toFixed(2)} CUP</p><p>Comisión ({rules.depositFeePercent}%): {depositFee.toFixed(2)} CUP</p><p className="font-bold text-foreground">Acreditación estimada: {depositNet.toFixed(2)} CUP</p></div>}
+        </div>
 
         {/* Method selector */}
         <div>
@@ -264,7 +277,7 @@ export default function DepositPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1">
               <Label htmlFor="amount">Monto (CUP) *</Label>
-              <Input id="amount" type="number" min="1" step="0.01" placeholder="100.00" value={form.amount} onChange={set("amount")} required />
+              <Input id="amount" type="number" min={rules.minDeposit} step="0.01" placeholder={String(rules.minDeposit)} value={form.amount} onChange={set("amount")} required />
             </div>
 
             {method !== "crypto" ? (

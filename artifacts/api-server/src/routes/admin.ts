@@ -14,6 +14,13 @@ import { recordFinancialOperation } from "../lib/financial-operations";
 import { revokeAllSessions } from "../lib/sessions";
 
 const router = Router();
+const DEFAULT_FINANCIAL_RULES = { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+async function readFinancialRules() {
+  const [row] = await db.select({ value: settingsTable.value }).from(settingsTable).where(eq(settingsTable.key, "financial_rules")).limit(1);
+  if (!row) return DEFAULT_FINANCIAL_RULES;
+  try { const parsed = JSON.parse(row.value); return { ...DEFAULT_FINANCIAL_RULES, ...parsed }; }
+  catch { return DEFAULT_FINANCIAL_RULES; }
+}
 router.param("id", validateIdParam);
 
 // Permisos efectivos del administrador autenticado para filtrar la navegación del panel.
@@ -600,9 +607,9 @@ function defaultPaymentInfo() {
 router.get("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
     const [setting] = await db.select().from(settingsTable).where(eq(settingsTable.key, "payment_info")).limit(1);
-    if (!setting) return res.json(defaultPaymentInfo());
+    if (!setting) return res.json({ ...defaultPaymentInfo(), financialRules: await readFinancialRules() });
     const saved = JSON.parse(setting.value);
-    return res.json({ ...defaultPaymentInfo(), ...saved, crypto: { ...defaultPaymentInfo().crypto, enabled: false } });
+    return res.json({ ...defaultPaymentInfo(), ...saved, financialRules: await readFinancialRules(), crypto: { ...defaultPaymentInfo().crypto, enabled: false } });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
@@ -612,7 +619,7 @@ router.get("/payment-info", requirePermission("settings.manage"), async (req, re
 // PUT /api/admin/payment-info
 router.put("/payment-info", requirePermission("settings.manage"), async (req, res) => {
   try {
-    const { transfermovil, enzona, saldoMovil } = req.body ?? {};
+    const { transfermovil, enzona, saldoMovil, financialRules } = req.body ?? {};
     const validObject = (value: unknown): value is Record<string, unknown> =>
       Boolean(value) && typeof value === "object" && !Array.isArray(value);
     if (![transfermovil, enzona, saldoMovil].every(validObject)) {
@@ -640,6 +647,16 @@ router.put("/payment-info", requirePermission("settings.manage"), async (req, re
     }
     // BetPro opera en Cuba y CUP: se fuerza crypto deshabilitado incluso para clientes antiguos.
     const crypto = { ...defaultPaymentInfo().crypto, enabled: false };
+    const rules = financialRules ?? await readFinancialRules();
+    const nextRules = {
+      minDeposit: Number(rules.minDeposit), minWithdrawal: Number(rules.minWithdrawal),
+      depositFeePercent: Number(rules.depositFeePercent), withdrawalFeePercent: Number(rules.withdrawalFeePercent),
+    };
+    if (!Number.isFinite(nextRules.minDeposit) || !Number.isFinite(nextRules.minWithdrawal) || nextRules.minDeposit <= 0 || nextRules.minWithdrawal <= 0
+      || !Number.isFinite(nextRules.depositFeePercent) || !Number.isFinite(nextRules.withdrawalFeePercent)
+      || nextRules.depositFeePercent < 0 || nextRules.depositFeePercent > 100 || nextRules.withdrawalFeePercent < 0 || nextRules.withdrawalFeePercent > 100) {
+      return res.status(400).json({ error: "Los mínimos deben ser positivos y las comisiones deben estar entre 0 y 100%" });
+    }
     const value = JSON.stringify({
       transfermovil: { ...defaultPaymentInfo().transfermovil, ...transfermovil },
       enzona: { ...defaultPaymentInfo().enzona, ...enzona },
@@ -653,9 +670,12 @@ router.put("/payment-info", requirePermission("settings.manage"), async (req, re
       } else {
         await tx.insert(settingsTable).values({ key: "payment_info", value });
       }
-      await writeAudit(tx, { action: "update_payment_info", entityType: "settings", performedBy: req.userId!, details: "Configuración de métodos de pago actualizada" });
+      const [rulesRow] = await tx.select().from(settingsTable).where(eq(settingsTable.key, "financial_rules")).limit(1);
+      if (rulesRow) await tx.update(settingsTable).set({ value: JSON.stringify(nextRules), updatedAt: new Date() }).where(eq(settingsTable.key, "financial_rules"));
+      else await tx.insert(settingsTable).values({ key: "financial_rules", value: JSON.stringify(nextRules) });
+      await writeAudit(tx, { action: "update_payment_info_and_financial_rules", entityType: "settings", performedBy: req.userId!, details: JSON.stringify(nextRules) });
     });
-    return res.json({ transfermovil, enzona, saldoMovil, crypto });
+    return res.json({ transfermovil, enzona, saldoMovil, crypto, financialRules: nextRules });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });

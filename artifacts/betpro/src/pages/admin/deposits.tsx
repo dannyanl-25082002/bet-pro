@@ -162,7 +162,11 @@ export default function AdminDeposits() {
                     {dep.notes && <p className="text-xs text-muted-foreground italic">"{dep.notes}"</p>}
                   </div>
                   <div className="text-right flex-shrink-0 ml-4 space-y-1">
-                    <p className="text-2xl font-black text-primary">${Number(dep.amount).toFixed(2)}</p>
+                    <div className="space-y-0.5">
+                    <p className="text-2xl font-black text-primary">{Number(dep.amount).toFixed(2)} CUP</p>
+                    <p className="text-[11px] text-muted-foreground">Comisión ({Number(dep.feePercent ?? 0)}%): {Number(dep.feeAmount ?? 0).toFixed(2)} CUP</p>
+                    <p className="text-xs font-semibold text-primary">A acreditar: {Number(dep.netAmount ?? dep.amount).toFixed(2)} CUP</p>
+                  </div>
                     <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full border", STATUS_COLOR[dep.status] ?? "bg-muted")}>
                       {STATUS_LABEL[dep.status] ?? dep.status}
                     </span>

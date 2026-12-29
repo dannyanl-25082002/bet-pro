@@ -18,6 +18,24 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 const WITHDRAWAL_LIMITS = { min: envNumber("MIN_WITHDRAWAL", 1), max: envNumber("MAX_WITHDRAWAL", 1_000_000) };
+const DEFAULT_FINANCIAL_RULES = { minDeposit: 200, minWithdrawal: 300, depositFeePercent: 10, withdrawalFeePercent: 30 };
+async function readFinancialRules() {
+  const [row] = await db.select({ value: settingsTable.value }).from(settingsTable).where(eq(settingsTable.key, "financial_rules")).limit(1);
+  if (!row) return DEFAULT_FINANCIAL_RULES;
+  try {
+    const parsed = JSON.parse(row.value);
+    const rules = { ...DEFAULT_FINANCIAL_RULES, ...parsed };
+    return Object.fromEntries(Object.entries(DEFAULT_FINANCIAL_RULES).map(([key, fallback]) => {
+      const n = Number((rules as any)[key]);
+      return [key, Number.isFinite(n) ? n : fallback];
+    })) as typeof DEFAULT_FINANCIAL_RULES;
+  } catch { return DEFAULT_FINANCIAL_RULES; }
+}
+function feeSnapshot(amount: number, percent: number) {
+  const fee = Math.round((amount * percent / 100 + Number.EPSILON) * 100) / 100;
+  return { fee: fee.toFixed(2), net: (Math.round((amount - fee + Number.EPSILON) * 100) / 100).toFixed(2) };
+}
+
 const MAX_PENDING_WITHDRAWALS = 5;
 
 class InsufficientFundsError extends Error {}
@@ -56,6 +74,9 @@ router.post("/", requireAuth, async (req, res) => {
     const parsed = parseWithdrawalInput(req.body, WITHDRAWAL_LIMITS);
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const { amount: withdrawalAmount, method, toPhone, holderName, notes } = parsed.value;
+    const rules = await readFinancialRules();
+    if (withdrawalAmount < rules.minWithdrawal) return res.status(400).json({ error: `El retiro mínimo es ${rules.minWithdrawal.toFixed(2)} CUP.` });
+    const snapshot = feeSnapshot(withdrawalAmount, rules.withdrawalFeePercent);
 
     const clientKey = parseIdempotencyKey(req.get("Idempotency-Key"));
     if (!clientKey) return res.status(400).json({ error: IDEMPOTENCY_KEY_REQUIRED });
@@ -128,6 +149,7 @@ router.post("/", requireAuth, async (req, res) => {
         const [created] = await tx.insert(withdrawalsTable).values({
           userId: req.userId!,
           amount: withdrawalAmount.toFixed(2),
+          feePercent: rules.withdrawalFeePercent.toFixed(4), feeAmount: snapshot.fee, netAmount: snapshot.net,
           method: method as PaymentMethod,
           toPhone,
           holderName,
@@ -147,7 +169,7 @@ router.post("/", requireAuth, async (req, res) => {
       throw error;
     }
     const { withdrawal, replayed } = withdrawalResult;
-    if (!replayed) await createNotification({ userId: req.userId!, type: "withdrawal", title: "Retiro solicitado", message: `Tu solicitud de retiro de ${withdrawalAmount} está siendo procesada.` });
+    if (!replayed) await createNotification({ userId: req.userId!, type: "withdrawal", title: "Retiro solicitado", message: `Retiro bruto ${withdrawalAmount.toFixed(2)} CUP; comisión ${snapshot.fee} CUP; recibirás ${snapshot.net} CUP si se aprueba.` });
 
     return res.status(replayed ? 200 : 201).json({ ...withdrawal, amount: parseFloat(withdrawal.amount), user: null });
   } catch (err) {
@@ -274,8 +296,8 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
           SET retained_balance = GREATEST(retained_balance - ${w.amount}, 0), updated_at = NOW()
           WHERE user_id = ${w.userId} AND method = ${w.method}`);
         await tx.execute(sql`UPDATE users SET retained_balance = retained_balance - ${w.amount} WHERE id = ${w.userId}`);
-        await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado` });
-        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method, firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy } });
+        await tx.insert(transactionsTable).values({ userId: w.userId, type: "withdrawal", amount: w.amount, description: `Retiro #${w.id} completado (bruto ${w.amount}, comisión ${w.feeAmount}, neto pagado ${w.netAmount})` });
+        await recordFinancialOperation(tx, { idempotencyKey: `withdrawal-complete:${w.id}`, operationType: "withdrawal_complete", userId: w.userId, referenceType: "withdrawal", referenceId: w.id, amount: w.amount, metadata: { method: w.method, grossAmount: w.amount, feePercent: w.feePercent, feeAmount: w.feeAmount, netAmount: w.netAmount, firstApprovedBy: updatedWithdrawal.reviewedBy, secondApprovedBy: updatedWithdrawal.secondApprovedBy } });
       } else {
         await tx.execute(sql`UPDATE user_payment_balances
           SET available_balance = available_balance + ${w.amount},
@@ -294,7 +316,7 @@ router.post("/:id/review", requirePermission("finance.withdrawals.review"), asyn
     if (!reviewResult) return res.status(409).json({ error: "El retiro cambió de estado durante la revisión. Actualiza la lista e inténtalo de nuevo." });
 
     if (action === "completed") {
-      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro completado", message: `Tu retiro de ${parseFloat(w.amount)} ha sido procesado.`, email: true });
+      await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro completado", message: `Tu retiro bruto de ${parseFloat(w.amount)} CUP fue procesado. Comisión: ${parseFloat(w.feeAmount)} CUP. Enviado: ${parseFloat(w.netAmount)} CUP.`, email: true });
     } else {
       await createNotification({ userId: w.userId, type: "withdrawal", title: "Retiro rechazado", message: `Tu retiro de ${parseFloat(w.amount)} fue rechazado. El saldo fue devuelto. ${adminNotes || ""}`, email: true });
     }
