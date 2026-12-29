@@ -4,7 +4,7 @@ Esta entrega amplía el módulo BetPro existente. No constituye una segunda plat
 
 ## Incluido en esta entrega
 
-- Catálogo de 16 deportes mediante la migración 0022. La disponibilidad de fixtures depende del proveedor habilitado para cada deporte; actualmente el feed externo integrado cubre fútbol, baloncesto y tenis.
+- Se conserva el catálogo actual de deportes. La gestión de competiciones del proveedor se incorpora para fútbol, baloncesto y tenis, que son los deportes cubiertos por el feed SportScore integrado.
 - Metadatos de evento opcionales: jornada, fase, recinto y detalles específicos.
 - Búsqueda y paginación de competiciones en servidor.
 - Conteo de eventos apostables por liga: próximos/en vivo con mercado activo, no bloqueado y cuota activa válida.
@@ -31,6 +31,6 @@ Esta entrega amplía el módulo BetPro existente. No constituye una segunda plat
 
 ## Operación
 
-- Aplicar la migración 0022 en el entorno objetivo antes de usar compartir tickets y los nuevos metadatos.
+- Aplicar la migración 0022 en el entorno objetivo antes de usar compartir tickets y los nuevos metadatos. La migración no añade deportes ni crea ligas ficticias.
 - No desplegar ni modificar la base de producción como parte de esta PR.
 - No crear fixtures ni cuotas de demostración en datos reales.
