@@ -108,12 +108,20 @@ export function buildMarket(id: TemplateId, options: { line?: number; customName
       return { type: id, name: "Tiempo del primer gol", labels: ["Antes del minuto 15", "Minutos 15-30", "Minutos 31-45", "Minutos 46-60", "Minutos 61-75", "Minutos 76-90", "Sin goles"], manual: true };
     case "last_goal":
       return { type: id, name: "Tiempo del último gol", labels: ["Antes del minuto 15", "Minutos 15-30", "Minutos 31-45", "Minutos 46-60", "Minutos 61-75", "Minutos 76-90", "Sin goles"], manual: true };
-    case "cards": case "corners": case "first_half": case "second_half":
-    case "result_btts": case "double_chance_btts": case "winner_total": case "draw_total": case "btts_total":
-    case "half_time_result": case "half_result": case "half_totals": case "goals_both_halves":
-    case "first_half_corners": case "second_half_corners":
+    case "cards": case "corners": case "first_half_corners": case "second_half_corners":
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: options.customLabels?.filter(Boolean) ?? ["Más de 8.5", "Menos de 8.5"], manual: true };
+    case "result_btts":
+      return { type: id, name: "1X2 + ambos equipos anotarán", labels: options.customLabels?.filter(Boolean) ?? ["Local y Sí", "Local y No", "Empate y Sí", "Empate y No", "Visitante y Sí", "Visitante y No"], manual: true };
+    case "double_chance_btts":
+      return { type: id, name: "Doble oportunidad + ambos equipos anotarán", labels: options.customLabels?.filter(Boolean) ?? ["1X y Sí", "1X y No", "12 y Sí", "12 y No", "X2 y Sí", "X2 y No"], manual: true };
+    case "winner_total": case "draw_total": case "btts_total":
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: options.customLabels?.filter(Boolean) ?? ["Opción 1", "Opción 2", "Opción 3", "Opción 4"], manual: true };
+    case "first_half": case "second_half": case "half_time_result": case "half_result":
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: options.customLabels?.filter(Boolean) ?? ["Local", "Empate", "Visitante"], manual: true };
+    case "half_totals": case "goals_both_halves":
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: options.customLabels?.filter(Boolean) ?? ["Más de 0.5", "Menos de 0.5"], manual: true };
     case "player_stats": case "player_goals": case "player_cards": case "player_shots":
-      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: ["Sí", "No"], manual: true };
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: options.customLabels?.filter(Boolean) ?? ["Opción 1", "Opción 2"], manual: true };
     case "custom": {
       const name = options.customName?.trim();
       const labels = (options.customLabels ?? []).map(label => label.trim()).filter(Boolean);
