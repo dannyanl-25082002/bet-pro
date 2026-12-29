@@ -21,13 +21,12 @@ Esta entrega amplía el módulo BetPro existente. No constituye una segunda plat
 - Suspensión de eventos finalizados/cancelados para revisión administrativa, sin liquidación automática ciega.
 - Mercados que dependen de datos estadísticos no disponibles permanecen sujetos a resolución manual.
 
-## Pendiente para considerar completo el prompt original
+## Pendiente fuera de esta entrega
 
-1. **Combo del Día administrable:** falta una entidad/flujo de administración para que el personal seleccione y publique una combinación curada, con validación de vigencia y cuotas.
-2. **WebSocket real:** la actualización actual usa polling. Hace falta canal WebSocket autenticado, reconexión, control de suscripciones y fallback.
-3. **Reglas por deporte:** falta una sección editorial completa y revisada por deporte; no se deben presentar reglas federativas no verificadas como oficiales.
-4. **Liquidación ampliada:** mitades, córners, tarjetas y estadísticas individuales requieren resultados desglosados y verificables. Hasta tenerlos, esos mercados deben seguir manuales.
-5. **Cobertura de ligas/proveedores:** los 16 deportes son categorías de catálogo, no una afirmación de que exista un proveedor gratuito y autorizado para todos.
+1. **Reglas editoriales por deporte:** falta una sección de reglas completa y revisada por deporte. No se presentarán reglas federativas no verificadas como oficiales.
+2. **Cobertura de mercados:** las estadísticas se resuelven automáticamente solo para los tipos y etiquetas cubiertos por el motor. Mercados de estadísticas no contemplados, líneas no soportadas y datos faltantes permanecen manuales.
+3. **Cobertura del proveedor:** el feed SportScore disponible en esta integración cubre fútbol, baloncesto y tenis. No se presume cobertura para otros deportes ni se amplía el catálogo actual.
+4. **Control de suscripciones WebSocket:** el canal es público y de solo lectura para datos que ya son públicos; no ofrece suscripciones privadas por usuario ni mensajes de control del cliente.
 
 ## Operación
 
