@@ -14,6 +14,9 @@ const MARKET_TYPES = [
   "winner", "double_chance", "over_under", "handicap", "both_score", "exact_score",
   "team_total_home", "team_total_away", "total_odd_even", "clean_sheet_home", "clean_sheet_away",
   "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom",
+  "result_btts", "double_chance_btts", "winner_total", "draw_total", "btts_total",
+  "half_time_result", "half_result", "half_totals", "goals_both_halves",
+  "first_half_corners", "second_half_corners", "player_stats", "player_goals", "player_cards", "player_shots",
 ];
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
