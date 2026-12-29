@@ -266,8 +266,9 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
 router.post("/sportscore/admin/leagues", requirePermission("events.manage"), async (req, res) => {
   const sport = req.body?.sport;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const country = typeof req.body?.country === "string" ? req.body.country.trim() : "Internacional";
   const selected = req.body?.selected;
-  if (!SPORT_SCORE_SPORTS.has(sport) || !name || name.length > 120 || typeof selected !== "boolean") return res.status(400).json({ error: "Datos de liga no válidos." });
+  if (!SPORT_SCORE_SPORTS.has(sport) || !name || name.length > 120 || !country || country.length > 60 || typeof selected !== "boolean") return res.status(400).json({ error: "Datos de liga no válidos." });
   try {
     const sportRow = await sportForCode(sport as SportScoreSport);
     if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED" });
@@ -279,7 +280,7 @@ router.post("/sportscore/admin/leagues", requirePermission("events.manage"), asy
       return res.json(updated);
     }
     if (!selected) return res.status(404).json({ error: "La liga todavía no está registrada en BetPro." });
-    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country: "Internacional", isActive: true, sportScoreSelected: true }).returning();
+    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country, isActive: true, sportScoreSelected: true }).returning();
     await writeAudit(db, { action: "select_sportscore_league", entityType: "league", entityId: created.id, performedBy: req.userId!, details: name + " (" + sport + ")" });
     return res.status(201).json(created);
   } catch (error) {
