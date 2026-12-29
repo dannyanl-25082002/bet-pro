@@ -5,6 +5,7 @@ import { runMigrations } from "./lib/migrate";
 import { pool } from "@workspace/db";
 import { initializeSuperAdminFromEnvironment } from "./routes/admin-bootstrap";
 import { attachLiveSocket } from "./lib/live-socket";
+import { refreshSelectedLiveEvents } from "./lib/sportscore-live-sync";
 
 const rawPort = process.env["PORT"];
 if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
@@ -35,15 +36,21 @@ async function main() {
 
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
-    // Los proveedores se activarán desde el registro multideporte cuando su uso
-    // comercial y jurisdiccional esté aprobado. No se consulta API-Football aquí.
+    // Sync selected SportScore fixtures in the background; the process-local cooldown
+    // prevents overlapping provider calls and keeps the free-tier request cadence bounded.
+    void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Initial SportScore sync failed"));
   });
+  const providerSyncTimer = setInterval(() => {
+    void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Scheduled SportScore sync failed"));
+  }, 60_000);
+  providerSyncTimer.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     beginDraining();
+    clearInterval(providerSyncTimer);
     logger.info({ signal, timeoutMs: shutdownTimeoutMs }, "Graceful shutdown started");
 
     const forceExit = setTimeout(() => {
