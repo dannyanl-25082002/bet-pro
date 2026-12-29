@@ -197,8 +197,7 @@ function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => v
               <Label>Nombre del mercado</Label>
               <Input value={customName} onChange={e => setCustomName(e.target.value)} placeholder="Primer gol" />
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label>Opciones (separadas por comas)</Label>
+            <div className="space-y-1.5 sm:col-span-2">              <Label>Opciones (separadas por comas)</Label>
               <Input value={customLabels} onChange={e => { setCustomLabels(e.target.value); setValues([]); }} placeholder="Local, Visitante, Ninguno" />
             </div>
           </>
@@ -265,11 +264,16 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
   const { toast } = useToast();
   const [home, setHome] = useState(String(event.homeScore ?? 0));
   const [away, setAway] = useState(String(event.awayScore ?? 0));
+  const [statisticsJson, setStatisticsJson] = useState("");
   const [pendingManual, setPendingManual] = useState<number | null>(null);
   const name = `${event.homeTeam?.name} vs ${event.awayTeam?.name}`;
 
   const settle = useMutation({
-    mutationFn: () => api.send<any>("POST", `/api/events/${event.id}/settle`, { homeScore: Number(home), awayScore: Number(away) }),
+    mutationFn: () => {
+      const body: any = { homeScore: Number(home), awayScore: Number(away) };
+      if (statisticsJson.trim()) body.statistics = JSON.parse(statisticsJson);
+      return api.send<any>("POST", `/api/events/${event.id}/settle`, body);
+    },
     onSuccess: (result) => {
       const manual = result?.pendingManualSelections?.length ?? 0;
       setPendingManual(manual);
@@ -282,6 +286,9 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
   const submit = (): ReturnType<typeof toast> | void => {
     const h = Number(home), a = Number(away);
     if (!Number.isInteger(h) || !Number.isInteger(a) || h < 0 || a < 0) return toast({ title: "Marcador no válido", variant: "destructive" });
+    try {
+      if (statisticsJson.trim()) { const parsed = JSON.parse(statisticsJson); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("JSON"); }
+    } catch { return toast({ title: "Estadísticas no válidas", description: "Introduce un objeto JSON válido.", variant: "destructive" }); }
     if (window.confirm(`Liquidar ${name} con resultado ${h} - ${a}.\n\nSe pagarán o cerrarán TODAS las apuestas de este evento. No se puede deshacer.`)) settle.mutate();
   };
 
@@ -295,6 +302,13 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
         <Input className="w-16 h-8" type="number" min="0" value={away} onChange={e => setAway(e.target.value)} />
         <span className="text-sm">{event.awayTeam?.name}</span>
         <Button size="sm" onClick={submit} disabled={settle.isPending}>{settle.isPending ? "Liquidando..." : "Liquidar"}</Button>
+      </div>
+      <div className="space-y-1">
+        <Label>Estadísticas verificadas (JSON opcional)</Label>
+        <textarea className="min-h-24 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+          value={statisticsJson} onChange={e => setStatisticsJson(e.target.value)}
+          placeholder='{"firstHalfHomeScore":1,"firstHalfAwayScore":0,"homeCorners":5,"awayCorners":4,"homeCards":2,"awayCards":1,"playerStats":[{"player":"Nombre","stat":"goals","value":1}]}' />
+        <p className="text-[11px] text-muted-foreground">Solo introduce datos confirmados. Los mercados sin estadísticas suficientes seguirán pendientes de resolución manual. En un reintento debes enviar los mismos datos.</p>
       </div>
       {pendingManual !== null && pendingManual > 0 && (
         <p className="text-xs text-yellow-400">
@@ -397,8 +411,7 @@ function ProviderCompetitionsPanel() {
                 {item.sourceAvailable && <span className="rounded-full bg-green-500/10 text-green-600 px-2 py-0.5 text-[10px]">Feed disponible</span>}
                 {item.selected && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px]">Activa</span>}
               </div>
-            </div>
-            {item.recommendationReason && <p className="text-[11px] text-muted-foreground">{item.recommendationReason}</p>}
+            </div>            {item.recommendationReason && <p className="text-[11px] text-muted-foreground">{item.recommendationReason}</p>}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-muted-foreground">{item.availableMatches} partidos próximos/en vivo detectados</span>
               <Button size="sm" variant={item.selected ? "outline" : "default"} disabled={saveLeague.isPending} onClick={() => saveLeague.mutate({ name: item.name, country: item.country, selected: !item.selected })}>
