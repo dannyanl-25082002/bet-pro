@@ -23,7 +23,7 @@ router.get("/today", async (_req, res) => {
       WHERE i.combo_id = ${row.id} ORDER BY i.sort_order`);
     const selections = items.rows.map(item => item as Record<string, unknown>);
     const valid = selections.length >= 2 && selections.every(item =>
-      ["upcoming", "live"].includes(String(item.eventStatus)) &&
+      (String(item.eventStatus) === "live" || (String(item.eventStatus) === "upcoming" && new Date(String(item.startTime)).getTime() > Date.now())) &&
       item.oddsActive === true && item.marketActive === true && item.marketLocked === false &&
       Number(item.currentOdds) >= 1.01);
     if (!valid) return res.json({ combo: null, unavailable: true });
@@ -111,7 +111,7 @@ router.patch("/admin/:id", requirePermission("events.manage"), async (req, res) 
   try {
     if (status === "published") {
       const check = await db.execute(sql`SELECT c.id, c.combo_date, count(i.id)::int AS items,
-        count(*) FILTER (WHERE e.status NOT IN ('upcoming','live') OR e.status IS NULL OR
+        count(*) FILTER (WHERE e.status NOT IN ('upcoming','live') OR e.status IS NULL OR (e.status = 'upcoming' AND e.start_time <= NOW()) OR
           o.is_active = false OR m.is_active = false OR m.is_locked = true OR o.value::numeric < 1.01)::int AS invalid
         FROM daily_combos c LEFT JOIN daily_combo_items i ON i.combo_id = c.id
         LEFT JOIN events e ON e.id = i.event_id LEFT JOIN markets m ON m.id = i.market_id
