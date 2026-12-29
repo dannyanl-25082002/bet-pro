@@ -93,7 +93,7 @@ export default function EventPage() {
       </section>
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-xl font-black">Mercados de apuesta</h2><p className="text-xs text-muted-foreground mt-1">{activeOdds} selecciones disponibles · cuotas actualizadas automáticamente</p></div><div className="relative w-full sm:w-64"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"/><input value={marketSearch} onChange={e=>setMarketSearch(e.target.value)} placeholder="Buscar mercado o selección..." className="w-full h-10 rounded-lg border border-border bg-card pl-9 pr-3 text-sm outline-none focus:border-primary"/></div></div>
-        {String(data.sport?.slug ?? data.sport?.name ?? "").toLowerCase().includes("fut") && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Grupos de mercados">
+        {marketGroups.length > 1 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Grupos de mercados">
           <button onClick={() => setMarketGroupFilter("all")} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border",marketGroupFilter==="all"?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground")}>Todos los grupos</button>
           {marketGroups.map(group=><button key={group.id} onClick={()=>setMarketGroupFilter(group.id)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border",marketGroupFilter===group.id?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground")}>{group.label}</button>)}
         </div>}
