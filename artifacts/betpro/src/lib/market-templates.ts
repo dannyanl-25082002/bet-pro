@@ -130,3 +130,134 @@ export function buildMarket(id: TemplateId, options: { line?: number; customName
     }
   }
 }
+
+
+/** Plantillas separadas por disciplina. Los mercados no soportados por datos verificables quedan manuales. */
+export interface SportMarketTemplate {
+  id: string;
+  label: string;
+  line?: { label: string; defaultValue: number };
+}
+const SPORT_TEMPLATES: Record<string, SportMarketTemplate[]> = {
+  basketball: [
+    { id: "basketball_winner", label: "Ganador del partido" },
+    { id: "basketball_handicap", label: "Hándicap de puntos", line: { label: "Hándicap (ej. -4.5)", defaultValue: -4.5 } },
+    { id: "basketball_total_points", label: "Total de puntos - Más / Menos", line: { label: "Línea de puntos", defaultValue: 210.5 } },
+    { id: "basketball_home_points", label: "Puntos del equipo local", line: { label: "Línea de puntos", defaultValue: 105.5 } },
+    { id: "basketball_away_points", label: "Puntos del equipo visitante", line: { label: "Línea de puntos", defaultValue: 105.5 } },
+    { id: "basketball_quarter_winner", label: "Ganador de un cuarto (manual)" },
+    { id: "basketball_half_winner", label: "Ganador de una mitad (manual)" },
+    { id: "basketball_custom", label: "Mercado especial de baloncesto (manual)" },
+  ],
+  tennis: [
+    { id: "tennis_winner", label: "Ganador del partido" },
+    { id: "tennis_set_winner", label: "Ganador de un set (manual)" },
+    { id: "tennis_total_games", label: "Total de juegos (manual)", line: { label: "Línea de juegos", defaultValue: 22.5 } },
+    { id: "tennis_games_handicap", label: "Hándicap de juegos (manual)", line: { label: "Hándicap de juegos", defaultValue: -2.5 } },
+    { id: "tennis_exact_sets", label: "Resultado exacto en sets (manual)" },
+    { id: "tennis_custom", label: "Mercado especial de tenis (manual)" },
+  ],
+  baseball: [
+    { id: "baseball_winner", label: "Ganador del partido" },
+    { id: "baseball_run_line", label: "Hándicap de carreras", line: { label: "Hándicap", defaultValue: -1.5 } },
+    { id: "baseball_total_runs", label: "Total de carreras - Más / Menos", line: { label: "Línea de carreras", defaultValue: 8.5 } },
+    { id: "baseball_home_runs", label: "Carreras del equipo local", line: { label: "Línea de carreras", defaultValue: 4.5 } },
+    { id: "baseball_away_runs", label: "Carreras del equipo visitante", line: { label: "Línea de carreras", defaultValue: 4.5 } },
+    { id: "baseball_inning_winner", label: "Ganador por entrada (manual)" },
+    { id: "baseball_custom", label: "Mercado especial de béisbol (manual)" },
+  ],
+  volleyball: [
+    { id: "volleyball_winner", label: "Ganador del partido" },
+    { id: "volleyball_set_winner", label: "Ganador de un set (manual)" },
+    { id: "volleyball_total_sets", label: "Total de sets (manual)", line: { label: "Línea de sets", defaultValue: 3.5 } },
+    { id: "volleyball_set_handicap", label: "Hándicap de sets (manual)", line: { label: "Hándicap", defaultValue: -1.5 } },
+    { id: "volleyball_total_points", label: "Total de puntos (manual)", line: { label: "Línea de puntos", defaultValue: 180.5 } },
+    { id: "volleyball_custom", label: "Mercado especial de voleibol (manual)" },
+  ],
+  mma: [
+    { id: "combat_winner", label: "Ganador del combate" },
+    { id: "combat_method", label: "Método de victoria (manual)" },
+    { id: "combat_round", label: "Ronda de finalización (manual)" },
+    { id: "combat_distance", label: "El combate llega a la distancia (manual)" },
+    { id: "combat_custom", label: "Mercado especial de combate (manual)" },
+  ],
+  boxing: [
+    { id: "combat_winner", label: "Ganador del combate" },
+    { id: "combat_method", label: "Método de victoria (manual)" },
+    { id: "combat_round", label: "Ronda de finalización (manual)" },
+    { id: "combat_distance", label: "El combate llega a la distancia (manual)" },
+    { id: "combat_custom", label: "Mercado especial de boxeo (manual)" },
+  ],
+};
+
+export function normalizeSportKey(value: string): string {
+  const normalized = value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  if (normalized.includes("basket") || normalized.includes("balonc")) return "basketball";
+  if (normalized.includes("tenis") || normalized.includes("tennis")) return "tennis";
+  if (normalized.includes("baseball") || normalized.includes("beisbol") || normalized.includes("béisbol")) return "baseball";
+  if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
+  if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
+  if (normalized.includes("box")) return "boxing";
+  return "football";
+}
+
+export function getSportMarketTemplates(sportName: string): SportMarketTemplate[] {
+  const key = normalizeSportKey(sportName);
+  return key === "football" ? TEMPLATES : SPORT_TEMPLATES[key] ?? SPORT_TEMPLATES.mma;
+}
+
+export function buildSportMarket(
+  id: string,
+  sportName: string,
+  options: { line?: number; customName?: string; customLabels?: string[] } = {},
+): BuiltMarket | null {
+  const key = normalizeSportKey(sportName);
+  if (key === "football") return buildMarket(id as TemplateId, options);
+  const line = options.line;
+  const overUnder = (name: string, unit: string): BuiltMarket | null => {
+    if (line === undefined || !Number.isFinite(line) || line <= 0) return null;
+    return { type: "over_under", name: `${name} ${line}`, labels: [`Más de ${line}`, `Menos de ${line}`], manual: isManualLine(line) };
+  };
+  const teamTotal = (side: "home" | "away", unit: string): BuiltMarket | null => {
+    if (line === undefined || !Number.isFinite(line) || line < 0) return null;
+    const label = side === "home" ? "Local" : "Visitante";
+    return { type: side === "home" ? "team_total_home" : "team_total_away", name: `${unit} del ${label.toLowerCase()} ${line}`, labels: [`Más de ${line}`, `Menos de ${line}`], manual: isManualLine(line) };
+  };
+  const manual = (name: string, labels = options.customLabels?.filter(Boolean) ?? ["Opción 1", "Opción 2"]): BuiltMarket => ({
+    type: "custom", name, labels, manual: true,
+  });
+  switch (id) {
+    case "basketball_winner": case "tennis_winner": case "baseball_winner": case "volleyball_winner": case "combat_winner":
+      return { type: "winner", name: key === "mma" || key === "boxing" ? "Ganador del combate" : "Ganador del partido", labels: ["Local", "Visitante"], manual: false };
+    case "basketball_handicap": case "baseball_run_line": {
+      if (line === undefined || !Number.isFinite(line)) return null;
+      return { type: "handicap", name: key === "baseball" ? `Hándicap de carreras ${signed(line)}` : `Hándicap de puntos ${signed(line)}`, labels: [`Local ${signed(line)}`, `Visitante ${signed(-line)}`], manual: isManualLine(line) };
+    }
+    case "basketball_total_points": return overUnder("Total de puntos", "puntos");
+    case "baseball_total_runs": return overUnder("Total de carreras", "carreras");
+    case "basketball_home_points": return teamTotal("home", "Puntos");
+    case "basketball_away_points": return teamTotal("away", "Puntos");
+    case "baseball_home_runs": return teamTotal("home", "Carreras");
+    case "baseball_away_runs": return teamTotal("away", "Carreras");
+    case "basketball_quarter_winner": return manual("Ganador del cuarto", ["Local", "Visitante"]);
+    case "basketball_half_winner": return manual("Ganador de la mitad", ["Local", "Visitante"]);
+    case "tennis_set_winner": return manual("Ganador del set", ["Local", "Visitante"]);
+    case "tennis_total_games": return manual(`Total de juegos ${line ?? ""}`, line === undefined ? undefined : [`Más de ${line}`, `Menos de ${line}`]);
+    case "tennis_games_handicap": return manual(`Hándicap de juegos ${line ?? ""}`, line === undefined ? undefined : [`Local ${signed(line)}`, `Visitante ${signed(-line)}`]);
+    case "tennis_exact_sets": return manual("Resultado exacto en sets", ["2-0", "2-1", "0-2", "1-2", "3-0", "3-1", "3-2", "0-3", "1-3", "2-3"]);
+    case "baseball_inning_winner": return manual("Ganador por entrada", ["Local", "Empate", "Visitante"]);
+    case "volleyball_set_winner": return manual("Ganador del set", ["Local", "Visitante"]);
+    case "volleyball_total_sets": return manual(`Total de sets ${line ?? ""}`, line === undefined ? undefined : [`Más de ${line}`, `Menos de ${line}`]);
+    case "volleyball_set_handicap": return manual(`Hándicap de sets ${line ?? ""}`, line === undefined ? undefined : [`Local ${signed(line)}`, `Visitante ${signed(-line)}`]);
+    case "volleyball_total_points": return manual(`Total de puntos ${line ?? ""}`, line === undefined ? undefined : [`Más de ${line}`, `Menos de ${line}`]);
+    case "combat_method": return manual("Método de victoria", ["KO/TKO", "Sumisión", "Decisión"]);
+    case "combat_round": return manual("Ronda de finalización", ["Ronda 1", "Ronda 2", "Ronda 3", "Ronda 4", "Ronda 5"]);
+    case "combat_distance": return manual("¿El combate llega a la distancia?", ["Sí", "No"]);
+    case "basketball_custom": return manual(options.customName?.trim() || "Mercado especial de baloncesto");
+    case "tennis_custom": return manual(options.customName?.trim() || "Mercado especial de tenis");
+    case "baseball_custom": return manual(options.customName?.trim() || "Mercado especial de béisbol");
+    case "volleyball_custom": return manual(options.customName?.trim() || "Mercado especial de voleibol");
+    case "combat_custom": return manual(options.customName?.trim() || "Mercado especial de combate");
+    default: return null;
+  }
+}
