@@ -101,10 +101,17 @@ export function attachLiveSocket(server: Server) {
       "\r\n",
     ].join("\r\n"));
     clients.add(socket);
-    socket.on("close", () => { clients.delete(socket); stopBroadcastIfIdle(); });
-    socket.on("error", () => { clients.delete(socket); stopBroadcastIfIdle(); });
-    // Browser clients only subscribe; any application data sent by clients is ignored.
-    if (head.length > 0) socket.unshift(head);
+    const removeClient = () => { clients.delete(socket); stopBroadcastIfIdle(); };
+    socket.on("close", removeClient);
+    socket.on("error", removeClient);
+    // Browser clients only subscribe. Handle close control frames; ignore application messages.
+    socket.on("data", data => {
+      if (data.length > 0 && (data[0] & 0x0f) === 0x8) {
+        socket.end(Buffer.from([0x88, 0x00]));
+        removeClient();
+      }
+    });
+    if (head.length > 0 && (head[0] & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0x00]));
     send(socket, { type: "connected", channel: "live", refreshIntervalMs: 15_000 });
     startBroadcast();
   });
