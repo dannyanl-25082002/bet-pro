@@ -7,6 +7,7 @@ import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
 import { writeAudit } from "../lib/audit";
 import { isMarketAllowedForSport, MARKET_TYPES } from "../lib/market-compatibility";
+import { sportsTable } from "@workspace/db";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -36,8 +37,17 @@ router.get("/", async (req, res) => {
     }
     const openEvents = db.select({ id: eventsTable.id }).from(eventsTable)
       .where(inArray(eventsTable.status, ["upcoming", "live"])).orderBy(eventsTable.startTime).limit(200);
-    const markets = await db.select().from(marketsTable)
+    const allMarkets = await db.select().from(marketsTable)
       .where(eventIds ? inArray(marketsTable.eventId, eventIds) : inArray(marketsTable.eventId, openEvents));
+    const eventSportRows = allMarkets.length > 0 ? await db.select({
+      eventId: eventsTable.id, sportName: sportsTable.name, sportSlug: sportsTable.slug,
+    }).from(eventsTable).innerJoin(sportsTable, eq(eventsTable.sportId, sportsTable.id))
+      .where(inArray(eventsTable.id, [...new Set(allMarkets.map(market => market.eventId))])) : [];
+    const sportByEvent = new Map(eventSportRows.map(row => [row.eventId, `${row.sportSlug} ${row.sportName}`]));
+    const markets = allMarkets.filter(market => {
+      const sport = sportByEvent.get(market.eventId);
+      return !!sport && isMarketAllowedForSport(market.type, sport);
+    });
     const odds = markets.length > 0 ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id))) : [];
     const oddsByMarket = new Map<number, typeof odds>();
     for (const odd of odds) {
