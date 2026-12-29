@@ -66,6 +66,7 @@ export function resolveSelectionWithStatistics(
     if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, home + away);
     return resolveSelection("winner", label, home, away);
   }
+  if (market.startsWith("player_")) return playerOutcome(market, label, stats);
   if (market.includes("corner")) {
     if (!validNumber(stats.homeCorners) || !validNumber(stats.awayCorners)) return "manual";
     if (market.includes("home") || market.includes("local") || /\b(home|local)\b/i.test(label)) return totalOutcome(label, stats.homeCorners);
