@@ -49,11 +49,12 @@ function sportKey(value: string): string {
   if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
   if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
   if (normalized.includes("box")) return "boxing";
-  return "football";
+  if (normalized.includes("futbol") || normalized.includes("football") || normalized.includes("soccer")) return "football";
+  return "unknown";
 }
 
 export function getSportMarketGroups(sportName: string) {
-  return sportKey(sportName) === "football" ? FOOTBALL_MARKET_GROUPS : SPORT_GROUPS[sportKey(sportName)] ?? SPORT_GROUPS.mma;
+  return sportKey(sportName) === "football" ? FOOTBALL_MARKET_GROUPS : SPORT_GROUPS[sportKey(sportName)] ?? [{ id: "main", label: "Resultado", types: ["winner"] }, { id: "other", label: "Otros mercados", types: [] }];
 }
 
 export function getSportMarketGroup(type: string, sportName: string): string {
