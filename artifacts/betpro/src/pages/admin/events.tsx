@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { TEMPLATES, buildMarket, type TemplateId } from "@/lib/market-templates";
 import AdminLayout from "./layout";
+import DailyComboManager from "@/components/admin/daily-combo-manager";
 
 const api = {
   get: <T,>(path: string) => customFetch<T>(path),
@@ -487,7 +488,7 @@ export default function AdminEvents() {
 
         {showCreate && <CreateEventForm onCreated={(id) => { setShowCreate(false); setExpanded(id); }} />}
 
-        <ProviderCompetitionsPanel />
+        <DailyComboManager />\n\n        <ProviderCompetitionsPanel />
 
         {isLoading ? (
           <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="bg-card border border-border rounded-lg h-16 animate-pulse" />)}</div>
