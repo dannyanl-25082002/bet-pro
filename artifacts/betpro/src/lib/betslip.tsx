@@ -59,6 +59,7 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
 
   const clearSlip = () => {
     setSelections([]);
+    setCombinationMode("standard");
   };
 
   const totalOdds = combineOdds(selections.map((sel) => sel.oddsValue));
