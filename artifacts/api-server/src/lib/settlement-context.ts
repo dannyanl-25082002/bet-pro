@@ -19,6 +19,7 @@ export type SettlementStatistics = {
 function validNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
+
 function totalOutcome(label: string, total: number): Outcome {
   const line = numberFromLabel(label);
   if (line === null || Math.abs(line * 2 % 1) > 1e-9) return "manual";
@@ -29,6 +30,7 @@ function totalOutcome(label: string, total: number): Outcome {
   if (total === line) return "cancelled";
   return over ? (total > line ? "won" : "lost") : (total < line ? "won" : "lost");
 }
+
 function playerOutcome(type: string, label: string, stats: SettlementStatistics): Outcome {
   const stat = type.replace(/^player_/, "");
   const match = label.match(/^(.+?)\s*(?:-|:)?\s*(over|under|mas de|menos de)\s*(-?\d+(?:[.,]\d+)?)$/i);
@@ -43,9 +45,7 @@ function playerOutcome(type: string, label: string, stats: SettlementStatistics)
   return requested === "over" ? (row.value > line ? "won" : "lost") : (row.value < line ? "won" : "lost");
 }
 
-/** Resolves advanced markets only when the administrator supplies verified event statistics.
- * Missing or malformed statistics deliberately return manual instead of guessing.
- */
+/** Only settles advanced markets when the required verified statistics are present. */
 export function resolveSelectionWithStatistics(
   type: string, label: string, homeScore: number, awayScore: number, stats: SettlementStatistics | null,
 ): Outcome {
@@ -54,7 +54,8 @@ export function resolveSelectionWithStatistics(
 
   if (market === "first_half" || market === "first_half_winner" || market === "half_time_result") {
     if (!validNumber(stats.firstHalfHomeScore) || !validNumber(stats.firstHalfAwayScore)) return "manual";
-    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, stats.firstHalfHomeScore + stats.firstHalfAwayScore);\n    return resolveSelection("winner", label, stats.firstHalfHomeScore, stats.firstHalfAwayScore);
+    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, stats.firstHalfHomeScore + stats.firstHalfAwayScore);
+    return resolveSelection("winner", label, stats.firstHalfHomeScore, stats.firstHalfAwayScore);
   }
   if (market === "second_half" || market === "second_half_winner") {
     const home = validNumber(stats.secondHalfHomeScore) ? stats.secondHalfHomeScore
@@ -62,12 +63,13 @@ export function resolveSelectionWithStatistics(
     const away = validNumber(stats.secondHalfAwayScore) ? stats.secondHalfAwayScore
       : validNumber(stats.firstHalfAwayScore) && awayScore >= stats.firstHalfAwayScore ? awayScore - stats.firstHalfAwayScore : null;
     if (home === null || away === null) return "manual";
-    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, home + away);\n    return resolveSelection("winner", label, home, away);
+    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, home + away);
+    return resolveSelection("winner", label, home, away);
   }
   if (market.includes("corner")) {
     if (!validNumber(stats.homeCorners) || !validNumber(stats.awayCorners)) return "manual";
-    if (market.includes("home") || market.includes("local")) return sideTotal(label, stats.homeCorners, stats.awayCorners);
-    if (market.includes("away") || market.includes("visitante")) return sideTotal(label, stats.awayCorners, stats.homeCorners);
+    if (market.includes("home") || market.includes("local") || /\b(home|local)\b/i.test(label)) return totalOutcome(label, stats.homeCorners);
+    if (market.includes("away") || market.includes("visitante") || /\b(away|visitante)\b/i.test(label)) return totalOutcome(label, stats.awayCorners);
     return totalOutcome(label, stats.homeCorners + stats.awayCorners);
   }
   if (market.includes("card") || market.includes("tarjeta")) {
@@ -76,8 +78,8 @@ export function resolveSelectionWithStatistics(
     const home = redOnly ? stats.homeRedCards : yellowOnly ? stats.homeYellowCards : stats.homeCards;
     const away = redOnly ? stats.awayRedCards : yellowOnly ? stats.awayYellowCards : stats.awayCards;
     if (!validNumber(home) || !validNumber(away)) return "manual";
-    if (market.includes("home") || market.includes("local")) return totalOutcome(label, home);
-    if (market.includes("away") || market.includes("visitante")) return totalOutcome(label, away);
+    if (market.includes("home") || market.includes("local") || /\b(home|local)\b/i.test(label)) return totalOutcome(label, home);
+    if (market.includes("away") || market.includes("visitante") || /\b(away|visitante)\b/i.test(label)) return totalOutcome(label, away);
     return totalOutcome(label, home + away);
   }
   if (market.startsWith("player_")) return playerOutcome(market, label, stats);
