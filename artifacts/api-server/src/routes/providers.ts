@@ -73,7 +73,7 @@ function externalEventKey(value: string): number {
   return (hash >>> 1) || 1;
 }
 function normalizedName(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 async function sportForCode(code: SportScoreSport) {
   const candidates = SPORT_SCORE_SLUGS[code];
