@@ -7,6 +7,7 @@ import { useGetFeaturedEvents, useGetLiveEvents, useGetEvents, useGetSports, use
 import { Zap, TrendingUp, ChevronRight } from "lucide-react";
 import ErrorState from "@/components/error-state";
 import DailyCombo from "@/components/daily-combo";
+import { useLiveSocket } from "@/lib/use-live-socket";
 
 // Refresco automático de la portada (se pausa con la pestaña en segundo plano).
 const LIVE_REFRESH = { query: { refetchInterval: 30000 } as any };
@@ -31,7 +32,7 @@ interface SportScoreFeed {
   warning?: string;
 }
 
-export default function HomePage() {
+export default function HomePage() {\n  useLiveSocket();
   const { data: featuredEvents, isLoading: loadingFeatured, isError: featuredError, refetch: refetchFeatured } = useGetFeaturedEvents(LIVE_REFRESH);
   const { data: liveData } = useGetLiveEvents(LIVE_REFRESH);
   const { data: upcomingData } = useGetEvents({ status: "upcoming", limit: 10 }, LIVE_REFRESH);
