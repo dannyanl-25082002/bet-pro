@@ -13,7 +13,7 @@ async function seed() {
   console.log("Seeding database...");
 
   // Sports
-  const sports = await db.insert(sportsTable).values([
+  const insertedSports = await db.insert(sportsTable).values([
     { name: "Fútbol", slug: "futbol", icon: "⚽", isActive: true },
     { name: "Baloncesto", slug: "baloncesto", icon: "🏀", isActive: true },
     { name: "Béisbol", slug: "beisbol", icon: "⚾", isActive: true },
@@ -24,13 +24,15 @@ async function seed() {
     { name: "Fórmula 1", slug: "formula1", icon: "🏎️", isActive: true },
   ]).returning().onConflictDoNothing();
 
-  console.log(`Created ${sports.length} sports`);
+  const sports = await db.select().from(sportsTable);
+  console.log(`Created ${insertedSports.length} sports; ${sports.length} available`);
 
-  const [futbol, baloncesto, beisbol] = sports;
-  if (!futbol || !baloncesto || !beisbol) {
-    console.log("Sports already seeded, skipping...");
-    return;
-  }
+  // Las migraciones pueden haber insertado el catálogo antes del seed. Reutiliza
+  // los registros existentes en lugar de abortar toda la preparación de CI.
+  const futbol = sports.find(s => s.slug === "futbol");
+  const baloncesto = sports.find(s => s.slug === "baloncesto");
+  const beisbol = sports.find(s => s.slug === "beisbol");
+  if (!futbol || !baloncesto || !beisbol) throw new Error("Faltan deportes base para completar el seed de pruebas");
 
   // Leagues
   const leagues = await db.insert(leaguesTable).values([

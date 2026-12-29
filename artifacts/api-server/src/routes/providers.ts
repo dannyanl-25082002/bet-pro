@@ -73,13 +73,120 @@ function externalEventKey(value: string): number {
   return (hash >>> 1) || 1;
 }
 function normalizedName(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 async function sportForCode(code: SportScoreSport) {
   const candidates = SPORT_SCORE_SLUGS[code];
   const rows = await db.select().from(sportsTable);
   return rows.find(row => candidates.includes(row.slug.toLowerCase())) ?? null;
 }
+
+
+type LeagueRecommendation = { name: string; country: string; reason: string };
+const LEAGUE_RECOMMENDATIONS: Record<SportScoreSport, LeagueRecommendation[]> = {
+  football: [
+    { name: "Premier League", country: "Inglaterra", reason: "Competición internacional de máxima audiencia" },
+    { name: "LaLiga", country: "España", reason: "Competición europea de gran seguimiento" },
+    { name: "UEFA Champions League", country: "Europa", reason: "Torneo continental de clubes" },
+    { name: "UEFA Europa League", country: "Europa", reason: "Torneo continental de clubes" },
+    { name: "Serie A", country: "Italia", reason: "Primera división nacional" },
+    { name: "Bundesliga", country: "Alemania", reason: "Primera división nacional" },
+    { name: "Ligue 1", country: "Francia", reason: "Primera división nacional" },
+    { name: "Primeira Liga", country: "Portugal", reason: "Primera división nacional" },
+    { name: "Eredivisie", country: "Países Bajos", reason: "Primera división nacional" },
+    { name: "Major League Soccer", country: "Estados Unidos", reason: "Liga con creciente seguimiento internacional" },
+    { name: "Liga MX", country: "México", reason: "Competición destacada de Norteamérica" },
+    { name: "Brasileirão Série A", country: "Brasil", reason: "Primera división sudamericana" },
+    { name: "Copa Libertadores", country: "Sudamérica", reason: "Torneo continental de clubes" },
+    { name: "Copa Sudamericana", country: "Sudamérica", reason: "Torneo continental de clubes" },
+    { name: "Saudi Pro League", country: "Arabia Saudita", reason: "Liga con creciente exposición internacional" },
+    { name: "Liga Profesional", country: "Argentina", reason: "Primera división nacional" },
+    { name: "FA Cup", country: "Inglaterra", reason: "Copa nacional histórica" },
+    { name: "Copa del Rey", country: "España", reason: "Copa nacional histórica" },
+  ],
+  basketball: [
+    { name: "NBA", country: "Estados Unidos", reason: "Principal liga profesional de baloncesto" },
+    { name: "WNBA", country: "Estados Unidos", reason: "Principal liga profesional femenina" },
+    { name: "EuroLeague", country: "Europa", reason: "Principal competición europea de clubes" },
+    { name: "EuroCup", country: "Europa", reason: "Competición europea de clubes" },
+    { name: "NCAA", country: "Estados Unidos", reason: "Baloncesto universitario de gran seguimiento" },
+    { name: "Liga ACB", country: "España", reason: "Primera división española" },
+    { name: "Basketball Champions League", country: "Europa", reason: "Competición continental de clubes" },
+  ],
+  tennis: [
+    { name: "ATP Tour", country: "Internacional", reason: "Circuito profesional masculino" },
+    { name: "WTA Tour", country: "Internacional", reason: "Circuito profesional femenino" },
+    { name: "Australian Open", country: "Australia", reason: "Torneo Grand Slam" },
+    { name: "Roland-Garros", country: "Francia", reason: "Torneo Grand Slam" },
+    { name: "Wimbledon", country: "Reino Unido", reason: "Torneo Grand Slam" },
+    { name: "US Open", country: "Estados Unidos", reason: "Torneo Grand Slam" },
+    { name: "Davis Cup", country: "Internacional", reason: "Competición internacional por equipos" },
+    { name: "Billie Jean King Cup", country: "Internacional", reason: "Competición internacional por equipos" },
+  ],
+};
+
+router.get("/sportscore/admin/competitions", requirePermission("events.manage"), async (req, res) => {
+  const sport = typeof req.query.sport === "string" ? req.query.sport : "";
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 80) : "";
+  if (!SPORT_SCORE_SPORTS.has(sport as SportScoreSport)) {
+    return res.status(400).json({ error: "SPORTSCORE_UNSUPPORTED_SPORT", message: "El catálogo de competiciones está disponible para fútbol, baloncesto y tenis en el proveedor actual." });
+  }
+  try {
+    const code = sport as SportScoreSport;
+    const sportRow = await sportForCode(code);
+    if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED", message: "Registra primero el deporte correspondiente en BetPro." });
+    const [stored, feed] = await Promise.all([
+      db.select().from(leaguesTable).where(eq(leaguesTable.sportId, sportRow.id)).orderBy(leaguesTable.name),
+      getSportScoreMatches(code, 50),
+    ]);
+    const normalize = (value: string) => normalizedName(value).replace(/[^a-z0-9]+/g, " ").trim();
+    const storedByName = new Map(stored.map(row => [normalize(row.name), row]));
+    const recommendationByName = new Map(LEAGUE_RECOMMENDATIONS[code].map(row => [normalize(row.name), row]));
+    const matchCounts = new Map<string, number>();
+    for (const match of feed.matches) {
+      if (match.competition) {
+        const key = normalize(match.competition);
+        matchCounts.set(key, (matchCounts.get(key) ?? 0) + 1);
+      }
+    }
+    const names = new Set<string>([
+      ...LEAGUE_RECOMMENDATIONS[code].map(row => row.name),
+      ...stored.map(row => row.name),
+      ...feed.matches.map(match => match.competition).filter((name): name is string => Boolean(name)),
+    ]);
+    const competitions = [...names].map(name => {
+      const key = normalize(name);
+      const saved = storedByName.get(key);
+      const recommendation = recommendationByName.get(key);
+      const matchCount = matchCounts.get(key) ?? 0;
+      return {
+        name,
+        country: saved?.country ?? recommendation?.country ?? "Por identificar",
+        leagueId: saved?.id ?? null,
+        selected: Boolean(saved?.sportScoreSelected),
+        recommended: Boolean(recommendation),
+        recommendationReason: recommendation?.reason ?? null,
+        sourceAvailable: matchCount > 0,
+        availableMatches: matchCount,
+      };
+    }).filter(item => !search || normalize(item.name).includes(normalize(search)) || normalize(item.country).includes(normalize(search)))
+      .sort((a, b) => Number(b.selected) - Number(a.selected) || Number(b.recommended) - Number(a.recommended) || a.name.localeCompare(b.name));
+    return res.json({
+      provider: "SportScore",
+      sport: code,
+      competitions,
+      matches: feed.matches,
+      selectedCount: stored.filter(row => row.sportScoreSelected).length,
+      sourceWindow: "Partidos disponibles en el feed actual (hoy y mañana)",
+      catalogNote: "Las sugerencias son una selección editorial de competiciones reconocidas; no representan estadísticas de búsquedas ni garantizan que SportScore ofrezca sus partidos.",
+      attribution: { text: "Powered by SportScore", url: "https://sportscore.com/" },
+    });
+  } catch (error) {
+    req.log.warn({ err: error, sport, search }, "SportScore competition catalogue failed");
+    return res.status(502).json({ error: "SPORTSCORE_CATALOG_UNAVAILABLE", message: "No se pudo consultar el catálogo de competiciones." });
+  }
+});
+
 
 // El panel descubre competiciones, pero solo las ligas activadas en BetPro pueden importar partidos.
 router.get("/sportscore/admin/matches", requirePermission("events.manage"), async (req, res) => {
@@ -159,8 +266,9 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
 router.post("/sportscore/admin/leagues", requirePermission("events.manage"), async (req, res) => {
   const sport = req.body?.sport;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const country = typeof req.body?.country === "string" ? req.body.country.trim() : "Internacional";
   const selected = req.body?.selected;
-  if (!SPORT_SCORE_SPORTS.has(sport) || !name || name.length > 120 || typeof selected !== "boolean") return res.status(400).json({ error: "Datos de liga no válidos." });
+  if (!SPORT_SCORE_SPORTS.has(sport) || !name || name.length > 120 || !country || country.length > 60 || typeof selected !== "boolean") return res.status(400).json({ error: "Datos de liga no válidos." });
   try {
     const sportRow = await sportForCode(sport as SportScoreSport);
     if (!sportRow) return res.status(409).json({ error: "BETPRO_SPORT_NOT_CONFIGURED" });
@@ -172,7 +280,7 @@ router.post("/sportscore/admin/leagues", requirePermission("events.manage"), asy
       return res.json(updated);
     }
     if (!selected) return res.status(404).json({ error: "La liga todavía no está registrada en BetPro." });
-    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country: "Internacional", isActive: true, sportScoreSelected: true }).returning();
+    const [created] = await db.insert(leaguesTable).values({ name, sportId: sportRow.id, country, isActive: true, sportScoreSelected: true }).returning();
     await writeAudit(db, { action: "select_sportscore_league", entityType: "league", entityId: created.id, performedBy: req.userId!, details: name + " (" + sport + ")" });
     return res.status(201).json(created);
   } catch (error) {

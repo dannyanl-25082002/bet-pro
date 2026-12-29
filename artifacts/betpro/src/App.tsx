@@ -22,6 +22,7 @@ import SportPage from "@/pages/sport";
 import EventPage from "@/pages/event";
 import LivePage from "@/pages/live";
 import BetsPage from "@/pages/bets";
+import SharedBetPage from "@/pages/shared-bet";
 import WalletPage from "@/pages/wallet";
 import DepositPage from "@/pages/deposit";
 import WithdrawPage from "@/pages/withdraw";
@@ -83,6 +84,7 @@ function Router() {
       <Route path="/event/:id" component={EventPage} />
       <Route path="/live" component={LivePage} />
       <Route path="/bets">{() => <PrivateRoute component={BetsPage} />}</Route>
+      <Route path="/shared-bets/:code" component={SharedBetPage} />
       <Route path="/wallet">{() => <PrivateRoute component={WalletPage} />}</Route>
       <Route path="/deposit">{() => <PrivateRoute component={DepositPage} />}</Route>
       <Route path="/withdraw">{() => <PrivateRoute component={WithdrawPage} />}</Route>

@@ -1,9 +1,10 @@
 import { useParams } from "wouter";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Layout from "@/components/layout";
 import EventCard from "@/components/event-card";
 import SportScoreAttribution from "@/components/sportscore-attribution";
-import { customFetch, useGetSports, useGetEvents, useGetLeagues, useGetMarkets } from "@workspace/api-client-react";
+import { customFetch, useGetSports, useGetEvents, useGetMarkets } from "@workspace/api-client-react";
 import ErrorState from "@/components/error-state";
 
 const LIVE_REFRESH = { query: { refetchInterval: 30000 } as any };
@@ -36,9 +37,15 @@ export default function SportPage() {
   const sportsList = Array.isArray(sports) ? sports : [];
   const sport = sportsList.find((s: any) => s.slug === slug);
   const sportScoreCode = SPORT_SCORE_CODE[slug];
+  const [leagueSearch, setLeagueSearch] = useState("");
+  const [leaguePage, setLeaguePage] = useState(1);
 
   const { data: eventsData, isLoading, isError, refetch } = useGetEvents({ sportId: sport?.id, limit: 30 }, LIVE_REFRESH);
-  const { data: leaguesData } = useGetLeagues({ sportId: sport?.id });
+  const leaguesQuery = useQuery({
+    queryKey: ["sport-leagues", sport?.id, leagueSearch, leaguePage],
+    queryFn: () => customFetch<{ data: Array<{ id: number; name: string; country: string; eventCount: number }>; total: number; page: number; limit: number; pages: number }>(`/api/leagues?sportId=${sport?.id}&search=${encodeURIComponent(leagueSearch)}&page=${leaguePage}&limit=8`),
+    enabled: Boolean(sport?.id), staleTime: 30000,
+  });
   const { data: markets } = useGetMarkets({}, LIVE_REFRESH);
   const sportScore = useQuery({
     queryKey: ["sportscore-matches", sportScoreCode],
@@ -50,7 +57,7 @@ export default function SportPage() {
   });
 
   const events = (eventsData as any)?.data ?? [];
-  const leagues = Array.isArray(leaguesData) ? leaguesData : [];
+  const leagues = leaguesQuery.data?.data ?? [];
   const allMarkets = Array.isArray(markets) ? markets : [];
   const externalMatches = sportScore.data?.data ?? [];
 
@@ -70,15 +77,24 @@ export default function SportPage() {
           </div>
         </div>
 
-        {leagues.length > 0 && (
-          <div className="flex gap-2 flex-wrap">
-            {leagues.map((league: any) => (
-              <span key={league.id} className="px-3 py-1 bg-card border border-border rounded-full text-xs font-medium text-muted-foreground">
-                {league.name}
-              </span>
-            ))}
+        <section className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">Ligas y competiciones ({leaguesQuery.data?.total ?? 0})</h2>
+            <input value={leagueSearch} onChange={e => { setLeagueSearch(e.target.value); setLeaguePage(1); }} placeholder="Buscar liga o competición..." aria-label="Buscar liga" className="h-9 w-full sm:w-64 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary" />
           </div>
-        )}
+          {leaguesQuery.isLoading && <p className="text-xs text-muted-foreground">Cargando competiciones...</p>}
+          {leagues.length > 0 ? <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {leagues.map((league: any) => <div key={league.id} className="rounded-lg border border-border bg-card px-3 py-2">
+              <p className="text-sm font-semibold">{league.name}</p>
+              <p className="text-[11px] text-muted-foreground">{league.country} · {league.eventCount} eventos próximos/en vivo</p>
+            </div>)}
+          </div> : !leaguesQuery.isLoading ? <p className="text-xs text-muted-foreground">No hay competiciones que coincidan.</p> : null}
+          {(leaguesQuery.data?.pages ?? 0) > 1 && <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">Página {leaguePage} de {leaguesQuery.data?.pages}</span>
+            <div className="flex gap-2"><button disabled={leaguePage <= 1} onClick={() => setLeaguePage(p => Math.max(1,p-1))} className="rounded border border-border px-3 py-1 disabled:opacity-40">Anterior</button>
+            <button disabled={leaguePage >= (leaguesQuery.data?.pages ?? 1)} onClick={() => setLeaguePage(p => p+1)} className="rounded border border-border px-3 py-1 disabled:opacity-40">Siguiente</button></div>
+          </div>}
+        </section>
 
         {isLoading && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

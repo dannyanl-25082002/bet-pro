@@ -305,6 +305,132 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
   );
 }
 
+
+// ───────────────────────── Competiciones del proveedor ─────────────────────────
+function ProviderCompetitionsPanel() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [sport, setSport] = useState("football");
+  const [search, setSearch] = useState("");
+  const [showOnlyRecommended, setShowOnlyRecommended] = useState(false);
+  const query = useQuery({
+    queryKey: ["sportscore-competitions", sport, search],
+    queryFn: () => api.get<any>(`/api/providers/sportscore/admin/competitions?sport=${sport}&search=${encodeURIComponent(search)}`),
+    staleTime: 30000,
+    retry: false,
+  });
+  const saveLeague = useMutation({
+    mutationFn: (item: { name: string; country: string; selected: boolean }) =>
+      api.send("POST", "/api/providers/sportscore/admin/leagues", { sport, name: item.name, country: item.country, selected: item.selected }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["sportscore-competitions", sport] });
+      queryClient.invalidateQueries({ queryKey: ["admin-leagues"] });
+      toast({ title: "Competición actualizada" });
+    },
+    onError: (err) => toast({ title: "No se pudo actualizar", description: errorText(err, "Revisa la conexión con el proveedor"), variant: "destructive" }),
+  });
+  const importMatch = useMutation({
+    mutationFn: (item: { externalId: string; leagueId: number }) =>
+      api.send<any>("POST", "/api/providers/sportscore/admin/import", { sport, externalId: item.externalId, leagueId: item.leagueId }),
+    onSuccess: (result) => {
+      toast({ title: result?.alreadyImported ? "Partido ya importado" : "Partido importado", description: result?.message ?? "El partido quedó como borrador privado." });
+      queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+    },
+    onError: (err) => toast({ title: "No se pudo importar", description: errorText(err, "Actualiza la lista y comprueba que la competición esté activa"), variant: "destructive" }),
+  });
+  const sync = useMutation({
+    mutationFn: () => api.send<any>("POST", "/api/providers/sportscore/admin/sync", { sport }),
+    onSuccess: (result) => {
+      toast({ title: "Sincronización completada", description: `${result.updated} eventos actualizados; ${result.awaitingManualSettlement} requieren revisión manual.` });
+      query.refetch();
+      queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+    },
+    onError: (err) => toast({ title: "No se pudo sincronizar", description: errorText(err, "Selecciona al menos una competición"), variant: "destructive" }),
+  });
+  const competitions: any[] = query.data?.competitions ?? [];
+  const visible = showOnlyRecommended ? competitions.filter(item => item.recommended) : competitions;
+  const selectedNames = new Set(competitions.filter(item => item.selected).map(item => item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "")));
+  const matches: any[] = (query.data?.matches ?? []).filter((match: any) => match.competition && selectedNames.has(match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "")));
+  const selected = competitions.filter(item => item.selected);
+  const leagueIdByName = new Map(selected.map(item => [item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, ""), item.leagueId]));
+
+  return (
+    <section className="rounded-xl border border-border bg-card p-4 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-bold text-lg">Competiciones y ligas</h2>
+          <p className="text-xs text-muted-foreground">Elige qué competiciones puede sincronizar e importar BetPro. Las nuevas selecciones no publican partidos automáticamente.</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={sync.isPending || selected.length === 0} onClick={() => sync.mutate()}>
+          {sync.isPending ? "Actualizando..." : "Actualizar partidos seleccionados"}
+        </Button>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-[180px_1fr_auto]">
+        <select className={selectClass} value={sport} onChange={e => setSport(e.target.value)}>
+          <option value="football">Fútbol</option>
+          <option value="basketball">Baloncesto</option>
+          <option value="tennis">Tenis</option>
+        </select>
+        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por competición o país..." aria-label="Buscar competición" />
+        <Button size="sm" variant={showOnlyRecommended ? "default" : "outline"} onClick={() => setShowOnlyRecommended(value => !value)}>
+          {showOnlyRecommended ? "Ver todas" : "Sugeridas"}
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+        <span>{query.data?.selectedCount ?? selected.length} competiciones activas</span>
+        <span>{matches.length} partidos disponibles para importar</span>
+        <span>Feed: hoy y mañana</span>
+      </div>
+      {query.isLoading && <p className="text-sm text-muted-foreground">Consultando competiciones...</p>}
+      {query.isError && <p className="text-sm text-destructive">No se pudo consultar el catálogo. Comprueba que el proveedor esté disponible.</p>}
+      {!query.isLoading && !query.isError && visible.length === 0 && <p className="text-sm text-muted-foreground">No hay resultados para esta búsqueda.</p>}
+      <div className="grid gap-2 md:grid-cols-2">
+        {visible.map((item: any) => (
+          <article key={item.name} className="rounded-lg border border-border p-3 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-sm">{item.name}</p>
+                <p className="text-xs text-muted-foreground">{item.country}</p>
+              </div>
+              <div className="flex flex-wrap justify-end gap-1">
+                {item.recommended && <span className="rounded-full bg-primary/10 text-primary px-2 py-0.5 text-[10px]">Recomendada</span>}
+                {item.sourceAvailable && <span className="rounded-full bg-green-500/10 text-green-600 px-2 py-0.5 text-[10px]">Feed disponible</span>}
+                {item.selected && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px]">Activa</span>}
+              </div>
+            </div>
+            {item.recommendationReason && <p className="text-[11px] text-muted-foreground">{item.recommendationReason}</p>}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">{item.availableMatches} partidos próximos/en vivo detectados</span>
+              <Button size="sm" variant={item.selected ? "outline" : "default"} disabled={saveLeague.isPending} onClick={() => saveLeague.mutate({ name: item.name, country: item.country, selected: !item.selected })}>
+                {item.selected ? "Desactivar" : "Activar"}
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {matches.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="font-semibold text-sm">Partidos de tus competiciones activas</h3>
+          {matches.map((match: any) => {
+            const key = match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+            const leagueId = leagueIdByName.get(key);
+            return <div key={match.externalId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{match.home} vs {match.away}</p>
+                <p className="text-xs text-muted-foreground">{match.competition} · {match.startsAt ? new Date(match.startsAt).toLocaleString("es-CU") : "Fecha no disponible"} · {match.status === "live" ? "En vivo" : "Próximo"}</p>
+              </div>
+              <Button size="sm" disabled={!leagueId || importMatch.isPending} onClick={() => importMatch.mutate({ externalId: match.externalId, leagueId: Number(leagueId) })}>Importar borrador</Button>
+            </div>;
+          })}
+        </div>
+      )}
+      <p className="text-[11px] text-muted-foreground">{query.data?.catalogNote ?? "Las sugerencias son orientativas, no estadísticas verificadas de búsquedas. Que una liga esté sugerida no garantiza que el proveedor tenga su calendario."}</p>
+      <p className="text-[11px] text-muted-foreground">Las competiciones sin partidos en el feed pueden quedar seleccionadas, pero no generarán eventos hasta que el proveedor publique sus encuentros. Las nuevas importaciones permanecen privadas hasta configurar mercados, cuotas y publicación.</p>
+    </section>
+  );
+}
+
+
 // ───────────────────────── Página ─────────────────────────
 export default function AdminEvents() {
   const [page, setPage] = useState(1);
@@ -347,6 +473,8 @@ export default function AdminEvents() {
         </div>
 
         {showCreate && <CreateEventForm onCreated={(id) => { setShowCreate(false); setExpanded(id); }} />}
+
+        <ProviderCompetitionsPanel />
 
         {isLoading ? (
           <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="bg-card border border-border rounded-lg h-16 animate-pulse" />)}</div>

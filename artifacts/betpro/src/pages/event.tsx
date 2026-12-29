@@ -21,6 +21,12 @@ export default function EventPage() {
   const [marketFilter, setMarketFilter] = useState("Todos");
   const [marketGroupFilter, setMarketGroupFilter] = useState("all");
   const [marketSearch, setMarketSearch] = useState("");
+  const [clockNow, setClockNow] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!event) return;
@@ -55,6 +61,9 @@ export default function EventPage() {
       (market.odds ?? []).some((odd:any)=>String(odd.label).toLowerCase().includes(marketSearch.toLowerCase())))
   );
   const formatTime = (value:string) => new Date(value).toLocaleString("es-CU",{weekday:"long",year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  const startsAtMs = new Date(data.startTime).getTime();
+  const countdownMs = startsAtMs - clockNow;
+  const countdown = countdownMs > 0 ? [Math.floor(countdownMs / 86400000), Math.floor((countdownMs % 86400000) / 3600000), Math.floor((countdownMs % 3600000) / 60000), Math.floor((countdownMs % 60000) / 1000)] : null;
   const selected = (id:number) => selections.some(s=>s.oddsId===id);
   const choose = (odd:any,market:any) => {
     const accepted = addSelection({oddsId:odd.id,eventId:data.id,marketId:market.id,oddsValue:odd.value,oddsLabel:odd.label,marketName:market.name,eventName} as any);
@@ -77,7 +86,7 @@ export default function EventPage() {
             </div>
             <div className="text-center min-w-0"><div className="w-14 h-14 sm:w-20 sm:h-20 mx-auto mb-3 rounded-full bg-muted flex items-center justify-center text-2xl sm:text-3xl font-black text-primary">{away[0]}</div><p className="font-bold text-sm sm:text-lg break-words">{away}</p><p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">Visitante</p></div>
           </div>
-          <div className="mt-6 pt-4 border-t border-border flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1.5"><CalendarClock className="w-3.5 h-3.5"/>{formatTime(data.startTime)}</span><span className="inline-flex items-center gap-1.5"><Zap className="w-3.5 h-3.5"/>{markets.length} mercados</span><span className="inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5"/>Cuotas administradas por BetPro</span></div>
+          <div className="mt-6 pt-4 border-t border-border flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-muted-foreground"><span className="inline-flex items-center gap-1.5"><CalendarClock className="w-3.5 h-3.5"/>{formatTime(data.startTime)}</span>{!live && countdown && <span className="inline-flex items-center gap-1.5 font-semibold text-primary" aria-live="off">Comienza en {countdown[0]}d {String(countdown[1]).padStart(2,"0")}:{String(countdown[2]).padStart(2,"0")}:{String(countdown[3]).padStart(2,"0")}</span>}<span className="inline-flex items-center gap-1.5"><Zap className="w-3.5 h-3.5"/>{markets.length} mercados</span><span className="inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5"/>Cuotas administradas por BetPro</span>{(data.round || data.phase || data.venue) && <span className="inline-flex items-center gap-1.5">{[data.round, data.phase, data.venue].filter(Boolean).join(" · ")}</span>}</div>
         </div>
       </section>
       <section className="space-y-4">

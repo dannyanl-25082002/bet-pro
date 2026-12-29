@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomBytes } from "node:crypto";
 import { db, betsTable, betSelectionsTable, betFundingAllocationsTable, userPaymentBalancesTable, usersTable, oddsTable, marketsTable, eventsTable, teamsTable, transactionsTable, settingsTable } from "@workspace/db";
 import { eq, and, desc, sql, inArray, gte } from "drizzle-orm";
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
@@ -405,6 +406,47 @@ router.get("/:id", requireAuth, async (req, res) => {
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+
+router.post("/:id/share", requireAuth, async (req, res) => {
+  try {
+    const betId = Number(req.params.id);
+    const [bet] = await db.select().from(betsTable)
+      .where(and(eq(betsTable.id, betId), eq(betsTable.userId, req.userId!))).limit(1);
+    if (!bet) return res.status(404).json({ error: "Apuesta no encontrada" });
+    const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
+    if (!selections.length) return res.status(409).json({ error: "El ticket no contiene selecciones para compartir" });
+    const code = randomBytes(8).toString("hex").toUpperCase();
+    const inserted = await db.execute(sql`INSERT INTO shared_bet_tickets (share_code, bet_id, owner_user_id, expires_at)
+      VALUES (${code}, ${betId}, ${req.userId}, NOW() + INTERVAL '30 days')
+      RETURNING share_code, expires_at`);
+    const row = inserted.rows[0] as { share_code: string; expires_at: Date };
+    return res.status(201).json({ code: row.share_code, expiresAt: row.expires_at, path: `/shared-bets/${row.share_code}` });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo crear el enlace para compartir" });
+  }
+});
+
+router.get("/shared/:code", async (req, res) => {
+  try {
+    const code = String(req.params.code ?? "").trim().toUpperCase();
+    if (!/^[A-F0-9]{16}$/.test(code)) return res.status(404).json({ error: "Código no válido o expirado" });
+    const shared = await db.execute(sql`SELECT b.type, b.total_odds, b.status, b.created_at, s.expires_at
+      FROM shared_bet_tickets s JOIN bets b ON b.id = s.bet_id
+      WHERE s.share_code = ${code} AND s.revoked_at IS NULL AND s.expires_at > NOW() LIMIT 1`);
+    if (!shared.rows.length) return res.status(404).json({ error: "Código no válido o expirado" });
+    const selections = await db.execute(sql`SELECT bs.event_name, bs.market_name, bs.odds_label, bs.odds_value, bs.status
+      FROM shared_bet_tickets s JOIN bet_selections bs ON bs.bet_id = s.bet_id
+      WHERE s.share_code = ${code} AND s.revoked_at IS NULL AND s.expires_at > NOW() ORDER BY bs.id`);
+    const bet = shared.rows[0] as { type: string; total_odds: string; status: string; created_at: Date; expires_at: Date };
+    return res.json({ type: bet.type, totalOdds: Number(bet.total_odds), status: bet.status,
+      createdAt: bet.created_at, expiresAt: bet.expires_at, selections: selections.rows });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "No se pudo recuperar el ticket compartido" });
   }
 });
 
