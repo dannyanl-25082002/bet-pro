@@ -30,20 +30,18 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
   const [combinationMode, setCombinationMode] = useState<"standard" | "same_event">("standard");
 
   const addSelection = (selection: BetSlipItem) => {
-    let accepted = true;
+    if (combinationMode === "same_event" && selections.length > 0 && selections.some((item) => item.eventId !== selection.eventId)) {
+      return false;
+    }
     setSelections((prev) => {
       if (combinationMode === "same_event") {
-        if (prev.length > 0 && prev.some((item) => item.eventId !== selection.eventId)) {
-          accepted = false;
-          return prev;
-        }
         return prev.some((item) => item.oddsId === selection.oddsId) ? prev : [...prev, selection];
       }
       const filtered = prev.filter((item) => item.eventId !== selection.eventId);
       return [...filtered, selection];
     });
     setIsOpen(true);
-    return accepted;
+    return true;
   };
 
   const removeSelection = (oddsId: number) => {
