@@ -5,7 +5,11 @@
 export type TemplateId =
   | "winner" | "double_chance" | "over_under" | "both_score" | "handicap"
   | "team_total_home" | "team_total_away" | "total_odd_even"
-  | "clean_sheet_home" | "clean_sheet_away" | "exact_score" | "custom";
+  | "clean_sheet_home" | "clean_sheet_away" | "exact_score" | "custom"
+  | "first_goal" | "last_goal" | "cards" | "corners" | "first_half" | "second_half"
+  | "result_btts" | "double_chance_btts" | "winner_total" | "draw_total" | "btts_total"
+  | "half_time_result" | "half_result" | "half_totals" | "goals_both_halves"
+  | "first_half_corners" | "second_half_corners" | "player_stats" | "player_goals" | "player_cards" | "player_shots";
 
 export interface MarketTemplate {
   id: TemplateId;
@@ -25,6 +29,27 @@ export const TEMPLATES: MarketTemplate[] = [
   { id: "clean_sheet_home", label: "Local mantiene portería a cero" },
   { id: "clean_sheet_away", label: "Visitante mantiene portería a cero" },
   { id: "exact_score", label: "Marcador exacto" },
+  { id: "first_goal", label: "Tiempo del primer gol" },
+  { id: "last_goal", label: "Tiempo del último gol" },
+  { id: "cards", label: "Tarjetas (resolución manual)" },
+  { id: "corners", label: "Saques de esquina (resolución manual)" },
+  { id: "first_half", label: "Primera mitad (resolución manual)" },
+  { id: "second_half", label: "Segunda mitad (resolución manual)" },
+  { id: "result_btts", label: "1X2 + ambos equipos anotarán (manual)" },
+  { id: "double_chance_btts", label: "Doble oportunidad + ambos anotarán (manual)" },
+  { id: "winner_total", label: "Resultado + total (manual)" },
+  { id: "draw_total", label: "Empate + total (manual)" },
+  { id: "btts_total", label: "Ambos anotan + total (manual)" },
+  { id: "half_time_result", label: "Resultado al descanso (manual)" },
+  { id: "half_result", label: "Resultado primera/segunda mitad (manual)" },
+  { id: "half_totals", label: "Totales por mitad (manual)" },
+  { id: "goals_both_halves", label: "Goles en ambas mitades (manual)" },
+  { id: "first_half_corners", label: "Córners primera mitad (manual)" },
+  { id: "second_half_corners", label: "Córners segunda mitad (manual)" },
+  { id: "player_stats", label: "Estadísticas de jugadores (manual)" },
+  { id: "player_goals", label: "Goles de jugadores (manual)" },
+  { id: "player_cards", label: "Tarjetas de jugadores (manual)" },
+  { id: "player_shots", label: "Tiros de jugadores (manual)" },
   { id: "custom", label: "Personalizado (resolución manual)" },
 ];
 
@@ -79,6 +104,16 @@ export function buildMarket(id: TemplateId, options: { line?: number; customName
     }
     case "exact_score":
       return { type: "exact_score", name: "Marcador exacto", labels: ["1-0", "2-0", "2-1", "3-0", "3-1", "3-2", "0-0", "0-1", "0-2", "1-1", "1-2", "2-2"], manual: false };
+    case "first_goal":
+      return { type: id, name: "Tiempo del primer gol", labels: ["Antes del minuto 15", "Minutos 15-30", "Minutos 31-45", "Minutos 46-60", "Minutos 61-75", "Minutos 76-90", "Sin goles"], manual: true };
+    case "last_goal":
+      return { type: id, name: "Tiempo del último gol", labels: ["Antes del minuto 15", "Minutos 15-30", "Minutos 31-45", "Minutos 46-60", "Minutos 61-75", "Minutos 76-90", "Sin goles"], manual: true };
+    case "cards": case "corners": case "first_half": case "second_half":
+    case "result_btts": case "double_chance_btts": case "winner_total": case "draw_total": case "btts_total":
+    case "half_time_result": case "half_result": case "half_totals": case "goals_both_halves":
+    case "first_half_corners": case "second_half_corners":
+    case "player_stats": case "player_goals": case "player_cards": case "player_shots":
+      return { type: id, name: TEMPLATES.find(template => template.id === id)?.label ?? id, labels: ["Sí", "No"], manual: true };
     case "custom": {
       const name = options.customName?.trim();
       const labels = (options.customLabels ?? []).map(label => label.trim()).filter(Boolean);
