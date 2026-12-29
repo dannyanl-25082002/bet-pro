@@ -18,7 +18,10 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
 
 export default function BetsPage() {
   const [filter, setFilter] = useState("");
-  const { data: betsData, isLoading, isError, refetch } = useGetBets({ status: (filter || undefined) as any });
+  const { data: betsData, isLoading, isError, refetch } = useGetBets(
+    { status: (filter || undefined) as any, limit: 100 },
+    { query: { refetchInterval: 15000, refetchOnWindowFocus: true } } as any,
+  );
   const { data: stats, refetch: refetchStats } = useGetBetStats();
 
   const bets = (betsData as any)?.data ?? [];
@@ -72,7 +75,7 @@ export default function BetsPage() {
             const status = STATUS_CONFIG[bet.status] ?? STATUS_CONFIG.pending;
             const StatusIcon = status.icon;
             return (
-              <div key={bet.id} className="bg-card border border-border rounded-lg p-4">
+              <article key={bet.id} className="bg-card border border-border rounded-lg p-4 space-y-3">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2">
                     <StatusIcon className={cn("w-4 h-4", status.color)} />
@@ -104,8 +107,28 @@ export default function BetsPage() {
                     )}
                   </div>
                 </div>
+                <div className="border-t border-border pt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                      Ticket {bet.type === "combined" ? "combinado" : "simple"} · {bet.selections?.length ?? 0} selección(es)
+                    </p>
+                    <span className="text-xs text-muted-foreground">Comprobante #{bet.id}</span>
+                  </div>
+                  {(bet.selections ?? []).map((selection: any, index: number) => (
+                    <div key={selection.id ?? `${bet.id}-${index}`} className="rounded-md bg-secondary/50 p-3">
+                      <p className="text-sm font-semibold break-words">{selection.eventName || "Evento"}</p>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-muted-foreground">{selection.marketName || "Mercado"} · {selection.oddsLabel || "Selección"}</span>
+                        <span className="font-bold text-primary">{Number(selection.oddsValue).toFixed(2)}x</span>
+                      </div>
+                    </div>
+                  ))}
+                  {(!bet.selections || bet.selections.length === 0) && (
+                    <p className="text-xs text-muted-foreground">No hay detalles de selecciones disponibles para este registro.</p>
+                  )}
+                </div>
                 {bet.status === "pending" && <CashoutAction betId={bet.id} onDone={() => { void refetch(); void refetchStats(); }} />}
-              </div>
+              </article>
             );
           })}
         </div>
