@@ -36,7 +36,7 @@ router.get("/", async (req, res) => {
       sportId: leaguesTable.sportId, country: leaguesTable.country, logoUrl: leaguesTable.logoUrl,
       isActive: leaguesTable.isActive, sportScoreSelected: leaguesTable.sportScoreSelected,
       createdAt: leaguesTable.createdAt,
-      eventCount: sql<number>`(SELECT count(*)::int FROM events e WHERE e.league_id = ${leaguesTable.id} AND e.status IN ('upcoming','live'))`,
+      eventCount: sql<number>`(SELECT count(*)::int FROM events e WHERE e.league_id = ${leaguesTable.id} AND e.status IN ('upcoming','live') AND EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = e.id AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01))`,
     }).from(leaguesTable).$dynamic();
     if (where) query = query.where(where);
     query = query.orderBy(leaguesTable.name);
