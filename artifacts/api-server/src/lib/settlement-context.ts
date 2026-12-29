@@ -60,7 +60,7 @@ export function resolveSelectionWithStatistics(
 
   if (market === "first_half" || market === "first_half_winner" || market === "half_time_result") {
     if (!validNumber(stats.firstHalfHomeScore) || !validNumber(stats.firstHalfAwayScore)) return "manual";
-    return resolveSelection("winner", label, stats.firstHalfHomeScore, stats.firstHalfAwayScore);
+    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, stats.firstHalfHomeScore + stats.firstHalfAwayScore);\n    return resolveSelection("winner", label, stats.firstHalfHomeScore, stats.firstHalfAwayScore);
   }
   if (market === "second_half" || market === "second_half_winner") {
     const home = validNumber(stats.secondHalfHomeScore) ? stats.secondHalfHomeScore
@@ -68,7 +68,7 @@ export function resolveSelectionWithStatistics(
     const away = validNumber(stats.secondHalfAwayScore) ? stats.secondHalfAwayScore
       : validNumber(stats.firstHalfAwayScore) && awayScore >= stats.firstHalfAwayScore ? awayScore - stats.firstHalfAwayScore : null;
     if (home === null || away === null) return "manual";
-    return resolveSelection("winner", label, home, away);
+    if (/over|under|mas de|menos de/i.test(label)) return totalOutcome(label, home + away);\n    return resolveSelection("winner", label, home, away);
   }
   if (market.includes("corner")) {
     if (!validNumber(stats.homeCorners) || !validNumber(stats.awayCorners)) return "manual";
