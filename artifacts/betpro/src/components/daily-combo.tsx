@@ -58,7 +58,7 @@ export default function DailyCombo() {
         {combo.description && <p className="mt-1 text-sm text-muted-foreground">{combo.description}</p>}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        {combo.selections.map((item, index) => (
+        {combo.selections.map(item => (
           <article key={item.oddsId} className="rounded-lg border border-border bg-card p-3">
             <p className="text-sm font-semibold">{item.eventName}</p>
             <p className="mt-1 text-xs text-muted-foreground">{item.marketName} · {item.oddsLabel}</p>
