@@ -1,4 +1,4 @@
--- Betting module completion: event metadata, shareable ticket codes and a 16-sport catalogue.
+-- Betting module completion: event metadata and shareable ticket codes. Existing sports catalogue is preserved.
 ALTER TABLE events
   ADD COLUMN IF NOT EXISTS round text,
   ADD COLUMN IF NOT EXISTS phase text,
@@ -17,21 +17,3 @@ CREATE TABLE IF NOT EXISTS shared_bet_tickets (
 CREATE INDEX IF NOT EXISTS shared_bet_tickets_bet_idx ON shared_bet_tickets(bet_id);
 CREATE INDEX IF NOT EXISTS shared_bet_tickets_expiry_idx ON shared_bet_tickets(expires_at);
 
-INSERT INTO sports (name, slug, icon, is_active)
-VALUES
-  ('Fútbol', 'futbol', '⚽', true),
-  ('Baloncesto', 'baloncesto', '🏀', true),
-  ('Tenis', 'tenis', '🎾', true),
-  ('Béisbol', 'beisbol', '⚾', true),
-  ('Voleibol', 'voleibol', '🏐', true),
-  ('Boxeo', 'boxeo', '🥊', true),
-  ('MMA', 'mma', '🥋', true),
-  ('Hockey', 'hockey', '🏒', true),
-  ('Rugby', 'rugby', '🏉', true),
-  ('Balonmano', 'balonmano', '🤾', true),
-  ('Críquet', 'criquet', '🏏', true),
-  ('Tenis de mesa', 'tenis-mesa', '🏓', true),
-  ('Bádminton', 'badminton', '🏸', true),
-  ('Fútbol americano', 'futbol-americano', '🏈', true),
-  ('Golf', 'golf', '⛳', true)
-ON CONFLICT (slug) DO NOTHING;
