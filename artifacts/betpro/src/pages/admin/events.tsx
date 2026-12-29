@@ -349,10 +349,10 @@ function ProviderCompetitionsPanel() {
   });
   const competitions: any[] = query.data?.competitions ?? [];
   const visible = showOnlyRecommended ? competitions.filter(item => item.recommended) : competitions;
-  const selectedNames = new Set(competitions.filter(item => item.selected).map(item => item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()));
-  const matches: any[] = (query.data?.matches ?? []).filter((match: any) => match.competition && selectedNames.has(match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()));
+  const selectedNames = new Set(competitions.filter(item => item.selected).map(item => item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "")));
+  const matches: any[] = (query.data?.matches ?? []).filter((match: any) => match.competition && selectedNames.has(match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "")));
   const selected = competitions.filter(item => item.selected);
-  const leagueIdByName = new Map(selected.map(item => [item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(), item.leagueId]));
+  const leagueIdByName = new Map(selected.map(item => [item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, ""), item.leagueId]));
 
   return (
     <section className="rounded-xl border border-border bg-card p-4 space-y-4">
@@ -412,7 +412,7 @@ function ProviderCompetitionsPanel() {
         <div className="space-y-2">
           <h3 className="font-semibold text-sm">Partidos de tus competiciones activas</h3>
           {matches.map((match: any) => {
-            const key = match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+            const key = match.competition.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
             const leagueId = leagueIdByName.get(key);
             return <div key={match.externalId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
               <div className="min-w-0">
