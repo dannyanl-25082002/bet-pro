@@ -10,7 +10,7 @@ interface BetSlipItem extends BetSelection {
 
 interface BetSlipContextType {
   selections: BetSlipItem[];
-  addSelection: (selection: BetSlipItem) => void;
+  addSelection: (selection: BetSlipItem) => boolean;
   removeSelection: (oddsId: number) => void;
   /** Actualiza las cuotas del cupón con las vigentes que devolvió el servidor. */
   updateOdds: (changes: Array<{ oddsId: number; current: number }>) => void;
