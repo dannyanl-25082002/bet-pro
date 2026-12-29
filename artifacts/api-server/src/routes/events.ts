@@ -12,6 +12,7 @@ import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import { recordBetSettlementAudit } from "../lib/bet-settlement-audit";
 import { refreshSelectedLiveEvents } from "../lib/sportscore-live-sync";
+import { isMarketAllowedForSport } from "../lib/market-compatibility";
 import type { Response } from "express";
 
 const router = Router();
@@ -245,14 +246,18 @@ router.get("/:id", async (req, res) => {
     const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, parseInt(req.params.id as string))).limit(1);
     if (!event) return res.status(404).json({ error: "Evento no encontrado" });
     if (event.status !== "upcoming" && event.status !== "live") return res.status(404).json({ error: "Evento no disponible" });
-    const hasPublishedOdds = await db.execute(sql`SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = ${event.id} AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01 LIMIT 1`);
-    if (hasPublishedOdds.rows.length === 0) return res.status(404).json({ error: "Evento no disponible" });
     const enriched = await enrichEvent(event);
-    const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, event.id));
+    const sportName = `${enriched.sport?.slug ?? ""} ${enriched.sport?.name ?? ""}`;
+    const allMarkets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, event.id));
+    // Legacy cross-sport markets stay stored for audit/history but are never exposed in the public event.
+    const markets = allMarkets.filter(market => isMarketAllowedForSport(market.type, sportName));
     const oddsRows = markets.length > 0
       ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id)))
       : [];
     const marketsWithOdds = markets.map(m => ({ ...m, odds: oddsRows.filter(o => o.marketId === m.id).map(o => ({ ...o, value: parseFloat(o.value) })) }));
+    const hasPublishedOdds = marketsWithOdds.some(market =>
+      market.isActive && !market.isLocked && market.odds.some(odd => odd.isActive && Number(odd.value) >= 1.01));
+    if (!hasPublishedOdds) return res.status(404).json({ error: "Evento no disponible" });
     return res.json({ ...enriched, markets: marketsWithOdds });
   } catch (err) {
     req.log.error(err);

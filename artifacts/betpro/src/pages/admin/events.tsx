@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { TEMPLATES, buildMarket, type TemplateId } from "@/lib/market-templates";
+import { buildSportMarket, getSportMarketTemplates } from "@/lib/market-templates";
 import AdminLayout from "./layout";
 import DailyComboManager from "@/components/admin/daily-combo-manager";
 
@@ -145,17 +145,20 @@ function OddRow({ odd, onChanged }: { odd: any; onChanged: () => void }) {
   );
 }
 
-function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => void }) {
+function AddMarketForm({ eventId, sportName, onAdded }: { eventId: number; sportName: string; onAdded: () => void }) {
   const { toast } = useToast();
-  const [template, setTemplate] = useState<TemplateId>("winner");
+  const [template, setTemplate] = useState("winner");
   const [line, setLine] = useState("");
   const [customName, setCustomName] = useState("");
   const [customLabels, setCustomLabels] = useState("");
   const [values, setValues] = useState<string[]>([]);
 
-  const meta = TEMPLATES.find(t => t.id === template)!;
+  const templates = getSportMarketTemplates(sportName);
+  const selectedTemplate = templates.some(item => item.id === template) ? template : templates[0]?.id ?? "winner";
+  const meta = templates.find(item => item.id === selectedTemplate)!;
   const lineNumber = line === "" ? meta.line?.defaultValue : Number(line);
-  const built = buildMarket(template, { line: lineNumber, customName, customLabels: customLabels.split(",") });
+  const built = buildSportMarket(selectedTemplate, sportName, { line: lineNumber, customName, customLabels: customLabels.split(",") });
+  const customTemplate = selectedTemplate === "custom" || selectedTemplate.endsWith("_custom");
 
   const create = useMutation({
     mutationFn: () => {
@@ -182,8 +185,8 @@ function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => v
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label>Tipo</Label>
-          <select className={selectClass} value={template} onChange={e => { setTemplate(e.target.value as TemplateId); setLine(""); setValues([]); }}>
-            {TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+          <select className={selectClass} value={selectedTemplate} onChange={e => { setTemplate(e.target.value); setLine(""); setValues([]); }}>
+            {templates.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
         </div>
         {meta.line && (
@@ -192,7 +195,7 @@ function AddMarketForm({ eventId, onAdded }: { eventId: number; onAdded: () => v
             <Input type="number" step="0.25" value={line} placeholder={String(meta.line.defaultValue)} onChange={e => setLine(e.target.value)} />
           </div>
         )}
-        {template === "custom" && (
+        {customTemplate && (
           <>
             <div className="space-y-1.5">
               <Label>Nombre del mercado</Label>
@@ -255,7 +258,7 @@ function MarketsPanel({ eventId }: { eventId: number }) {
           {(market.odds ?? []).map((odd: any) => <OddRow key={`${odd.id}-${odd.value}-${odd.isActive}`} odd={odd} onChanged={() => refresh(eventId)} />)}
         </div>
       ))}
-      <AddMarketForm eventId={eventId} onAdded={() => refresh(eventId)} />
+      <AddMarketForm key={`${eventId}-${detail.data?.sport?.id ?? detail.data?.sport?.slug ?? "sport"}`} eventId={eventId} sportName={detail.data?.sport?.name ?? detail.data?.sport?.slug ?? ""} onAdded={() => refresh(eventId)} />
     </div>
   );
 }

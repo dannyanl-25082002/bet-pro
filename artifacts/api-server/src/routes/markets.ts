@@ -1,23 +1,15 @@
 import { Router } from "express";
-import { db, marketsTable, oddsTable, eventsTable } from "@workspace/db";
+import { db, marketsTable, oddsTable, eventsTable, sportsTable } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
 import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
 import { writeAudit } from "../lib/audit";
+import { isMarketAllowedForSport, MARKET_TYPES } from "../lib/market-compatibility";
 
 const router = Router();
 router.param("id", validateIdParam);
-
-const MARKET_TYPES = [
-  "winner", "double_chance", "over_under", "handicap", "both_score", "exact_score",
-  "team_total_home", "team_total_away", "total_odd_even", "clean_sheet_home", "clean_sheet_away",
-  "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom",
-  "result_btts", "double_chance_btts", "winner_total", "draw_total", "btts_total",
-  "half_time_result", "half_result", "half_totals", "goals_both_halves",
-  "first_half_corners", "second_half_corners", "player_stats", "player_goals", "player_cards", "player_shots",
-];
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
   const described = describeDbError(err, operation);
@@ -44,8 +36,17 @@ router.get("/", async (req, res) => {
     }
     const openEvents = db.select({ id: eventsTable.id }).from(eventsTable)
       .where(inArray(eventsTable.status, ["upcoming", "live"])).orderBy(eventsTable.startTime).limit(200);
-    const markets = await db.select().from(marketsTable)
+    const allMarkets = await db.select().from(marketsTable)
       .where(eventIds ? inArray(marketsTable.eventId, eventIds) : inArray(marketsTable.eventId, openEvents));
+    const eventSportRows = allMarkets.length > 0 ? await db.select({
+      eventId: eventsTable.id, sportName: sportsTable.name, sportSlug: sportsTable.slug,
+    }).from(eventsTable).innerJoin(sportsTable, eq(eventsTable.sportId, sportsTable.id))
+      .where(inArray(eventsTable.id, [...new Set(allMarkets.map(market => market.eventId))])) : [];
+    const sportByEvent = new Map(eventSportRows.map(row => [row.eventId, `${row.sportSlug} ${row.sportName}`]));
+    const markets = allMarkets.filter(market => {
+      const sport = sportByEvent.get(market.eventId);
+      return !!sport && isMarketAllowedForSport(market.type, sport);
+    });
     const odds = markets.length > 0 ? await db.select().from(oddsTable).where(inArray(oddsTable.marketId, markets.map(m => m.id))) : [];
     const oddsByMarket = new Map<number, typeof odds>();
     for (const odd of odds) {
@@ -67,6 +68,13 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     const type = req.body?.type;
     if (!eventId || !name || typeof type !== "string" || !MARKET_TYPES.includes(type)) {
       return res.status(400).json({ error: "eventId, type (válido) y name son requeridos" });
+    }
+    const [eventSport] = await db.select({ name: sportsTable.name, slug: sportsTable.slug })
+      .from(eventsTable).innerJoin(sportsTable, eq(eventsTable.sportId, sportsTable.id))
+      .where(eq(eventsTable.id, eventId)).limit(1);
+    if (!eventSport) return res.status(404).json({ error: "Evento no encontrado" });
+    if (!isMarketAllowedForSport(type, `${eventSport.slug} ${eventSport.name}`)) {
+      return res.status(422).json({ error: "Este mercado no corresponde al deporte del evento" });
     }
     const oddsInput = req.body?.odds;
     const parsedOdds: Array<{ label: string; value: number }> = [];

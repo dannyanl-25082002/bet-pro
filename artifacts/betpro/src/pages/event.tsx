@@ -3,7 +3,7 @@ import { Link, useParams } from "wouter";
 import Layout from "@/components/layout";
 import { useGetEvent } from "@workspace/api-client-react";
 import { useBetSlip } from "@/lib/betslip";
-import { FOOTBALL_MARKET_GROUPS, getFootballMarketGroup } from "@/lib/football-market-groups";
+import { getSportMarketGroups, getSportMarketGroup } from "@/lib/football-market-groups";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, CalendarClock, Zap, Search, Radio, ShieldCheck } from "lucide-react";
 import ErrorState from "@/components/error-state";
@@ -52,10 +52,12 @@ export default function EventPage() {
   const live = data.status === "live";
   const eventName = `${home} vs ${away}`;
   const activeOdds = markets.reduce((sum:number,m:any)=>sum+(m.odds ?? []).filter((o:any)=>o.isActive && !m.isLocked).length,0);
+  const sportName = data.sport?.name ?? data.sport?.slug ?? "";
+  const marketGroups = getSportMarketGroups(sportName);
   const marketNames: string[] = markets.map((m: any) => String(m.name ?? "").trim()).filter((name: string) => name.length > 0);
   const categories: string[] = ["Todos", ...Array.from(new Set<string>(marketNames))];
   const visibleMarkets = markets.filter((market:any)=>
-    (marketGroupFilter === "all" || getFootballMarketGroup(String(market.type ?? "")) === marketGroupFilter) &&
+    (marketGroupFilter === "all" || getSportMarketGroup(String(market.type ?? ""), sportName) === marketGroupFilter) &&
     (marketFilter === "Todos" || market.name === marketFilter) &&
     (!marketSearch || String(market.name).toLowerCase().includes(marketSearch.toLowerCase()) ||
       (market.odds ?? []).some((odd:any)=>String(odd.label).toLowerCase().includes(marketSearch.toLowerCase())))
@@ -91,9 +93,9 @@ export default function EventPage() {
       </section>
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-xl font-black">Mercados de apuesta</h2><p className="text-xs text-muted-foreground mt-1">{activeOdds} selecciones disponibles · cuotas actualizadas automáticamente</p></div><div className="relative w-full sm:w-64"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"/><input value={marketSearch} onChange={e=>setMarketSearch(e.target.value)} placeholder="Buscar mercado o selección..." className="w-full h-10 rounded-lg border border-border bg-card pl-9 pr-3 text-sm outline-none focus:border-primary"/></div></div>
-        {String(data.sport?.slug ?? data.sport?.name ?? "").toLowerCase().includes("fut") && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Grupos de mercados">
+        {marketGroups.length > 1 && <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Grupos de mercados">
           <button onClick={() => setMarketGroupFilter("all")} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border",marketGroupFilter==="all"?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground")}>Todos los grupos</button>
-          {FOOTBALL_MARKET_GROUPS.map(group=><button key={group.id} onClick={()=>setMarketGroupFilter(group.id)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border",marketGroupFilter===group.id?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground")}>{group.label}</button>)}
+          {marketGroups.map(group=><button key={group.id} onClick={()=>setMarketGroupFilter(group.id)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border",marketGroupFilter===group.id?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground")}>{group.label}</button>)}
         </div>}
         <div className="flex gap-2 overflow-x-auto pb-1">{categories.map(category=><button key={category} onClick={()=>setMarketFilter(category)} className={cn("shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors",marketFilter===category?"bg-primary text-primary-foreground border-primary":"bg-card border-border text-muted-foreground hover:text-foreground")}>{category}</button>)}</div>
         {visibleMarkets.length ? <div className="space-y-3">{visibleMarkets.map((market:any)=><article key={market.id} className="rounded-xl border border-border bg-card overflow-hidden"><div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center justify-between gap-2"><h3 className="font-bold text-sm">{market.name}</h3><span className="text-[10px] text-muted-foreground">{market.odds?.length ?? 0} opciones</span></div><div className={cn("grid gap-2 p-3",market.odds?.length===2?"grid-cols-2":market.odds?.length===3?"grid-cols-3":"grid-cols-2 sm:grid-cols-3")}>{market.odds?.map((odd:any)=><button key={odd.id} onClick={()=>choose(odd,market)} disabled={!odd.isActive || market.isLocked || Number(odd.value)<1.01} className={cn("min-h-16 flex flex-col items-center justify-center rounded-lg border px-2 py-2 transition-colors",!odd.isActive||market.isLocked||Number(odd.value)<1.01?"opacity-40 cursor-not-allowed bg-muted/30 border-border":selected(odd.id)?"bg-primary text-primary-foreground border-primary":"bg-muted/40 border-border hover:border-primary/60 hover:bg-primary/5")}><span className="text-xs text-muted-foreground text-center">{odd.label}</span><span className="font-black text-base tabular-nums mt-1">{Number(odd.value).toFixed(2)}</span></button>)}</div>{market.isLocked&&<p className="text-center text-xs text-muted-foreground pb-3">Mercado temporalmente cerrado</p>}</article>)}</div> : <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">No hay mercados que coincidan con tu búsqueda.</div>}
