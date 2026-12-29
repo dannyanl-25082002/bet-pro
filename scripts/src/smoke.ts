@@ -798,7 +798,7 @@ async function main() {
   });
   check("la misma promoción no supera el límite de un uso por usuario/global (409)", promoLimit.status === 409 && promoLimit.data?.code === "PROMO_LIMIT", promoLimit.data);
   wallet = (await api("GET", "/api/wallet", { token })).data;
-  check("saldo = 90 y retenido = 10 tras apostar", wallet?.balance === 90 && wallet?.retainedBalance === 10, wallet);
+  check("saldo = depósito neto menos apuesta y retenido = apuesta", Math.abs(wallet?.balance - (360 - stake)) < 0.005 && Math.abs(wallet?.retainedBalance - stake) < 0.005, wallet);
 
   log("\\n5a. Protección de cotizaciones Cash Out");
   const quoteLimiter = createRateLimiter();
