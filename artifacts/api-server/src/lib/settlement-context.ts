@@ -83,6 +83,5 @@ export function resolveSelectionWithStatistics(
     if (market.includes("away") || market.includes("visitante") || /\b(away|visitante)\b/i.test(label)) return totalOutcome(label, away);
     return totalOutcome(label, home + away);
   }
-  if (market.startsWith("player_")) return playerOutcome(market, label, stats);
   return resolveSelection(type, label, homeScore, awayScore);
 }
