@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable,
 } from "@workspace/db";
@@ -48,7 +48,6 @@ async function resolveBetIfComplete(betId: number): Promise<void> {
   }
 }
 
-import { sql } from "drizzle-orm";
 
 /**
  * Settles score-based markets after SportScore reports a completed fixture.
