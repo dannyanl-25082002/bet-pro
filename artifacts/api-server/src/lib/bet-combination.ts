@@ -29,13 +29,23 @@ export function getSameEventConflict(legs: CombinationLeg[]): string | null {
     const at = normalize(a.marketType), bt = normalize(b.marketType);
     const al = normalize(a.label), bl = normalize(b.label);
     if (a.marketType === b.marketType && a.marketName === b.marketName) return "No puedes combinar dos opciones del mismo mercado.";
+    const chanceContains = (choice: string, result: "home" | "draw" | "away" | null) => {
+      if (!result) return true;
+      const value = normalize(choice);
+      if (value === "1x") return result !== "away";
+      if (value === "x2" || value === "2x") return result !== "home";
+      if (value === "12") return result !== "draw";
+      const includesHome = value.includes("local") || value.includes("home");
+      const includesDraw = value.includes("empate") || value.includes("draw");
+      const includesAway = value.includes("visitante") || value.includes("away");
+      if (!(includesHome || includesDraw || includesAway)) return true;
+      return result === "home" ? includesHome : result === "draw" ? includesDraw : includesAway;
+    };
     if (["winner", "1x2", "resultado"].includes(at) && ["double_chance", "doble_chance"].includes(bt)) {
-      const result = side(a.label), chance = bl;
-      if ((result === "home" && ["x2", "12"].includes(chance)) || (result === "draw" && ["12"].includes(chance)) || (result === "away" && ["1x", "12"].includes(chance))) return "Las selecciones del resultado y la doble oportunidad se contradicen.";
+      if (!chanceContains(b.label, side(a.label))) return "Las selecciones del resultado y la doble oportunidad se contradicen.";
     }
     if (["winner", "1x2", "resultado"].includes(bt) && ["double_chance", "doble_chance"].includes(at)) {
-      const result = side(b.label), chance = al;
-      if ((result === "home" && ["x2", "12"].includes(chance)) || (result === "draw" && ["12"].includes(chance)) || (result === "away" && ["1x", "12"].includes(chance))) return "Las selecciones del resultado y la doble oportunidad se contradicen.";
+      if (!chanceContains(a.label, side(b.label))) return "Las selecciones del resultado y la doble oportunidad se contradicen.";
     }
     if (["both_score", "both_teams_to_score"].includes(at) && ["both_score", "both_teams_to_score"].includes(bt) && yesNo(a.label) && yesNo(b.label) && yesNo(a.label) !== yesNo(b.label)) return "No puedes combinar Sí y No en ambos equipos anotan.";
     const la = line(a.label), lb = line(b.label);
