@@ -27,5 +27,5 @@ test("rechaza contradicciones explícitas entre mercados", () => {
   assert.match(getSameEventConflict([
     { eventId: 7, marketType: "both_score", marketName: "Ambos anotan", label: "Sí" },
     { eventId: 7, marketType: "both_score", marketName: "Ambos anotan (alternativo)", label: "No" },
-  ]) ?? "", /contradicen|mismo mercado/);
+  ]) ?? "", /No puedes combinar Sí y No|contradicen|mismo mercado/);
 });
