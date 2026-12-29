@@ -33,6 +33,5 @@ VALUES
   ('Tenis de mesa', 'tenis-mesa', '🏓', true),
   ('Bádminton', 'badminton', '🏸', true),
   ('Fútbol americano', 'futbol-americano', '🏈', true),
-  ('Golf', 'golf', '⛳', true),
-  ('Automovilismo', 'automovilismo', '🏎️', true)
+  ('Golf', 'golf', '⛳', true)
 ON CONFLICT (slug) DO NOTHING;
