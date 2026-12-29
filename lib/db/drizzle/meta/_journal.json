@@ -155,6 +155,13 @@
       "when": 1798407000000,
       "tag": "0021_financial_fees_and_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798408000000,
+      "tag": "0022_betting_module_completion",
+      "breakpoints": true
     }
   ]
 }
