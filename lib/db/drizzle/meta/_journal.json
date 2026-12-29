@@ -162,6 +162,13 @@
       "when": 1798408000000,
       "tag": "0022_betting_module_completion",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798545600000,
+      "tag": "0023_daily_combos",
+      "breakpoints": true
     }
   ]
 }

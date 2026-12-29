@@ -5,7 +5,8 @@ import { requirePermission } from "../middlewares/auth.middleware";
 import { writeAudit } from "../lib/audit";
 import { createNotification } from "../lib/notifications";
 import { settleBetFunding } from "../lib/funds";
-import { resolveSelection, type Resolution } from "../lib/settlement";
+import { type Resolution } from "../lib/settlement";
+import { resolveSelectionWithStatistics, type SettlementStatistics } from "../lib/settlement-context";
 import { applyOddsBoost, combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
@@ -14,6 +15,45 @@ import { refreshSelectedLiveEvents } from "../lib/sportscore-live-sync";
 import type { Response } from "express";
 
 const router = Router();
+
+function readSettlementStatistics(value: unknown): SettlementStatistics | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const numericFields = ["firstHalfHomeScore", "firstHalfAwayScore", "secondHalfHomeScore", "secondHalfAwayScore",
+    "homeCorners", "awayCorners", "homeCards", "awayCards", "homeYellowCards", "awayYellowCards", "homeRedCards", "awayRedCards"] as const;
+  const result: Record<string, unknown> = {};
+  for (const field of numericFields) {
+    if (source[field] === undefined) continue;
+    if (typeof source[field] !== "number" || !Number.isFinite(source[field]) || source[field] < 0) return null;
+    result[field] = source[field];
+  }
+  if (source.playerStats !== undefined) {
+    if (!Array.isArray(source.playerStats) || source.playerStats.length > 200) return null;
+    const players = [];
+    for (const row of source.playerStats) {
+      if (!row || typeof row !== "object") return null;
+      const item = row as Record<string, unknown>;
+      if (typeof item.player !== "string" || !item.player.trim() || item.player.length > 120 ||
+          typeof item.stat !== "string" || !/^[a-z_]{2,40}$/i.test(item.stat) ||
+          typeof item.value !== "number" || !Number.isFinite(item.value) || item.value < 0) return null;
+      players.push({ player: item.player.trim(), stat: item.stat.toLowerCase(), value: item.value });
+    }
+    result.playerStats = players;
+  }
+  if (Object.keys(result).length === 0) return null;
+  return result as SettlementStatistics;
+}
+
+function storedSettlementStatistics(value: string | null): SettlementStatistics | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    return readSettlementStatistics(parsed?.settlement);
+  } catch {
+    return null;
+  }
+}
+
 router.param("id", validateIdParam);
 router.param("selectionId", validateIdParam);
 
@@ -147,8 +187,7 @@ router.get("/live", async (req, res) => {
 router.post("/", requirePermission("events.manage"), async (req, res) => {
   try {
     const sportId = parseId(req.body?.sportId);
-    const leagueId = parseId(req.body?.leagueId);
-    const homeTeamId = parseId(req.body?.homeTeamId);
+    const leagueId = parseId(req.body?.leagueId);    const homeTeamId = parseId(req.body?.homeTeamId);
     const awayTeamId = parseId(req.body?.awayTeamId);
     const startTime = new Date(req.body?.startTime);
     const isFeatured = req.body?.isFeatured === undefined ? false : req.body.isFeatured;
@@ -297,8 +336,7 @@ router.delete("/:id", requirePermission("events.manage"), async (req, res) => {
 // POST /api/events/:id/settle
 // Orden pensado para poder reintentar si algo falla a mitad:
 //   1) el evento pasa a "suspended" (ya no admite apuestas) y guarda el marcador,
-//   2) se resuelven las selecciones pendientes y se liquidan las apuestas (cada paso es idempotente),
-//   3) solo al final el evento pasa a "finished".
+//   2) se resuelven las selecciones pendientes y se liquidan las apuestas (cada paso es idempotente),//   3) solo al final el evento pasa a "finished".
 // Si el proceso se interrumpe, el evento queda "suspended" y se puede volver a llamar a /settle.
 // Las selecciones que el sistema no puede decidir quedan pendientes y se devuelven en pendingManualSelections.
 router.post("/:id/settle", requirePermission("bets.settle"), async (req, res) => {
@@ -309,19 +347,38 @@ router.post("/:id/settle", requirePermission("bets.settle"), async (req, res) =>
     if (!Number.isInteger(homeScore) || !Number.isInteger(awayScore) || homeScore < 0 || awayScore < 0) {
       return res.status(400).json({ error: "El marcador debe contener enteros no negativos" });
     }
+    const suppliedStatistics = req.body?.statistics === undefined ? null : readSettlementStatistics(req.body.statistics);
+    if (req.body?.statistics !== undefined && !suppliedStatistics) {
+      return res.status(400).json({ error: "Las estadísticas deben contener únicamente valores numéricos no negativos y jugadores válidos." });
+    }
+    let settlementStatistics: SettlementStatistics | null = null;
     const gate = await db.transaction(async (tx) => {
       const [event] = await tx.select().from(eventsTable).where(eq(eventsTable.id, eventId)).for("update").limit(1);
       if (!event) return "NOT_FOUND" as const;
       if (event.status === "finished") return "FINISHED" as const;
       if (event.status === "cancelled") return "CANCELLED" as const;
       if (event.status === "suspended" && (event.homeScore !== homeScore || event.awayScore !== awayScore)) return "SCORE_CONFLICT" as const;
-      await tx.update(eventsTable).set({ status: "suspended", homeScore, awayScore, updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
+      const previousStatistics = storedSettlementStatistics(event.sportDetails);
+      if (previousStatistics && suppliedStatistics && JSON.stringify(previousStatistics) !== JSON.stringify(suppliedStatistics)) return "STATISTICS_CONFLICT" as const;
+      settlementStatistics = previousStatistics ?? suppliedStatistics;
+      let sportDetails = event.sportDetails;
+      if (suppliedStatistics && !previousStatistics) {
+        let metadata: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(event.sportDetails ?? "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed;
+          else metadata = { sourceDetails: event.sportDetails };
+        } catch { metadata = { sourceDetails: event.sportDetails }; }
+        sportDetails = JSON.stringify({ ...metadata, settlement: suppliedStatistics });
+      }
+      await tx.update(eventsTable).set({ status: "suspended", homeScore, awayScore, sportDetails, updatedAt: new Date() }).where(eq(eventsTable.id, eventId));
       return "OK" as const;
     });
     if (gate === "NOT_FOUND") return res.status(404).json({ error: "Evento no encontrado" });
     if (gate === "FINISHED") return res.status(409).json({ error: "El evento ya fue liquidado" });
     if (gate === "CANCELLED") return res.status(409).json({ error: "El evento está cancelado; usa POST /events/:id/cancel para reintentar los reembolsos" });
     if (gate === "SCORE_CONFLICT") return res.status(409).json({ error: "El evento ya tiene una liquidación iniciada con otro marcador. No se puede sustituir automáticamente." });
+    if (gate === "STATISTICS_CONFLICT") return res.status(409).json({ error: "La liquidación ya comenzó con otro conjunto de estadísticas. No se puede sustituir automáticamente." });
 
     const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
     const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
@@ -331,7 +388,7 @@ router.post("/:id/settle", requirePermission("bets.settle"), async (req, res) =>
     for (const selection of selections) {
       if (selection.status !== "pending") continue;
       const market = marketById.get(selection.marketId);
-      const outcome = market ? resolveSelection(market.type, selection.oddsLabel, homeScore, awayScore) : "manual";
+      const outcome = market ? resolveSelectionWithStatistics(market.type, selection.oddsLabel, homeScore, awayScore, settlementStatistics) : "manual";
       if (outcome === "manual") {
         pendingManualSelections.push({ selectionId: selection.id, betId: selection.betId, marketName: selection.marketName, label: selection.oddsLabel });
         continue;
@@ -349,7 +406,7 @@ router.post("/:id/settle", requirePermission("bets.settle"), async (req, res) =>
         action: "event_settled", entityType: "event", entityId: eventId, eventId,
         performedBy: req.userId!, outcome: "finished", homeScore, awayScore,
         notes: typeof notes === "string" ? notes : "",
-        metadata: { pendingManualSelections: pendingManualSelections.length },
+        metadata: { pendingManualSelections: pendingManualSelections.length, statisticsProvided: Boolean(settlementStatistics) },
       });
       await writeAudit(tx, {
         action: "settle_event", entityType: "event", entityId: eventId, performedBy: req.userId!,
@@ -447,8 +504,7 @@ router.post("/selections/:selectionId/resolve", requirePermission("bets.settle")
       if (resolution.error === "EVENT_NOT_FINISHED") return res.status(409).json({ error: "La resolución manual solo está permitida después de finalizar el evento." });
       if (resolution.error === "ALREADY_RESOLVED") {
         // Reintentar también puede completar una liquidación de apuesta interrumpida tras guardar la selección.
-        await resolveBetIfComplete(resolution.betId);
-        return res.status(409).json({ error: "La selección ya fue resuelta; se comprobó la liquidación de la apuesta." });
+        await resolveBetIfComplete(resolution.betId);        return res.status(409).json({ error: "La selección ya fue resuelta; se comprobó la liquidación de la apuesta." });
       }
     }
     const updated = resolution.updated;
