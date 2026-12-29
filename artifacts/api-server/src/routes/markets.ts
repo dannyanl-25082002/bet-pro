@@ -6,39 +6,10 @@ import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
 import { writeAudit } from "../lib/audit";
+import { isMarketAllowedForSport, MARKET_TYPES } from "../lib/market-compatibility";
 
 const router = Router();
 router.param("id", validateIdParam);
-
-const MARKET_TYPES = [
-  "winner", "double_chance", "over_under", "handicap", "both_score", "exact_score",
-  "team_total_home", "team_total_away", "total_odd_even", "clean_sheet_home", "clean_sheet_away",
-  "first_goal", "last_goal", "cards", "corners", "first_half", "second_half", "custom",
-  "result_btts", "double_chance_btts", "winner_total", "draw_total", "btts_total",
-  "half_time_result", "half_result", "half_totals", "goals_both_halves",
-  "first_half_corners", "second_half_corners", "player_stats", "player_goals", "player_cards", "player_shots",
-];
-
-const COMMON_SPORT_MARKETS = ["winner", "over_under", "handicap", "team_total_home", "team_total_away", "custom"];
-function sportMarketKey(value: string): string {
-  const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  if (normalized.includes("basket") || normalized.includes("balonc")) return "basketball";
-  if (normalized.includes("tenis") || normalized.includes("tennis")) return "tennis";
-  if (normalized.includes("beisbol") || normalized.includes("baseball")) return "baseball";
-  if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
-  if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
-  if (normalized.includes("box")) return "boxing";
-  if (normalized.includes("futbol") || normalized.includes("football") || normalized.includes("soccer")) return "football";
-  return "unknown";
-}
-function allowedMarketsForSport(sport: string): string[] {
-  switch (sportMarketKey(sport)) {
-    case "basketball": case "baseball": return COMMON_SPORT_MARKETS;
-    case "tennis": case "volleyball": case "mma": case "boxing": return ["winner", "custom"];
-    case "football": return MARKET_TYPES;
-    default: return ["winner", "custom"];
-  }
-}
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
   const described = describeDbError(err, operation);
@@ -93,7 +64,7 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
       .from(eventsTable).innerJoin(sportsTable, eq(eventsTable.sportId, sportsTable.id))
       .where(eq(eventsTable.id, eventId)).limit(1);
     if (!eventSport) return res.status(404).json({ error: "Evento no encontrado" });
-    if (!allowedMarketsForSport(`${eventSport.slug} ${eventSport.name}`).includes(type)) {
+    if (!isMarketAllowedForSport(type, `${eventSport.slug} ${eventSport.name}`)) {
       return res.status(422).json({ error: "Este mercado no corresponde al deporte del evento" });
     }
     const oddsInput = req.body?.odds;
