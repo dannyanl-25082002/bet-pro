@@ -14,7 +14,7 @@ type DailyComboResponse = { combo: null | {
 } };
 
 export default function DailyCombo() {
-  const { addSelection, setIsOpen, selections: currentSelections } = useBetSlip();
+  const { addSelection, setIsOpen, selections: currentSelections, combinationMode } = useBetSlip();
   const [message, setMessage] = useState("");
   const { data, isLoading } = useQuery({
     queryKey: ["daily-combo", "today"],
@@ -27,6 +27,14 @@ export default function DailyCombo() {
   if (isLoading || !combo) return null;
 
   const addToSlip = () => {
+    if (currentSelections.length > 0) {
+      setMessage("Vacía el cupón antes de añadir el Combo del Día para no mezclar selecciones.");
+      return;
+    }
+    if (combinationMode !== "standard") {
+      setMessage("Cambia el modo de combinación a estándar antes de añadir el Combo del Día.");
+      return;
+    }
     for (const item of combo.selections) {
       const accepted = addSelection({
         eventId: item.eventId,
@@ -38,13 +46,15 @@ export default function DailyCombo() {
         oddsLabel: item.oddsLabel,
       });
       if (!accepted) {
-        setMessage("No se pudo añadir una selección por incompatibilidad con el cupón actual.");
+        setMessage("No se pudo añadir una selección por incompatibilidad con el cupón.");
         return;
       }
     }
     setMessage("Selecciones añadidas. Las cuotas se validarán de nuevo al confirmar.");
     setIsOpen(true);
   };
+
+  const canAdd = currentSelections.length === 0 && combinationMode === "standard";
 
   return (
     <section className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3" aria-label="Combo del Día">
@@ -66,9 +76,10 @@ export default function DailyCombo() {
           </article>
         ))}
       </div>
-      <button type="button" onClick={addToSlip} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
+      <button type="button" onClick={addToSlip} disabled={!canAdd} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
         <Plus className="h-4 w-4" /> Añadir selecciones al cupón
       </button>
+      {!canAdd && <p className="text-xs text-muted-foreground">Vacía el cupón y selecciona el modo estándar para cargar este combo.</p>}
       {message && <p role="status" className="text-xs text-muted-foreground">{message}</p>}
       <p className="text-[11px] text-muted-foreground">Las cuotas y disponibilidad se comprueban nuevamente al realizar la apuesta.</p>
     </section>
