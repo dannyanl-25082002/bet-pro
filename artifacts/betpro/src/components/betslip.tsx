@@ -101,7 +101,15 @@ export default function BetSlip() {
           <button onClick={() => setIsOpen(false)}><X className="w-4 h-4 text-muted-foreground hover:text-foreground" /></button>
         </div>
       </div>
-      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 text-xs">\n        <span className="text-muted-foreground">Tipo de combinada</span>\n        <div className="flex rounded-lg border border-border p-0.5 gap-0.5">\n          <button type="button" onClick={() => setCombinationMode("standard")} className={`px-2 py-1 rounded-md ${combinationMode === "standard" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Normal</button>\n          <button type="button" onClick={() => setCombinationMode("same_event")} className={`px-2 py-1 rounded-md ${combinationMode === "same_event" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Mismo partido</button>\n        </div>\n      </div>\n      {combinationMode === "same_event" && <p className="px-3 pt-2 text-[11px] text-muted-foreground">Solo permite selecciones compatibles del mismo partido.</p>}\n      <div className="max-h-64 overflow-y-auto">
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">Tipo de combinada</span>
+        <div className="flex rounded-lg border border-border p-0.5 gap-0.5">
+          <button type="button" onClick={() => setCombinationMode("standard")} className={`px-2 py-1 rounded-md ${combinationMode === "standard" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Normal</button>
+          <button type="button" onClick={() => setCombinationMode("same_event")} className={`px-2 py-1 rounded-md ${combinationMode === "same_event" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Mismo partido</button>
+        </div>
+      </div>
+      {combinationMode === "same_event" && <p className="px-3 pt-2 text-[11px] text-muted-foreground">Solo permite selecciones compatibles del mismo partido.</p>}
+      <div className="max-h-64 overflow-y-auto">
         {selections.map((sel: any) => (
           <div key={sel.oddsId} className="p-3 border-b border-border/50 flex items-start gap-2">
             <div className="flex-1 min-w-0">
