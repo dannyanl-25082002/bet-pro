@@ -89,7 +89,7 @@ export default function WithdrawPage() {
           <p className="font-semibold">Comisión y mínimo de retiro</p>
           <p>Retiro mínimo: <strong>{Number(rules.minWithdrawal).toFixed(2)} CUP</strong>.</p>
           <p>Se descuenta una comisión del <strong>{rules.withdrawalFeePercent}%</strong> del importe solicitado.</p>
-          <p>Ejemplo: al solicitar 300 CUP se descuentan 300 CUP del saldo; la comisión es 90 CUP y recibirás 210 CUP.</p>
+          <p>Ejemplo con los valores actuales: al solicitar {Number(rules.minWithdrawal).toFixed(2)} CUP se descuentan {Number(rules.minWithdrawal).toFixed(2)} CUP del saldo; la comisión es {(rules.minWithdrawal * rules.withdrawalFeePercent / 100).toFixed(2)} CUP y recibirás {(rules.minWithdrawal * (1 - rules.withdrawalFeePercent / 100)).toFixed(2)} CUP.</p>
           {withdrawalAmount > 0 && <div className="border-t border-border/60 pt-2 mt-2 text-xs space-y-1"><p>Importe descontado del saldo: {withdrawalAmount.toFixed(2)} CUP</p><p>Comisión ({rules.withdrawalFeePercent}%): {withdrawalFee.toFixed(2)} CUP</p><p className="font-bold text-foreground">Importe neto a recibir: {withdrawalNet.toFixed(2)} CUP</p></div>}
         </div>
         <div>
@@ -112,7 +112,7 @@ export default function WithdrawPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1">
             <Label htmlFor="amount">Monto a retirar (CUP) *</Label>
-            <Input id="amount" type="number" min={rules.minWithdrawal} max={selectedMethodBalance} placeholder="100.00" value={form.amount} onChange={set("amount")} required />
+            <Input id="amount" type="number" min={rules.minWithdrawal} max={selectedMethodBalance} placeholder={String(rules.minWithdrawal)} value={form.amount} onChange={set("amount")} required />
           </div>
           <div className="space-y-1">
             <Label htmlFor="toPhone">{selectedMethod === "crypto" ? "Dirección de billetera destino *" : "Número de teléfono destino *"}</Label>
