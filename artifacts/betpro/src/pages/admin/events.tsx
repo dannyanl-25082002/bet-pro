@@ -315,7 +315,7 @@ function ProviderCompetitionsPanel() {
   const [showOnlyRecommended, setShowOnlyRecommended] = useState(false);
   const query = useQuery({
     queryKey: ["sportscore-competitions", sport, search],
-    queryFn: () => api.get<any>(\`/api/providers/sportscore/admin/competitions?sport=\${sport}&search=\${encodeURIComponent(search)}\`),
+    queryFn: () => api.get<any>(`/api/providers/sportscore/admin/competitions?sport=${sport}&search=${encodeURIComponent(search)}`),
     staleTime: 30000,
     retry: false,
   });
@@ -341,7 +341,7 @@ function ProviderCompetitionsPanel() {
   const sync = useMutation({
     mutationFn: () => api.send<any>("POST", "/api/providers/sportscore/admin/sync", { sport }),
     onSuccess: (result) => {
-      toast({ title: "Sincronización completada", description: \`\${result.updated} eventos actualizados; \${result.awaitingManualSettlement} requieren revisión manual.\` });
+      toast({ title: "Sincronización completada", description: `${result.updated} eventos actualizados; ${result.awaitingManualSettlement} requieren revisión manual.` });
       query.refetch();
       queryClient.invalidateQueries({ queryKey: ["admin-events"] });
     },
