@@ -61,7 +61,9 @@ router.post("/admin", requirePermission("events.manage"), async (req, res) => {
     return res.status(400).json({ error: "Datos no válidos: indica fecha, título y entre 2 y 10 selecciones." });
   }
   const ids = items.map((item: any) => Number(item.oddsId));
-  if (new Set(ids).size !== ids.length) return res.status(400).json({ error: "No repitas selecciones en el mismo combo." });\n  const eventIds = items.map((item: any) => Number(item.eventId));\n  if (new Set(eventIds).size !== eventIds.length) return res.status(400).json({ error: "El Combo del Día debe contener eventos diferentes." });
+  if (new Set(ids).size !== ids.length) return res.status(400).json({ error: "No repitas selecciones en el mismo combo." });
+  const eventIds = items.map((item: any) => Number(item.eventId));
+  if (new Set(eventIds).size !== eventIds.length) return res.status(400).json({ error: "El Combo del Día debe contener eventos diferentes." });
   try {
     const result = await db.transaction(async tx => {
       const verified = await tx.execute(sql`SELECT e.id AS "eventId", m.id AS "marketId", o.id AS "oddsId",
