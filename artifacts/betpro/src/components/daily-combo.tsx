@@ -14,7 +14,7 @@ type DailyComboResponse = { combo: null | {
 } };
 
 export default function DailyCombo() {
-  const { addSelection, setIsOpen } = useBetSlip();
+  const { addSelection, setIsOpen, selections: currentSelections } = useBetSlip();
   const [message, setMessage] = useState("");
   const { data, isLoading } = useQuery({
     queryKey: ["daily-combo", "today"],
