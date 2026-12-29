@@ -32,7 +32,8 @@ interface SportScoreFeed {
   warning?: string;
 }
 
-export default function HomePage() {\n  useLiveSocket();
+export default function HomePage() {
+  useLiveSocket();
   const { data: featuredEvents, isLoading: loadingFeatured, isError: featuredError, refetch: refetchFeatured } = useGetFeaturedEvents(LIVE_REFRESH);
   const { data: liveData } = useGetLiveEvents(LIVE_REFRESH);
   const { data: upcomingData } = useGetEvents({ status: "upcoming", limit: 10 }, LIVE_REFRESH);
@@ -79,7 +80,8 @@ export default function HomePage() {\n  useLiveSocket();
 
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 py-6 space-y-8">\n        <DailyCombo />
+      <div className="max-w-7xl mx-auto px-4 py-6 space-y-8">
+        <DailyCombo />
         {featuredError && !featuredEvents && <ErrorState message="No se pudieron cargar los eventos." onRetry={() => refetchFeatured()} />}
         {/* Hero / Live banner */}
         {liveEvents.length > 0 && (
