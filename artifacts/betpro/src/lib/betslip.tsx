@@ -18,6 +18,8 @@ interface BetSlipContextType {
   isOpen: boolean;
   setIsOpen: (isOpen: boolean) => void;
   totalOdds: number;
+  combinationMode: "standard" | "same_event";
+  setCombinationMode: (mode: "standard" | "same_event") => void;
 }
 
 const BetSlipContext = createContext<BetSlipContextType | undefined>(undefined);
@@ -25,14 +27,23 @@ const BetSlipContext = createContext<BetSlipContextType | undefined>(undefined);
 export function BetSlipProvider({ children }: { children: ReactNode }) {
   const [selections, setSelections] = useState<BetSlipItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
+  const [combinationMode, setCombinationMode] = useState<"standard" | "same_event">("standard");
 
   const addSelection = (selection: BetSlipItem) => {
+    let accepted = true;
     setSelections((prev) => {
-      // Remove any existing selection from the same event
-      const filtered = prev.filter((s) => s.eventId !== selection.eventId);
+      if (combinationMode === "same_event") {
+        if (prev.length > 0 && prev.some((item) => item.eventId !== selection.eventId)) {
+          accepted = false;
+          return prev;
+        }
+        return prev.some((item) => item.oddsId === selection.oddsId) ? prev : [...prev, selection];
+      }
+      const filtered = prev.filter((item) => item.eventId !== selection.eventId);
       return [...filtered, selection];
     });
     setIsOpen(true);
+    return accepted;
   };
 
   const removeSelection = (oddsId: number) => {
@@ -63,6 +74,8 @@ export function BetSlipProvider({ children }: { children: ReactNode }) {
         isOpen,
         setIsOpen,
         totalOdds,
+        combinationMode,
+        setCombinationMode,
       }}
     >
       {children}
