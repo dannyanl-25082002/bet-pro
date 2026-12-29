@@ -713,6 +713,7 @@ async function main() {
   const reference = `SMK${stamp}`;
   const depositBody = { amount: 400, method: "transfermovil", fromPhone: "5355550000", reference, proofImageUrl: PROOF };
   check("monto negativo se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, amount: -5, reference: `${reference}N` } })).status === 400);
+  check("depósito inferior al mínimo de 200 CUP se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, amount: 199.99, reference: `${reference}MIN` } })).status === 400);
   check("método inexistente se rechaza (400)", (await api("POST", "/api/deposits", { token, body: { ...depositBody, method: "paypal", reference: `${reference}M` } })).status === 400);
   const deposit = await api("POST", "/api/deposits", { token, body: depositBody });
   check("depósito válido responde 201", deposit.status === 201, deposit.data);
@@ -963,6 +964,7 @@ async function main() {
     const withdrawal = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 201) ?? withdrawalAttemptA;
     const withdrawalReplay = [withdrawalAttemptA, withdrawalAttemptB].find(result => result.status === 200) ?? withdrawalAttemptB;
     check("dos retiros simultáneos con la misma clave crean una sola reserva", withdrawal.status === 201 && withdrawalReplay.status === 200 && withdrawalReplay.data?.id === withdrawal.data?.id, { first: withdrawalAttemptA, second: withdrawalAttemptB });
+    check("retiro guarda comisión y neto calculados al 30%", Number(withdrawal.data?.feePercent) === 30 && Number(withdrawal.data?.feeAmount) === Number((withdrawAmount * 0.3).toFixed(2)) && Number(withdrawal.data?.netAmount) === Number((withdrawAmount * 0.7).toFixed(2)), { feePercent: withdrawal.data?.feePercent, feeAmount: withdrawal.data?.feeAmount, netAmount: withdrawal.data?.netAmount });
     const withdrawalConflict = await api("POST", "/api/withdrawals", { token, body: { ...withdrawalBody, notes: "contenido diferente" }, headers: { "Idempotency-Key": withdrawalKey } });
     check("reutilizar clave de retiro con otro contenido se rechaza (409)", withdrawalConflict.status === 409 && withdrawalConflict.data?.code === "IDEMPOTENCY_KEY_REUSED", withdrawalConflict.data);
     wallet = (await api("GET", "/api/wallet", { token })).data;
