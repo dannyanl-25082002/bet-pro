@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { db, eventsTable, leaguesTable, sportsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
+import { settleFinishedProviderEvent } from "./automatic-settlement";
 
 const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "football", slugs: ["futbol", "football", "soccer"] },
@@ -63,7 +64,22 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
         if (match.homeScore !== null && event.homeScore !== match.homeScore) updates.homeScore = match.homeScore;
         if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
 
-        if (["finished", "cancelled", "suspended"].includes(match.status)) {
+        if (match.status === "finished") {
+          // A final status without both scores is not enough to settle money.
+          if (match.homeScore === null || match.awayScore === null) {
+            if (event.status === "upcoming" || event.status === "live") {
+              await db.update(eventsTable).set({ status: "suspended", updatedAt: new Date() }).where(
+                and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
+              );
+            }
+            continue;
+          }
+          // This resolves score-based markets and leaves statistics-dependent markets for review.
+          await settleFinishedProviderEvent(event.id, match.homeScore, match.awayScore);
+          continue;
+        }
+
+        if (["cancelled", "suspended"].includes(match.status)) {
           if (event.status === "upcoming" || event.status === "live") updates.status = "suspended";
         } else if (match.status === "live" && event.status === "upcoming") {
           updates.status = "live";
