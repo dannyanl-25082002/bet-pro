@@ -7,7 +7,7 @@ ALTER TABLE events
 
 CREATE TABLE IF NOT EXISTS shared_bet_tickets (
   id bigserial PRIMARY KEY,
-  share_code varchar(10) NOT NULL UNIQUE,
+  share_code varchar(16) NOT NULL UNIQUE,
   bet_id integer NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
   owner_user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),
