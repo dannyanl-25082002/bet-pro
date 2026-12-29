@@ -11,7 +11,7 @@ const dateOnly = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-
 router.get("/today", async (_req, res) => {
   try {
     const combo = await db.execute(sql`SELECT id, combo_date AS "comboDate", title, description
-      FROM daily_combos WHERE status = 'published' AND combo_date = CURRENT_DATE LIMIT 1`);
+      FROM daily_combos WHERE status = 'published' AND combo_date = (now() AT TIME ZONE 'America/Havana')::date LIMIT 1`);
     if (!combo.rows.length) return res.json({ combo: null });
     const row = combo.rows[0] as { id: number; comboDate: string; title: string; description: string };
     const items = await db.execute(sql`SELECT i.event_id AS "eventId", i.market_id AS "marketId", i.odds_id AS "oddsId",
