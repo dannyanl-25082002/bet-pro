@@ -11,6 +11,7 @@ import { validateIdParam } from "../lib/input";
 import { recordFinancialOperation } from "../lib/financial-operations";
 import { fingerprintFinancialRequest, parseIdempotencyKey, IDEMPOTENCY_KEY_REQUIRED } from "../lib/financial-request-idempotency";
 import { calculateWinRate } from "../lib/bet-statistics";
+import { getSameEventConflict } from "../lib/bet-combination";
 
 const router = Router();
 router.param("id", validateIdParam);
@@ -103,6 +104,7 @@ router.get("/stats", requireAuth, async (req, res) => {
 router.post("/", requireAuth, async (req, res) => {
   try {
     const { type, amount, selections } = req.body;
+    const combinationMode = req.body?.combinationMode === "same_event" ? "same_event" : "standard";
     const promotionCode = typeof req.body?.promotionCode === "string" ? req.body.promotionCode.trim().toUpperCase() : "";
     if (promotionCode && !/^[A-Z0-9_-]{3,32}$/.test(promotionCode)) return res.status(400).json({ error: "Código promocional no válido" });
     if (!type || !amount || !selections?.length) {
@@ -137,6 +139,7 @@ router.post("/", requireAuth, async (req, res) => {
     if (!clientKey) return res.status(400).json({ error: IDEMPOTENCY_KEY_REQUIRED });
     const requestFingerprint = fingerprintFinancialRequest({
       type,
+      combinationMode,
       amount: stakeAmount.toFixed(2),
       promotionCode: promotionCode || null,
       selections: selections.map((sel: { oddsId?: unknown; oddsValue?: unknown }) => ({
@@ -182,6 +185,7 @@ router.post("/", requireAuth, async (req, res) => {
       oddsLabel: string;
       marketName: string;
       eventName: string;
+      marketType: string;
     }> = [];
     const seenEvents = new Set<number>();
     const currentOdds = new Map<number, number>();
@@ -194,7 +198,7 @@ router.post("/", requireAuth, async (req, res) => {
       const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, market.eventId)).limit(1);
       if (!event) return res.status(400).json({ error: "Evento no disponible" });
       if (!isEventBettable(event.status, event.startTime, now)) return res.status(400).json({ error: "Uno de los eventos ya no admite apuestas" });
-      if (seenEvents.has(event.id)) return res.status(400).json({ error: "No puedes combinar dos selecciones del mismo evento" });
+      if (seenEvents.has(event.id) && combinationMode !== "same_event") return res.status(400).json({ error: "No puedes combinar dos selecciones del mismo evento fuera de Crear combinada del partido" });
       seenEvents.add(event.id);
       const [homeTeam] = await db.select().from(teamsTable).where(eq(teamsTable.id, event.homeTeamId)).limit(1);
       const [awayTeam] = await db.select().from(teamsTable).where(eq(teamsTable.id, event.awayTeamId)).limit(1);
@@ -208,7 +212,19 @@ router.post("/", requireAuth, async (req, res) => {
         oddsLabel: odd.label,
         marketName: market.name,
         eventName: `${homeTeam?.name} vs ${awayTeam?.name}`,
+        marketType: market.type,
       });
+    }
+
+    if (combinationMode === "same_event") {
+      if (type !== "combined" || enrichedSelections.length < 2) return res.status(400).json({ error: "Crear combinada del partido necesita al menos dos selecciones" });
+      const conflict = getSameEventConflict(enrichedSelections.map(selection => ({
+        eventId: selection.eventId,
+        marketType: selection.marketType,
+        marketName: selection.marketName,
+        label: selection.oddsLabel,
+      })));
+      if (conflict) return res.status(400).json({ error: conflict, code: "SAME_EVENT_CONFLICT" });
     }
 
     // Confirmación de cuotas: el cliente envía la cuota que vio; si cambió y el operador no acepta cambios, se rechaza.

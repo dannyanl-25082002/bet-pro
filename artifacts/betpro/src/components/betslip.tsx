@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 
 export default function BetSlip() {
-  const { selections, removeSelection, updateOdds, clearSlip, isOpen, setIsOpen, totalOdds } = useBetSlip();
+  const { selections, removeSelection, updateOdds, clearSlip, isOpen, setIsOpen, totalOdds, combinationMode, setCombinationMode } = useBetSlip();
   const { isAuthenticated } = useAuth();
   const [stake, setStake] = useState("");
   const [promotionCode, setPromotionCode] = useState("");
@@ -47,8 +47,13 @@ export default function BetSlip() {
       toast({ title: "Monto requerido", description: "Ingresa un monto para apostar", variant: "destructive" });
       return;
     }
+    if (combinationMode === "same_event" && (selections.length < 2 || new Set(selections.map(item => item.eventId)).size !== 1)) {
+      toast({ title: "Combinada del partido inválida", description: "Selecciona al menos dos mercados compatibles del mismo partido.", variant: "destructive" });
+      return;
+    }
     const payload = {
       type: selections.length === 1 ? "single" as const : "combined" as const,
+      combinationMode: selections.length > 1 ? combinationMode : "standard",
       amount: stakeNum,
       ...(promotionCode.trim() ? { promotionCode: promotionCode.trim().toUpperCase() } : {}),
       selections: selections.map(s => ({
@@ -63,7 +68,7 @@ export default function BetSlip() {
     try {
       fingerprint = await fingerprintFinancialRequest(payload);
       const idempotencyKey = getFinancialRequestKey("bet", fingerprint);
-      await submitBet(payload, { headers: { "Idempotency-Key": idempotencyKey } });
+      await submitBet(payload as any, { headers: { "Idempotency-Key": idempotencyKey } });
       clearFinancialRequestKey("bet", fingerprint);
       queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
       queryClient.invalidateQueries({ queryKey: getGetBetsQueryKey() });
@@ -96,6 +101,14 @@ export default function BetSlip() {
           <button onClick={() => setIsOpen(false)}><X className="w-4 h-4 text-muted-foreground hover:text-foreground" /></button>
         </div>
       </div>
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">Tipo de combinada</span>
+        <div className="flex rounded-lg border border-border p-0.5 gap-0.5">
+          <button type="button" onClick={() => setCombinationMode("standard")} className={`px-2 py-1 rounded-md ${combinationMode === "standard" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Normal</button>
+          <button type="button" onClick={() => setCombinationMode("same_event")} className={`px-2 py-1 rounded-md ${combinationMode === "same_event" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Mismo partido</button>
+        </div>
+      </div>
+      {combinationMode === "same_event" && <p className="px-3 pt-2 text-[11px] text-muted-foreground">Solo permite selecciones compatibles del mismo partido.</p>}
       <div className="max-h-64 overflow-y-auto">
         {selections.map((sel: any) => (
           <div key={sel.oddsId} className="p-3 border-b border-border/50 flex items-start gap-2">
