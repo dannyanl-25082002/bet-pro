@@ -290,7 +290,9 @@ function SettleBox({ event, onDone }: { event: any; onDone: () => void }) {
     try {
       if (statisticsJson.trim()) { const parsed = JSON.parse(statisticsJson); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("JSON"); }
     } catch { return toast({ title: "Estadísticas no válidas", description: "Introduce un objeto JSON válido.", variant: "destructive" }); }
-    if (window.confirm(`Liquidar ${name} con resultado ${h} - ${a}.\n\nSe pagarán o cerrarán TODAS las apuestas de este evento. No se puede deshacer.`)) settle.mutate();
+    if (window.confirm(`Liquidar ${name} con resultado ${h} - ${a}.
+
+Se pagarán o cerrarán TODAS las apuestas de este evento. No se puede deshacer.`)) settle.mutate();
   };
 
   return (
@@ -470,7 +472,9 @@ export default function AdminEvents() {
   });
 
   const confirmCancel = (event: any) => {
-    if (window.confirm(`Cancelar ${event.homeTeam?.name} vs ${event.awayTeam?.name}.\n\nSe reembolsarán todas las apuestas pendientes de este evento. No se puede deshacer.`)) cancel.mutate(event.id);
+    if (window.confirm(`Cancelar ${event.homeTeam?.name} vs ${event.awayTeam?.name}.
+
+Se reembolsarán todas las apuestas pendientes de este evento. No se puede deshacer.`)) cancel.mutate(event.id);
   };
   const formatTime = (d: string) => new Date(d).toLocaleDateString("es-CU", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const busy = changeStatus.isPending || cancel.isPending;
@@ -488,7 +492,9 @@ export default function AdminEvents() {
 
         {showCreate && <CreateEventForm onCreated={(id) => { setShowCreate(false); setExpanded(id); }} />}
 
-        <DailyComboManager />\n\n        <ProviderCompetitionsPanel />
+        <DailyComboManager />
+
+        <ProviderCompetitionsPanel />
 
         {isLoading ? (
           <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <div key={i} className="bg-card border border-border rounded-lg h-16 animate-pulse" />)}</div>
