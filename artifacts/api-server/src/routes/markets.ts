@@ -7,7 +7,6 @@ import { describeDbError } from "../lib/db-errors";
 import type { Response } from "express";
 import { writeAudit } from "../lib/audit";
 import { isMarketAllowedForSport, MARKET_TYPES } from "../lib/market-compatibility";
-import { sportsTable } from "@workspace/db";
 
 const router = Router();
 router.param("id", validateIdParam);
