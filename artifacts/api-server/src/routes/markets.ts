@@ -28,13 +28,15 @@ function sportMarketKey(value: string): string {
   if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
   if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
   if (normalized.includes("box")) return "boxing";
-  return "football";
+  if (normalized.includes("futbol") || normalized.includes("football") || normalized.includes("soccer")) return "football";
+  return "unknown";
 }
 function allowedMarketsForSport(sport: string): string[] {
   switch (sportMarketKey(sport)) {
     case "basketball": case "baseball": return COMMON_SPORT_MARKETS;
     case "tennis": case "volleyball": case "mma": case "boxing": return ["winner", "custom"];
-    default: return MARKET_TYPES;
+    case "football": return MARKET_TYPES;
+    default: return ["winner", "custom"];
   }
 }
 
