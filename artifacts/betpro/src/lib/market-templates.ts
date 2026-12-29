@@ -230,7 +230,7 @@ export function buildSportMarket(
   };
   switch (id) {
     case "basketball_winner": case "tennis_winner": case "baseball_winner": case "volleyball_winner": case "combat_winner": case "unknown_winner":
-      return { type: "winner", name: key === "mma" || key === "boxing" ? "Ganador del combate" : "Ganador del partido", labels: ["Local", "Visitante"], manual: false };
+      return { type: "winner", name: key === "mma" || key === "boxing" ? "Ganador del combate" : "Ganador del partido", labels: key === "mma" || key === "boxing" ? ["Local", "Empate", "Visitante"] : ["Local", "Visitante"], manual: false };
     case "basketball_handicap": case "baseball_run_line": {
       if (line === undefined || !Number.isFinite(line)) return null;
       return { type: "handicap", name: key === "baseball" ? `Hándicap de carreras ${signed(line)}` : `Hándicap de puntos ${signed(line)}`, labels: [`Local ${signed(line)}`, `Visitante ${signed(-line)}`], manual: isManualLine(line) };
