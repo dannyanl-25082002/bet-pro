@@ -25,6 +25,7 @@ import cashoutRouter from "./cashout";
 import promotionsRouter from "./promotions";
 import adminBootstrapRouter from "./admin-bootstrap";
 import adminStaffRouter from "./admin-staff";
+import dailyCombosRouter from "./daily-combos";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -45,6 +46,7 @@ router.use("/markets", marketsRouter);
 router.use("/bets", betsRouter);
 router.use("/bets", cashoutRouter);
 router.use("/promotions", promotionsRouter);
+router.use("/daily-combos", dailyCombosRouter);
 router.use("/deposits", depositsRouter);
 router.use("/withdrawals", withdrawalsRouter);
 router.use("/notifications", notificationsRouter);
