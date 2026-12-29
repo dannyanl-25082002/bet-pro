@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getSameEventConflict } from "./bet-combination.js";
+import { getSameEventConflict } from "./bet-combination";
 
 test("permite una combinada del mismo partido con mercados compatibles", () => {
   assert.equal(getSameEventConflict([
