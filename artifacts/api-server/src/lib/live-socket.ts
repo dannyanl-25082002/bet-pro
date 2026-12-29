@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { refreshSelectedLiveEvents } from "./sportscore-live-sync";
 
-const clients = new Set<Duplex>;
+const clients = new Set<Duplex>();
 const MAX_CLIENTS = 100;
 let interval: ReturnType<typeof setInterval> | null = null;
 let running = false;
