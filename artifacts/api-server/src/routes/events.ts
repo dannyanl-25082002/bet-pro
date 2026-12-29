@@ -40,7 +40,7 @@ function readSettlementStatistics(value: unknown): SettlementStatistics | null {
     }
     result.playerStats = players;
   }
-  return result as SettlementStatistics;
+  if (Object.keys(result).length === 0) return null;\n  return result as SettlementStatistics;
 }
 
 function storedSettlementStatistics(value: string | null): SettlementStatistics | null {
