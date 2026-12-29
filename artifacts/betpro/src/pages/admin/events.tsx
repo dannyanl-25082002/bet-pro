@@ -185,8 +185,8 @@ function AddMarketForm({ eventId, sportName, onAdded }: { eventId: number; sport
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label>Tipo</Label>
-          <select className={selectClass} value={template} onChange={e => { setTemplate(e.target.value as TemplateId); setLine(""); setValues([]); }}>
-            {TEMPLATES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+          <select className={selectClass} value={selectedTemplate} onChange={e => { setTemplate(e.target.value); setLine(""); setValues([]); }}>
+            {templates.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
         </div>
         {meta.line && (
