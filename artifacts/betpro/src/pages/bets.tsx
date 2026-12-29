@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import ErrorState from "@/components/error-state";
 import CashoutAction from "@/components/cashout-action";
 import PromotionsBanner from "@/components/promotions-banner";
-import { TrendingUp, TrendingDown, Clock, CheckCircle, XCircle } from "lucide-react";
+import { TrendingUp, TrendingDown, Clock, CheckCircle, XCircle, Share2, Copy } from "lucide-react";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.ComponentType<any> }> = {
   pending: { label: "Pendiente", color: "text-yellow-400", icon: Clock },
@@ -15,6 +15,33 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
   cancelled: { label: "Cancelada", color: "text-muted-foreground", icon: XCircle },
   cashed_out: { label: "Cobrada", color: "text-blue-400", icon: CheckCircle },
 };
+
+
+function ShareTicket({ betId }: { betId: number }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const create = async () => {
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/bets/${betId}/share`, { method: "POST", credentials: "include" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "No se pudo compartir");
+      setCode(data.code);
+    } catch (err) { setError(err instanceof Error ? err.message : "No se pudo compartir"); }
+    finally { setBusy(false); }
+  };
+  const copy = async () => {
+    if (!code) return;
+    const url = `${window.location.origin}/shared-bets/${code}`;
+    try { await navigator.clipboard.writeText(url); } catch { setError("No se pudo copiar. Código: " + code); }
+  };
+  return <div className="flex flex-wrap items-center gap-2">
+    <button type="button" onClick={create} disabled={busy} className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"><Share2 className="w-3.5 h-3.5"/>{busy ? "Generando..." : "Compartir ticket"}</button>
+    {code && <><span className="font-mono text-xs font-bold">{code}</span><button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-primary"><Copy className="w-3.5 h-3.5"/>Copiar enlace</button></>}
+    {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+  </div>;
+}
 
 export default function BetsPage() {
   const [filter, setFilter] = useState("");
@@ -127,7 +154,7 @@ export default function BetsPage() {
                     <p className="text-xs text-muted-foreground">No hay detalles de selecciones disponibles para este registro.</p>
                   )}
                 </div>
-                {bet.status === "pending" && <CashoutAction betId={bet.id} onDone={() => { void refetch(); void refetchStats(); }} />}
+                <div className="flex flex-wrap items-center justify-between gap-3">{bet.status === "pending" && <CashoutAction betId={bet.id} onDone={() => { void refetch(); void refetchStats(); }} />}<ShareTicket betId={bet.id} /></div>
               </article>
             );
           })}
