@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, leaguesTable, sportsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, and, ilike, sql } from "drizzle-orm";
 import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOptionalUrl } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
