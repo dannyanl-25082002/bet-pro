@@ -184,7 +184,7 @@ export default function DepositPage() {
           <p className="font-semibold">Comisión y mínimo de depósito</p>
           <p>Depósito mínimo: <strong>{rules.minDeposit.toFixed(2)} CUP</strong>.</p>
           <p>Se descuenta una comisión del <strong>{rules.depositFeePercent}%</strong> al aprobar el depósito.</p>
-          <p>Ejemplo: por 200 CUP se descuentan 20 CUP y se acreditan 180 CUP.</p>
+          <p>Ejemplo con los valores actuales: por {rules.minDeposit.toFixed(2)} CUP se descuentan {(rules.minDeposit * rules.depositFeePercent / 100).toFixed(2)} CUP y se acreditan {(rules.minDeposit * (1 - rules.depositFeePercent / 100)).toFixed(2)} CUP.</p>
           {depositAmount > 0 && <div className="border-t border-border/60 pt-2 mt-2 text-xs space-y-1"><p>Importe enviado: {depositAmount.toFixed(2)} CUP</p><p>Comisión ({rules.depositFeePercent}%): {depositFee.toFixed(2)} CUP</p><p className="font-bold text-foreground">Acreditación estimada: {depositNet.toFixed(2)} CUP</p></div>}
         </div>
 
