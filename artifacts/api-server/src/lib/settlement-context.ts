@@ -29,12 +29,6 @@ function totalOutcome(label: string, total: number): Outcome {
   if (total === line) return "cancelled";
   return over ? (total > line ? "won" : "lost") : (total < line ? "won" : "lost");
 }
-function sideTotal(label: string, home: number, away: number): Outcome {
-  const value = normalize(label);
-  if (value.includes("local") || value.includes("home")) return totalOutcome(label, home);
-  if (value.includes("visitante") || value.includes("away")) return totalOutcome(label, away);
-  return "manual";
-}
 function playerOutcome(type: string, label: string, stats: SettlementStatistics): Outcome {
   const stat = type.replace(/^player_/, "");
   const match = label.match(/^(.+?)\s*(?:-|:)?\s*(over|under|mas de|menos de)\s*(-?\d+(?:[.,]\d+)?)$/i);
