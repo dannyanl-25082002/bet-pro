@@ -17,16 +17,35 @@ function handleDbError(err: unknown, res: Response, operation: "write" | "delete
   return true;
 }
 
-// GET /api/leagues
+// GET /api/leagues — mantiene compatibilidad legacy y ofrece paginación/búsqueda cuando se solicita.
 router.get("/", async (req, res) => {
   try {
-    const sportId = req.query.sportId ? parseInt(req.query.sportId as string) : undefined;
-    let query = db.select().from(leaguesTable).$dynamic();
-    if (sportId) query = query.where(eq(leaguesTable.sportId, sportId));
-    const leagues = await query.orderBy(leaguesTable.name);
+    const sportId = req.query.sportId ? Number.parseInt(String(req.query.sportId), 10) : undefined;
+    if (sportId !== undefined && (!Number.isInteger(sportId) || sportId <= 0)) return res.status(400).json({ error: "sportId no válido" });
+    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 80) : "";
+    const paginated = req.query.page !== undefined || req.query.limit !== undefined || Boolean(search);
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? "20"), 10) || 20));
+    const filters = [];
+    if (sportId) filters.push(eq(leaguesTable.sportId, sportId));
+    if (search) filters.push(ilike(leaguesTable.name, `%${search}%`));
+    const where = filters.length ? and(...filters) : undefined;
+    const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(leaguesTable).where(where);
+    let query = db.select({
+      id: leaguesTable.id, name: leaguesTable.name, externalId: leaguesTable.externalId,
+      sportId: leaguesTable.sportId, country: leaguesTable.country, logoUrl: leaguesTable.logoUrl,
+      isActive: leaguesTable.isActive, sportScoreSelected: leaguesTable.sportScoreSelected,
+      createdAt: leaguesTable.createdAt,
+      eventCount: sql<number>`(SELECT count(*)::int FROM events e WHERE e.league_id = ${leaguesTable.id} AND e.status IN ('upcoming','live'))`,
+    }).from(leaguesTable).$dynamic();
+    if (where) query = query.where(where);
+    query = query.orderBy(leaguesTable.name);
+    if (paginated) query = query.limit(limit).offset((page - 1) * limit);
+    const leagues = await query;
     const sports = await db.select().from(sportsTable);
     const sportMap = Object.fromEntries(sports.map(s => [s.id, s]));
-    return res.json(leagues.map(l => ({ ...l, sport: sportMap[l.sportId] })));
+    const data = leagues.map(l => ({ ...l, sport: sportMap[l.sportId] }));
+    return paginated ? res.json({ data, total, page, limit, pages: Math.ceil(total / limit) }) : res.json(data);
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
