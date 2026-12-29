@@ -6,6 +6,7 @@ import SportScoreAttribution from "@/components/sportscore-attribution";
 import { useGetFeaturedEvents, useGetLiveEvents, useGetEvents, useGetSports, useGetMarkets, customFetch } from "@workspace/api-client-react";
 import { Zap, TrendingUp, ChevronRight } from "lucide-react";
 import ErrorState from "@/components/error-state";
+import DailyCombo from "@/components/daily-combo";
 
 // Refresco automático de la portada (se pausa con la pestaña en segundo plano).
 const LIVE_REFRESH = { query: { refetchInterval: 30000 } as any };
@@ -77,7 +78,7 @@ export default function HomePage() {
 
   return (
     <Layout>
-      <div className="max-w-7xl mx-auto px-4 py-6 space-y-8">
+      <div className="max-w-7xl mx-auto px-4 py-6 space-y-8">\n        <DailyCombo />
         {featuredError && !featuredEvents && <ErrorState message="No se pudieron cargar los eventos." onRetry={() => refetchFeatured()} />}
         {/* Hero / Live banner */}
         {liveEvents.length > 0 && (
