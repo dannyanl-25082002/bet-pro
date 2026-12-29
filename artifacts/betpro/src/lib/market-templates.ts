@@ -191,19 +191,20 @@ const SPORT_TEMPLATES: Record<string, SportMarketTemplate[]> = {
 };
 
 export function normalizeSportKey(value: string): string {
-  const normalized = value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const normalized = value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
   if (normalized.includes("basket") || normalized.includes("balonc")) return "basketball";
   if (normalized.includes("tenis") || normalized.includes("tennis")) return "tennis";
   if (normalized.includes("baseball") || normalized.includes("beisbol") || normalized.includes("béisbol")) return "baseball";
   if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
   if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
   if (normalized.includes("box")) return "boxing";
-  return "football";
+  if (normalized.includes("futbol") || normalized.includes("football") || normalized.includes("soccer")) return "football";
+  return "unknown";
 }
 
 export function getSportMarketTemplates(sportName: string): SportMarketTemplate[] {
   const key = normalizeSportKey(sportName);
-  return key === "football" ? TEMPLATES : SPORT_TEMPLATES[key] ?? SPORT_TEMPLATES.mma;
+  return key === "football" ? TEMPLATES : SPORT_TEMPLATES[key] ?? [{ id: "unknown_winner", label: "Ganador del evento" }, { id: "unknown_custom", label: "Mercado personalizado (manual)" }];
 }
 
 export function buildSportMarket(
@@ -214,7 +215,7 @@ export function buildSportMarket(
   const key = normalizeSportKey(sportName);
   if (key === "football") return buildMarket(id as TemplateId, options);
   const line = options.line;
-  const overUnder = (name: string, unit: string): BuiltMarket | null => {
+  const overUnder = (name: string): BuiltMarket | null => {
     if (line === undefined || !Number.isFinite(line) || line <= 0) return null;
     return { type: "over_under", name: `${name} ${line}`, labels: [`Más de ${line}`, `Menos de ${line}`], manual: isManualLine(line) };
   };
@@ -223,18 +224,19 @@ export function buildSportMarket(
     const label = side === "home" ? "Local" : "Visitante";
     return { type: side === "home" ? "team_total_home" : "team_total_away", name: `${unit} del ${label.toLowerCase()} ${line}`, labels: [`Más de ${line}`, `Menos de ${line}`], manual: isManualLine(line) };
   };
-  const manual = (name: string, labels = options.customLabels?.filter(Boolean) ?? ["Opción 1", "Opción 2"]): BuiltMarket => ({
-    type: "custom", name, labels, manual: true,
-  });
+  const manual = (name: string, labels?: string[]): BuiltMarket => {
+    const supplied = options.customLabels?.filter(Boolean);
+    return { type: "custom", name, labels: labels ?? (supplied?.length ? supplied : ["Opción 1", "Opción 2"]), manual: true };
+  };
   switch (id) {
-    case "basketball_winner": case "tennis_winner": case "baseball_winner": case "volleyball_winner": case "combat_winner":
+    case "basketball_winner": case "tennis_winner": case "baseball_winner": case "volleyball_winner": case "combat_winner": case "unknown_winner":
       return { type: "winner", name: key === "mma" || key === "boxing" ? "Ganador del combate" : "Ganador del partido", labels: ["Local", "Visitante"], manual: false };
     case "basketball_handicap": case "baseball_run_line": {
       if (line === undefined || !Number.isFinite(line)) return null;
       return { type: "handicap", name: key === "baseball" ? `Hándicap de carreras ${signed(line)}` : `Hándicap de puntos ${signed(line)}`, labels: [`Local ${signed(line)}`, `Visitante ${signed(-line)}`], manual: isManualLine(line) };
     }
-    case "basketball_total_points": return overUnder("Total de puntos", "puntos");
-    case "baseball_total_runs": return overUnder("Total de carreras", "carreras");
+    case "basketball_total_points": return overUnder("Total de puntos");
+    case "baseball_total_runs": return overUnder("Total de carreras");
     case "basketball_home_points": return teamTotal("home", "Puntos");
     case "basketball_away_points": return teamTotal("away", "Puntos");
     case "baseball_home_runs": return teamTotal("home", "Carreras");
@@ -258,6 +260,7 @@ export function buildSportMarket(
     case "baseball_custom": return manual(options.customName?.trim() || "Mercado especial de béisbol");
     case "volleyball_custom": return manual(options.customName?.trim() || "Mercado especial de voleibol");
     case "combat_custom": return manual(options.customName?.trim() || "Mercado especial de combate");
+    case "unknown_custom": return manual(options.customName?.trim() || "Mercado personalizado");
     default: return null;
   }
 }
