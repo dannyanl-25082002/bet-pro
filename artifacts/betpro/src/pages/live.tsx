@@ -1,11 +1,13 @@
 import Layout from "@/components/layout";
 import EventCard from "@/components/event-card";
-import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";\nimport { useLiveSocket } from "@/lib/use-live-socket";
+import { useGetLiveEvents, useGetMarkets } from "@workspace/api-client-react";
+import { useLiveSocket } from "@/lib/use-live-socket";
 
 const LIVE_REFRESH = { query: { refetchInterval: 15_000, refetchIntervalInBackground: false, staleTime: 10_000 } } as any;
 const MARKETS_REFRESH = { query: { refetchInterval: 30_000, refetchIntervalInBackground: false, staleTime: 15_000 } } as any;
 
-export default function LivePage() {\n  useLiveSocket();
+export default function LivePage() {
+  useLiveSocket();
   const { data: liveEvents, isLoading, isFetching, dataUpdatedAt } = useGetLiveEvents(LIVE_REFRESH);
   const { data: markets } = useGetMarkets({}, MARKETS_REFRESH);
 
