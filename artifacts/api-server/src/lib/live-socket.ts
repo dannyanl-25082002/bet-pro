@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { refreshSelectedLiveEvents } from "./sportscore-live-sync";
 
-const clients = new Set<Socket>();
+const clients = new Set<Duplex>;
 const MAX_CLIENTS = 100;
 let interval: ReturnType<typeof setInterval> | null = null;
 let running = false;
@@ -23,7 +23,7 @@ function frame(value: unknown): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-function send(socket: Socket, payload: unknown) {
+function send(socket: Duplex, payload: unknown) {
   if (socket.destroyed || socket.writableLength > 1_000_000) {
     socket.destroy();
     clients.delete(socket);
