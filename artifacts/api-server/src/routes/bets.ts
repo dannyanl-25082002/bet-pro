@@ -418,7 +418,7 @@ router.post("/:id/share", requireAuth, async (req, res) => {
     if (!bet) return res.status(404).json({ error: "Apuesta no encontrada" });
     const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
     if (!selections.length) return res.status(409).json({ error: "El ticket no contiene selecciones para compartir" });
-    const code = randomBytes(8).toString("hex").toUpperCase().slice(0, 10);
+    const code = randomBytes(8).toString("hex").toUpperCase();
     const inserted = await db.execute(sql`INSERT INTO shared_bet_tickets (share_code, bet_id, owner_user_id, expires_at)
       VALUES (${code}, ${betId}, ${req.userId}, NOW() + INTERVAL '30 days')
       RETURNING share_code, expires_at`);
@@ -433,7 +433,7 @@ router.post("/:id/share", requireAuth, async (req, res) => {
 router.get("/shared/:code", async (req, res) => {
   try {
     const code = String(req.params.code ?? "").trim().toUpperCase();
-    if (!/^[A-F0-9]{10}$/.test(code)) return res.status(404).json({ error: "Código no válido o expirado" });
+    if (!/^[A-F0-9]{16}$/.test(code)) return res.status(404).json({ error: "Código no válido o expirado" });
     const shared = await db.execute(sql`SELECT b.type, b.total_odds, b.status, b.created_at, s.expires_at
       FROM shared_bet_tickets s JOIN bets b ON b.id = s.bet_id
       WHERE s.share_code = ${code} AND s.revoked_at IS NULL AND s.expires_at > NOW() LIMIT 1`);
