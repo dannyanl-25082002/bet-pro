@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { db, marketsTable, oddsTable, eventsTable } from "@workspace/db";
+import { db, marketsTable, oddsTable, eventsTable, sportsTable } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
 import { requirePermission } from "../middlewares/auth.middleware";
 import { validateIdParam, parseId, cleanString, parseOdds } from "../lib/input";
@@ -18,6 +18,25 @@ const MARKET_TYPES = [
   "half_time_result", "half_result", "half_totals", "goals_both_halves",
   "first_half_corners", "second_half_corners", "player_stats", "player_goals", "player_cards", "player_shots",
 ];
+
+const COMMON_SPORT_MARKETS = ["winner", "over_under", "handicap", "team_total_home", "team_total_away", "custom"];
+function sportMarketKey(value: string): string {
+  const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (normalized.includes("basket") || normalized.includes("balonc")) return "basketball";
+  if (normalized.includes("tenis") || normalized.includes("tennis")) return "tennis";
+  if (normalized.includes("beisbol") || normalized.includes("baseball")) return "baseball";
+  if (normalized.includes("volley") || normalized.includes("voleib")) return "volleyball";
+  if (normalized.includes("mma") || normalized.includes("artes marciales")) return "mma";
+  if (normalized.includes("box")) return "boxing";
+  return "football";
+}
+function allowedMarketsForSport(sport: string): string[] {
+  switch (sportMarketKey(sport)) {
+    case "basketball": case "baseball": return COMMON_SPORT_MARKETS;
+    case "tennis": case "volleyball": case "mma": case "boxing": return ["winner", "custom"];
+    default: return MARKET_TYPES;
+  }
+}
 
 function handleDbError(err: unknown, res: Response, operation: "write" | "delete" = "write"): boolean {
   const described = describeDbError(err, operation);
@@ -67,6 +86,13 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     const type = req.body?.type;
     if (!eventId || !name || typeof type !== "string" || !MARKET_TYPES.includes(type)) {
       return res.status(400).json({ error: "eventId, type (válido) y name son requeridos" });
+    }
+    const [eventSport] = await db.select({ name: sportsTable.name, slug: sportsTable.slug })
+      .from(eventsTable).innerJoin(sportsTable, eq(eventsTable.sportId, sportsTable.id))
+      .where(eq(eventsTable.id, eventId)).limit(1);
+    if (!eventSport) return res.status(404).json({ error: "Evento no encontrado" });
+    if (!allowedMarketsForSport(`${eventSport.slug} ${eventSport.name}`).includes(type)) {
+      return res.status(422).json({ error: "Este mercado no corresponde al deporte del evento" });
     }
     const oddsInput = req.body?.odds;
     const parsedOdds: Array<{ label: string; value: number }> = [];
