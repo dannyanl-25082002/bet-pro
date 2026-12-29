@@ -84,13 +84,14 @@ export async function settleFinishedProviderEvent(
   const marketById = new Map(markets.map(market => [market.id, market]));
   const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
 
+  let pendingManualSelections = 0;
   for (const selection of selections) {
     if (selection.status !== "pending") continue;
     const market = marketById.get(selection.marketId);
     const outcome = market
       ? resolveSelectionWithStatistics(market.type, selection.oddsLabel, homeScore, awayScore, null)
       : "manual";
-    if (outcome === "manual") continue;
+    if (outcome === "manual") { pendingManualSelections++; continue; }
     await db.update(betSelectionsTable).set({ status: outcome })
       .where(and(eq(betSelectionsTable.id, selection.id), eq(betSelectionsTable.status, "pending")));
   }
@@ -113,7 +114,7 @@ export async function settleFinishedProviderEvent(
       metadata: {
         source: "sportscore",
         automatic: true,
-        pendingManualSelections: selections.filter(selection => selection.status === "pending").length,
+        pendingManualSelections,
         statisticsProvided: false,
       },
     });
