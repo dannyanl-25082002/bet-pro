@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomBytes } from "node:crypto";
 import { db, betsTable, betSelectionsTable, betFundingAllocationsTable, userPaymentBalancesTable, usersTable, oddsTable, marketsTable, eventsTable, teamsTable, transactionsTable, settingsTable } from "@workspace/db";
 import { eq, and, desc, sql, inArray, gte } from "drizzle-orm";
 import { requireAuth, requireAdmin } from "../middlewares/auth.middleware";
