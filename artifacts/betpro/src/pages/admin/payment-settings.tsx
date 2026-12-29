@@ -83,7 +83,7 @@ export default function AdminPaymentSettings() {
               <div className="space-y-1"><Label>Mínimo de retiro (CUP)</Label><Input type="number" min="0.01" step="0.01" value={form.financialRules.minWithdrawal} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, minWithdrawal: Number(e.target.value) } }))} /></div>
               <div className="space-y-1"><Label>Comisión de retiro (%)</Label><Input type="number" min="0" max="100" step="0.01" value={form.financialRules.withdrawalFeePercent} onChange={e => setForm(v => ({ ...v, financialRules: { ...v.financialRules, withdrawalFeePercent: Number(e.target.value) } }))} /></div>
             </div>
-            <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">Ejemplo: depósito de 200 CUP acredita 180 CUP; retiro de 300 CUP descuenta 300 CUP y paga 210 CUP.</div>
+            <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">Con los valores configurados: un depósito mínimo de {form.financialRules.minDeposit.toFixed(2)} CUP acredita {(form.financialRules.minDeposit * (1 - form.financialRules.depositFeePercent / 100)).toFixed(2)} CUP; un retiro mínimo de {form.financialRules.minWithdrawal.toFixed(2)} CUP paga {(form.financialRules.minWithdrawal * (1 - form.financialRules.withdrawalFeePercent / 100)).toFixed(2)} CUP.</div>
           </section>
 
           {/* TRANSFERMÓVIL */}
