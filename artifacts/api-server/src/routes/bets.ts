@@ -48,7 +48,20 @@ router.get("/", requireAuth, async (req, res) => {
     const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(betsTable).where(where);
     const rows = await db.select().from(betsTable).where(where)
       .orderBy(desc(betsTable.createdAt)).limit(limitNum).offset((pageNum - 1) * limitNum);
-    return res.json({ data: rows.map(formatBet), total: count, page: pageNum, limit: limitNum });
+    const selections = rows.length
+      ? await db.select().from(betSelectionsTable).where(inArray(betSelectionsTable.betId, rows.map((bet) => bet.id)))
+      : [];
+    const selectionsByBet = new Map<number, typeof selections>();
+    for (const selection of selections) {
+      const current = selectionsByBet.get(selection.betId) ?? [];
+      current.push(selection);
+      selectionsByBet.set(selection.betId, current);
+    }
+    const data = rows.map((bet) => ({
+      ...formatBet(bet),
+      selections: selectionsByBet.get(bet.id) ?? [],
+    }));
+    return res.json({ data, total: count, page: pageNum, limit: limitNum });
   } catch (err) {
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
