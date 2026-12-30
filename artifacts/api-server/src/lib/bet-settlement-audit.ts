@@ -5,7 +5,8 @@ export type SettlementAuditAction =
   | "event_settled"
   | "event_cancelled"
   | "selection_resolved"
-  | "bet_manually_settled";
+  | "bet_manually_settled"
+  | "provider_result_review";
 
 export async function recordBetSettlementAudit(
   tx: any,
