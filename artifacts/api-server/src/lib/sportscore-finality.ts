@@ -10,6 +10,7 @@ export type ProviderFinality = {
   statusText: string;
   revision: number;
   settlementStartedAt?: string;
+  settlementLeaseUntil?: string;
 };
 
 export function readProviderMetadata(value: string | null): Record<string, unknown> {
@@ -36,6 +37,7 @@ export function readProviderFinality(metadata: Record<string, unknown>): Provide
     || typeof row.statusText !== "string"
     || !Number.isSafeInteger(row.revision) || Number(row.revision) < 1) return null;
   if (row.settlementStartedAt !== undefined && (typeof row.settlementStartedAt !== "string" || !Number.isFinite(Date.parse(row.settlementStartedAt)))) return null;
+  if (row.settlementLeaseUntil !== undefined && (typeof row.settlementLeaseUntil !== "string" || !Number.isFinite(Date.parse(row.settlementLeaseUntil)))) return null;
   return row as ProviderFinality;
 }
 
@@ -46,7 +48,9 @@ export function isProviderFinalityMature(finality: ProviderFinality, now = Date.
 
 /** A claimed final result remains eligible for retry after a process interruption. */
 export function isProviderSettlementResumable(finality: ProviderFinality, now = Date.now()): boolean {
-  return Boolean(finality.settlementStartedAt) && isProviderFinalityMature(finality, now);
+  return Boolean(finality.settlementStartedAt)
+    && isProviderFinalityMature(finality, now)
+    && (!finality.settlementLeaseUntil || Date.parse(finality.settlementLeaseUntil) <= now);
 }
 
 export function updateProviderFinality(
