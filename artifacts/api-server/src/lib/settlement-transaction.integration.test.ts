@@ -386,3 +386,82 @@ test("automatic settlement interruption rolls back real selection, bet and walle
     if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
   }
 });
+
+
+test("a correction arriving after settlement is audited without changing the settled event", { skip: !process.env.DATABASE_URL }, async () => {
+  const { db, sportsTable, leaguesTable, teamsTable, eventsTable } = await import("@workspace/db");
+  const { sql } = await import("drizzle-orm");
+  const { saveProviderIncident } = await import("./sportscore-live-sync");
+  const suffix = randomUUID();
+  let sportId: number | undefined;
+  let leagueId: number | undefined;
+  let homeTeamId: number | undefined;
+  let awayTeamId: number | undefined;
+  let eventId: number | undefined;
+  try {
+    const [sport] = await db.insert(sportsTable).values({
+      name: "Post-settlement review " + suffix,
+      slug: "post-settlement-review-" + suffix,
+      icon: "test",
+    }).returning({ id: sportsTable.id });
+    sportId = sport.id;
+    const [league] = await db.insert(leaguesTable).values({
+      name: "Post-settlement review " + suffix, sportId, country: "Test",
+    }).returning({ id: leaguesTable.id });
+    leagueId = league.id;
+    const [home] = await db.insert(teamsTable).values({
+      name: "Review home " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    homeTeamId = home.id;
+    const [away] = await db.insert(teamsTable).values({
+      name: "Review away " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    awayTeamId = away.id;
+
+    const metadata = {
+      providerFinality: {
+        provider: "SportScore", externalId: "post-settlement-" + suffix,
+        homeScore: 2, awayScore: 1,
+        firstSeenAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        lastSeenAt: new Date().toISOString(), statusText: "Finished", revision: 1,
+      },
+    };
+    const [event] = await db.insert(eventsTable).values({
+      sportId, leagueId, homeTeamId, awayTeamId,
+      startTime: new Date(Date.now() - 90 * 60_000),
+      status: "finished", homeScore: 2, awayScore: 1,
+      sportDetails: JSON.stringify(metadata),
+    }).returning({ id: eventsTable.id });
+    eventId = event.id;
+
+    await saveProviderIncident(eventId, "suspended", metadata, "providerResultIssues", {
+      provider: "SportScore",
+      externalId: "post-settlement-" + suffix,
+      reportedHomeScore: 3,
+      reportedAwayScore: 1,
+      reason: "provider_result_changed_during_settlement",
+      detectedAt: new Date().toISOString(),
+    }, JSON.stringify(metadata));
+
+    const [stored] = await db.select().from(eventsTable)
+      .where(sql`${eventsTable.id} = ${eventId}`).limit(1);
+    const updated = JSON.parse(stored.sportDetails ?? "{}") as Record<string, unknown>;
+    assert.equal(stored.status, "finished");
+    assert.equal(stored.homeScore, 2);
+    assert.equal(stored.awayScore, 1);
+    assert.equal(updated.providerResultReviewRequired, true);
+    assert.ok(Array.isArray(updated.providerResultReviews));
+    const audit = await db.execute(sql`SELECT id FROM bet_settlement_audit
+      WHERE event_id = ${eventId} AND action = 'provider_result_review'`);
+    assert.equal(audit.rows.length, 1);
+  } finally {
+    if (eventId !== undefined) {
+      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
+      await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
+    }
+    if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
+    if (awayTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${awayTeamId}`);
+    if (leagueId !== undefined) await db.delete(leaguesTable).where(sql`${leaguesTable.id} = ${leagueId}`);
+    if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
+  }
+});
