@@ -77,6 +77,8 @@ jobs:
           node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
           curl -fsS http://localhost:3000/api/readyz
+      - name: Pruebas de caché compartida y cuota concurrente de SportScore
+        run: pnpm --filter @workspace/api-server run test
           curl -fsS -D api-headers.txt -o /dev/null http://localhost:3000/api/readyz
           grep -qi "^content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" api-headers.txt
       - name: Datos de ejemplo y administrador
