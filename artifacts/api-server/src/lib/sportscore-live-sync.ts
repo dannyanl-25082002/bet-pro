@@ -1,7 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, eventsTable, leaguesTable, sportsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
-import { settleFinishedProviderEvent } from "./automatic-settlement";
 
 const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "football", slugs: ["futbol", "football", "soccer"] },
@@ -65,17 +64,24 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
         if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
 
         if (match.status === "finished") {
-          // A final status without both scores is not enough to settle money.
-          if (match.homeScore === null || match.awayScore === null) {
-            if (event.status === "upcoming" || event.status === "live") {
-              await db.update(eventsTable).set({ status: "suspended", updatedAt: new Date() }).where(
-                and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
-              );
+          // SportScore is an information source only. A provider result never triggers
+          // bet settlement or wallet changes; final scores are held for administrator review.
+          if (event.status === "suspended"
+            && event.homeScore === match.homeScore
+            && event.awayScore === match.awayScore) continue;
+          if (event.status === "upcoming" || event.status === "live") {
+            const finalUpdates: Record<string, unknown> = {
+              status: "suspended",
+              updatedAt: new Date(),
+            };
+            if (match.homeScore !== null && match.awayScore !== null) {
+              finalUpdates.homeScore = match.homeScore;
+              finalUpdates.awayScore = match.awayScore;
             }
-            continue;
+            await db.update(eventsTable).set(finalUpdates).where(
+              and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
+            );
           }
-          // This resolves score-based markets and leaves statistics-dependent markets for review.
-          await settleFinishedProviderEvent(event.id, match.homeScore, match.awayScore);
           continue;
         }
 
