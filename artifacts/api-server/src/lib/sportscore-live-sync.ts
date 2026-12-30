@@ -63,7 +63,10 @@ async function saveProviderIncident(
     if (current.status !== status && !afterSettlement) return;
     const currentMetadata = readProviderMetadata(current.sportDetails);
     const targetKey = afterSettlement ? "providerResultReviews" : key;
-    const reviewRequired = afterSettlement || incident.reason === "provider_result_changed_during_settlement" || incident.reason === "result_changed_after_settlement";
+    const reviewRequired = (current.status === "finished" && targetKey === "providerResultReviews")
+      || afterSettlement
+      || incident.reason === "provider_result_changed_during_settlement"
+      || incident.reason === "result_changed_after_settlement";
     const nextMetadata = {
       ...currentMetadata,
       ...(reviewRequired ? { providerResultReviewRequired: true } : {}),
@@ -216,14 +219,26 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
               reason: !participantsMatch ? "participant_mismatch" : "incomplete_score",
               detectedAt: new Date().toISOString(),
             };
-            await db.update(eventsTable).set({
+            const [savedIssue] = await db.update(eventsTable).set({
               status: "suspended",
               sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
               updatedAt: new Date(),
             }).where(and(
               eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
               event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-            ));
+            )).returning({ id: eventsTable.id });
+            if (!savedIssue) {
+              const [latest] = await db.select().from(eventsTable)
+                .where(eq(eventsTable.id, event.id)).limit(1);
+              if (latest?.status === "finished") {
+                await saveProviderIncident(latest.id, "finished", readProviderMetadata(latest.sportDetails),
+                  "providerResultReviews", {
+                    ...issue,
+                    reason: "result_changed_after_settlement",
+                    settlementUnaffected: true,
+                  }, latest.sportDetails);
+              }
+            }
             continue;
           }
 
