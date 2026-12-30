@@ -43,7 +43,7 @@ function appendRecent(items: unknown, item: Record<string, unknown>): Record<str
 
 async function saveProviderIncident(
   eventId: number,
-  status: string,
+  status: typeof eventsTable.$inferSelect.status,
   metadata: Record<string, unknown>,
   key: "providerResultReviews" | "providerResultIssues",
   incident: Record<string, unknown>,
@@ -257,7 +257,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
         }
 
         // Never let a non-final or stale in-play status reopen or rewrite a result under review.
-        if (event.status === "finished" || event.status === "suspended" || event.status === "cancelled") continue;
+        if (event.status === "finished" || event.status === "suspended") continue;
         if (!participantsMatch) continue;
 
         const updates: Record<string, unknown> = {};
