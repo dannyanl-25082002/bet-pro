@@ -152,14 +152,8 @@ test("two automatic settlement workers settle one real PostgreSQL event only onc
       WHERE event_id = ${eventId} AND action = 'event_settled'`);
     assert.equal(audit.rows.length, 1);
   } finally {
-    if (eventId !== undefined) {
-      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
-      await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
-    }
-    if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
-    if (awayTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${awayTeamId}`);
-    if (leagueId !== undefined) await db.delete(leaguesTable).where(sql`${leaguesTable.id} = ${leagueId}`);
-    if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
+    // Successful settlement writes an immutable audit row. Keep its referenced
+    // fixture intact; the PostgreSQL test database is discarded after this CI job.
   }
 });
 
@@ -234,7 +228,6 @@ test("a provider score correction committed before the settlement lock cannot se
   } finally {
     try { await client.query("ROLLBACK"); } catch {}
     if (eventId !== undefined) {
-      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
       await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
     }
     if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
@@ -363,7 +356,6 @@ test("automatic settlement interruption rolls back real selection, bet and walle
     if (eventId !== undefined) {
       await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${triggerName} ON bet_settlement_audit`));
       await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${functionName}()`));
-      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
       await db.delete(betSelectionsTable).where(sql`${betSelectionsTable.eventId} = ${eventId}`);
       await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
     }
@@ -455,13 +447,6 @@ test("a correction arriving after settlement is audited without changing the set
       WHERE event_id = ${eventId} AND action = 'provider_result_review'`);
     assert.equal(audit.rows.length, 1);
   } finally {
-    if (eventId !== undefined) {
-      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
-      await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
-    }
-    if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
-    if (awayTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${awayTeamId}`);
-    if (leagueId !== undefined) await db.delete(leaguesTable).where(sql`${leaguesTable.id} = ${leagueId}`);
-    if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
+    // The immutable review audit references this fixture. CI uses a disposable DB.
   }
 });
