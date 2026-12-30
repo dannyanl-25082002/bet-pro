@@ -64,11 +64,38 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
         if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
 
         if (match.status === "finished") {
-          // SportScore is an information source only. A provider result never triggers
-          // bet settlement or wallet changes; final scores are held for administrator review.
-          if (event.status === "suspended"
-            && event.homeScore === match.homeScore
-            && event.awayScore === match.awayScore) continue;
+          // Provider scores are provisional until an administrator confirms them.
+          // Once suspended, never overwrite the stored review/settlement score.
+          if (event.status === "suspended") {
+            const hasCompleteProviderScore = match.homeScore !== null && match.awayScore !== null;
+            const differs = hasCompleteProviderScore
+              && (event.homeScore !== match.homeScore || event.awayScore !== match.awayScore);
+            if (differs) {
+              let metadata: Record<string, unknown> = {};
+              try {
+                const parsed = JSON.parse(event.sportDetails ?? "{}");
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed;
+                else metadata = { sourceDetails: event.sportDetails };
+              } catch { metadata = { sourceDetails: event.sportDetails }; }
+              const prior = Array.isArray(metadata.providerResultReviews) ? metadata.providerResultReviews : [];
+              const review = {
+                provider: "SportScore",
+                reportedHomeScore: match.homeScore,
+                reportedAwayScore: match.awayScore,
+                storedHomeScore: event.homeScore,
+                storedAwayScore: event.awayScore,
+                detectedAt: new Date().toISOString(),
+              };
+              const next = [...prior.filter((item: any) =>
+                item?.reportedHomeScore !== review.reportedHomeScore
+                || item?.reportedAwayScore !== review.reportedAwayScore), review].slice(-10);
+              await db.update(eventsTable).set({
+                sportDetails: JSON.stringify({ ...metadata, providerResultReviews: next }),
+                updatedAt: new Date(),
+              }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, "suspended")));
+            }
+            continue;
+          }
           if (event.status === "upcoming" || event.status === "live") {
             const finalUpdates: Record<string, unknown> = {
               status: "suspended",
