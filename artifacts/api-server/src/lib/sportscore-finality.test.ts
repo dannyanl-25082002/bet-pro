@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   SPORT_SCORE_FINALITY_GRACE_MS,
   isProviderFinalityMature,
+  isProviderSettlementResumable,
   readProviderFinality,
   updateProviderFinality,
 } from "./sportscore-finality";
@@ -54,4 +55,15 @@ test("malformed provider finality metadata is rejected", () => {
   assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 1.5 } }), null);
   assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: Number.NaN } }), null);
   assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementStartedAt: "invalid" } }), null);
+});
+
+
+test("a claimed mature settlement remains eligible for recovery after interruption", () => {
+  const startedAt = new Date("2026-12-30T12:04:00.000Z");
+  const { finality } = updateProviderFinality({}, {
+    externalId: "fixture-recovery", homeScore: 3, awayScore: 0, statusText: "Finished",
+  }, new Date("2026-12-30T12:00:00.000Z"));
+  const claimed = { ...finality, settlementStartedAt: startedAt.toISOString() };
+  assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:04:59.999Z")), false);
+  assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:05:00.000Z")), true);
 });
