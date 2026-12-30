@@ -101,6 +101,24 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
           && normalize(homeTeam.name) === normalize(match.home)
           && normalize(awayTeam.name) === normalize(match.away));
 
+        // A cancelled event may already have refunded its bets. A later provider
+        // status correction must never reopen it or settle those refunded wagers.
+        if (event.status === "cancelled") {
+          if (match.status === "finished") {
+            const metadata = readProviderMetadata(event.sportDetails);
+            await saveProviderIncident(event.id, "cancelled", metadata, "providerResultIssues", {
+              provider: "SportScore",
+              externalId: match.externalId,
+              reportedHomeScore: match.homeScore,
+              reportedAwayScore: match.awayScore,
+              reason: "provider_finished_after_event_cancelled",
+              detectedAt: new Date().toISOString(),
+              settlementUnaffected: true,
+            }, event.sportDetails);
+          }
+          continue;
+        }
+
         if (match.status === "finished") {
           const metadata = readProviderMetadata(event.sportDetails);
           const hasCompleteScore = match.homeScore !== null && Number.isSafeInteger(match.homeScore)
