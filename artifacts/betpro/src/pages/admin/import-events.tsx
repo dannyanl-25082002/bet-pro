@@ -35,6 +35,7 @@ const formatDate = (value: string | null) => value
   : "Fecha no disponible";
 
 function TeamMark({ name, logo }: { name: string; logo: string | null }) {
+  const [imageFailed, setImageFailed] = useState(false);
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0] ?? "").join("").toUpperCase() || "?";
   return (
     <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted/60 sm:h-14 sm:w-14">
