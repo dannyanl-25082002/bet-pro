@@ -55,6 +55,7 @@ test("malformed provider finality metadata is rejected", () => {
   assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 1.5 } }), null);
   assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: Number.NaN } }), null);
   assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementStartedAt: "invalid" } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementLeaseUntil: "invalid" } }), null);
 });
 
 
@@ -66,4 +67,7 @@ test("a claimed mature settlement remains eligible for recovery after interrupti
   const claimed = { ...finality, settlementStartedAt: startedAt.toISOString() };
   assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:04:59.999Z")), false);
   assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:05:00.000Z")), true);
+  const leased = { ...claimed, settlementLeaseUntil: "2026-12-30T12:07:00.000Z" };
+  assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:06:59.999Z")), false);
+  assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:07:00.000Z")), true);
 });
