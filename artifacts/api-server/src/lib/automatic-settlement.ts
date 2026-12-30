@@ -66,6 +66,22 @@ export async function settleFinishedProviderEvent(
     || !Number.isSafeInteger(awayScore) || awayScore < 0
     || !providerExternalId.trim()) return "not_ready";
 
+  // Fast preflight avoids touching legacy funding allocation rows for events
+  // that are not eligible. All conditions are revalidated under the row lock below.
+  const [candidate] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
+  if (!candidate || candidate.status === "finished" || candidate.status === "cancelled") return "already";
+  if (candidate.status !== "suspended") return "not_ready";
+  if (candidate.homeScore !== homeScore || candidate.awayScore !== awayScore) return "score_conflict";
+  const candidateMetadata = readProviderMetadata(candidate.sportDetails);
+  const candidateFinality = readProviderFinality(candidateMetadata);
+  if (candidateMetadata.providerResultReviewRequired === true
+    || !candidateFinality || candidateFinality.externalId !== providerExternalId
+    || candidateFinality.homeScore !== homeScore || candidateFinality.awayScore !== awayScore
+    || !isProviderFinalityMature(candidateFinality)
+    || (candidateFinality.settlementLeaseUntil && Date.parse(candidateFinality.settlementLeaseUntil) > Date.now())) {
+    return "not_ready";
+  }
+
   // Seed legacy funding allocations before opening the settlement transaction.
   // The transaction below then performs every actual settlement mutation atomically.
   const initialSelections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
