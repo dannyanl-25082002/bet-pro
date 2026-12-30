@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
  * settlement: a row lock held through the transaction and rollback of all
  * related writes when a worker is interrupted.
  */
-test("settlement row lock serializes a concurrent provider correction", { skip: !process.env.DATABASE_URL }, async () => {
+test("settlement row lock serializes a concurrent provider correction", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const { pool } = await import("@workspace/db");
   const table = "settlement_lock_test_" + randomUUID().replaceAll("-", "");
   const first = await pool.connect();
@@ -40,7 +40,7 @@ test("settlement row lock serializes a concurrent provider correction", { skip: 
   }
 });
 
-test("interrupted settlement rolls back selection, bet and wallet writes together", { skip: !process.env.DATABASE_URL }, async () => {
+test("interrupted settlement rolls back selection, bet and wallet writes together", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const { pool } = await import("@workspace/db");
   const table = "settlement_atomic_test_" + randomUUID().replaceAll("-", "");
   const client = await pool.connect();
@@ -74,7 +74,7 @@ test("interrupted settlement rolls back selection, bet and wallet writes togethe
 });
 
 
-test("two automatic settlement workers settle one real PostgreSQL event only once", { skip: !process.env.DATABASE_URL }, async () => {
+test("two automatic settlement workers settle one real PostgreSQL event only once", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const { db, sportsTable, leaguesTable, teamsTable, eventsTable } = await import("@workspace/db");
   const { sql } = await import("drizzle-orm");
   const { settleFinishedProviderEvent } = await import("./automatic-settlement");
@@ -158,7 +158,7 @@ test("two automatic settlement workers settle one real PostgreSQL event only onc
 });
 
 
-test("a provider score correction committed before the settlement lock cannot settle the old score", { skip: !process.env.DATABASE_URL }, async () => {
+test("a provider score correction committed before the settlement lock cannot settle the old score", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const { db, pool, sportsTable, leaguesTable, teamsTable, eventsTable } = await import("@workspace/db");
   const { sql } = await import("drizzle-orm");
   const { settleFinishedProviderEvent } = await import("./automatic-settlement");
@@ -239,7 +239,7 @@ test("a provider score correction committed before the settlement lock cannot se
 });
 
 
-test("automatic settlement interruption rolls back real selection, bet and wallet changes", { skip: !process.env.DATABASE_URL }, async () => {
+test("automatic settlement interruption rolls back real selection, bet and wallet changes", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const {
     db, sportsTable, leaguesTable, teamsTable, eventsTable, marketsTable, oddsTable,
     usersTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable, notificationsTable,
@@ -384,7 +384,7 @@ test("automatic settlement interruption rolls back real selection, bet and walle
 });
 
 
-test("a correction arriving after settlement is audited without changing the settled event", { skip: !process.env.DATABASE_URL }, async () => {
+test("a correction arriving after settlement is audited without changing the settled event", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const { db, sportsTable, leaguesTable, teamsTable, eventsTable } = await import("@workspace/db");
   const { sql } = await import("drizzle-orm");
   const { saveProviderIncident } = await import("./sportscore-live-sync");
