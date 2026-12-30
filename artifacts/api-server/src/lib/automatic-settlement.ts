@@ -7,7 +7,7 @@ import { getPaymentBalances, settleBetFunding } from "./funds";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { applyOddsBoost, combineOdds, payoutFor } from "./money";
 import { resolveSelectionWithStatistics } from "./settlement-context";
-import { isProviderFinalityMature, readProviderFinality, readProviderMetadata } from "./sportscore-finality";
+import { isProviderFinalityMature, isProviderResultReviewRequired, readProviderFinality, readProviderMetadata } from "./sportscore-finality";
 
 type SettlementNotice = {
   userId: number;
@@ -74,7 +74,7 @@ export async function settleFinishedProviderEvent(
   if (candidate.homeScore !== homeScore || candidate.awayScore !== awayScore) return "score_conflict";
   const candidateMetadata = readProviderMetadata(candidate.sportDetails);
   const candidateFinality = readProviderFinality(candidateMetadata);
-  if (candidateMetadata.providerResultReviewRequired === true
+  if (isProviderResultReviewRequired(candidateMetadata)
     || !candidateFinality || candidateFinality.externalId !== providerExternalId
     || candidateFinality.homeScore !== homeScore || candidateFinality.awayScore !== awayScore
     || !isProviderFinalityMature(candidateFinality)
@@ -105,7 +105,7 @@ export async function settleFinishedProviderEvent(
     // A provider correction observed while an older settlement was claimed is
     // a manual-review boundary. Never continue resolving selections from the
     // previously claimed score after that incident has been recorded.
-    if (metadata.providerResultReviewRequired === true) return "not_ready" as const;
+    if (isProviderResultReviewRequired(metadata)) return "not_ready" as const;
     const finality = readProviderFinality(metadata);
     if (!finality || finality.externalId !== providerExternalId
       || finality.homeScore !== homeScore || finality.awayScore !== awayScore
