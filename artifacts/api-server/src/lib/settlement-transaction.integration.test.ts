@@ -352,11 +352,15 @@ test("automatic settlement interruption rolls back real selection, bet and walle
     const operations = await db.execute(sql`SELECT id FROM financial_operations
       WHERE reference_type = 'bet' AND reference_id = ${betId}`);
     assert.equal(operations.rows.length, 0);
+    const audit = await db.execute(sql`SELECT id FROM bet_settlement_audit WHERE event_id = ${eventId}`);
+    assert.equal(audit.rows.length, 0);
   } finally {
     if (eventId !== undefined) {
       await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${triggerName} ON bet_settlement_audit`));
       await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${functionName}()`));
       await db.delete(betSelectionsTable).where(sql`${betSelectionsTable.eventId} = ${eventId}`);
+      if (oddsId !== undefined) await db.delete(oddsTable).where(sql`${oddsTable.id} = ${oddsId}`);
+      if (marketId !== undefined) await db.delete(marketsTable).where(sql`${marketsTable.id} = ${marketId}`);
       await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
     }
     if (betId !== undefined) {
