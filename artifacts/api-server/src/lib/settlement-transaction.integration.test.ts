@@ -335,7 +335,13 @@ test("automatic settlement interruption rolls back real selection, bet and walle
     await db.execute(sql.raw(`CREATE TRIGGER ${triggerName} BEFORE INSERT ON bet_settlement_audit
       FOR EACH ROW EXECUTE FUNCTION ${functionName}()`));
 
-    await assert.rejects(settleFinishedProviderEvent(eventId, 2, 1, providerExternalId), /intentional settlement integration rollback/);
+    await assert.rejects(
+      settleFinishedProviderEvent(eventId, 2, 1, providerExternalId),
+      (error: unknown) => {
+        const cause = error && typeof error === "object" && "cause" in error ? error.cause : error;
+        return cause instanceof Error && cause.message.includes("intentional settlement integration rollback");
+      },
+    );
     const [storedEvent] = await db.select({ status: eventsTable.status }).from(eventsTable)
       .where(sql`${eventsTable.id} = ${eventId}`).limit(1);
     const [storedBet] = await db.select({ status: betsTable.status }).from(betsTable)
