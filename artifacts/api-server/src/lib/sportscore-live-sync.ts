@@ -43,7 +43,7 @@ function appendRecent(items: unknown, item: Record<string, unknown>): Record<str
   return [...previous.filter(value => identity(value) !== identity(item) && JSON.stringify(value) !== key), item].slice(-10);
 }
 
-async function saveProviderIncident(
+export async function saveProviderIncident(
   eventId: number,
   status: typeof eventsTable.$inferSelect.status,
   metadata: Record<string, unknown>,
