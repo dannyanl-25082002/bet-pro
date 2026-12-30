@@ -40,7 +40,7 @@ async function resolveBetIfComplete(tx: any, betId: number): Promise<void> {
     : 0;
   const payout = applyOddsBoost(basePayout, boost);
   const result = await settleBetFunding(betId, bet.userId, stake, "won", payout, undefined, undefined, tx);
-  if (result !== "already") await enqueueNotification(tx, { userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste ${payout.toFixed(2)} en tu apuesta #${betId}.` }, `bet-settlement:${betId}`);
+  if (result !== "already") await enqueueNotification(tx, { userId: bet.userId, type: "bet", title: "Apuesta ganada", message: "Ganaste $" + payout.toFixed(2) + " en tu apuesta #" + betId + "." }, `bet-settlement:${betId}`);
 }
 
 /**
