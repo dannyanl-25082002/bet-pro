@@ -15,12 +15,12 @@ type FundingAllocation = { method: PaymentMethod; amount: number };
 // ya crean sus propias filas. Sin esta marca se repetía en cada lectura de la cartera y en cada liquidación.
 const seededUsers = new Set<number>();
 
-async function seedExistingBalances(userId: number, executor?: any) {
+async function seedExistingBalances(userId: number, executor?: any): Promise<Array<typeof userPaymentBalancesTable.$inferSelect>> {
   const query = executor ?? db;
   if (!executor && seededUsers.has(userId)) {
     return query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
   }
-  const current = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  const current: Array<typeof userPaymentBalancesTable.$inferSelect> = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
   const [user] = await query.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   if (!user) return current;
 
@@ -31,7 +31,7 @@ async function seedExistingBalances(userId: number, executor?: any) {
   for (const deposit of approvedDeposits) netByMethod.set(deposit.method, (netByMethod.get(deposit.method) || 0) + Number(deposit.amount));
   for (const withdrawal of completedWithdrawals) netByMethod.set(withdrawal.method, (netByMethod.get(withdrawal.method) || 0) - Number(withdrawal.amount));
 
-  const positiveNet = [...netByMethod.entries()].filter(([, amount]) => amount > 0);
+  const positiveNet: Array<[PaymentMethod, number]> = [...netByMethod.entries()].filter(([, amount]) => amount > 0);
   const totalNet = positiveNet.reduce((sum, [, amount]) => sum + amount, 0);
   if (current.length === 0 && Number(user.balance) > 0 && totalNet > 0) {
     let distributed = 0;
@@ -49,10 +49,10 @@ async function seedExistingBalances(userId: number, executor?: any) {
     }
   }
 
-  const balances = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
-  const weights = totalNet > 0
+  const balances: Array<typeof userPaymentBalancesTable.$inferSelect> = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  const weights: Array<[PaymentMethod, number]> = totalNet > 0
     ? positiveNet
-    : balances.map(balance => [balance.method, Number(balance.availableBalance) + Number(balance.retainedBalance)] as const)
+    : balances.map(balance => [balance.method as PaymentMethod, Number(balance.availableBalance) + Number(balance.retainedBalance)])
         .filter(([, amount]) => amount > 0);
   const weightTotal = weights.reduce((sum, [, amount]) => sum + amount, 0);
   if (weightTotal > 0) {
@@ -69,7 +69,7 @@ async function seedExistingBalances(userId: number, executor?: any) {
         if (existing.length > 0) return;
 
         let allocated = 0;
-        const allocations = [];
+        const allocations: FundingAllocation[] = [];
         for (let index = 0; index < weights.length; index++) {
           const [method, weight] = weights[index];
           const amount = index === weights.length - 1
@@ -96,12 +96,15 @@ async function seedExistingBalances(userId: number, executor?: any) {
       else await db.transaction(allocatePendingBet);
     }
   }
-  if (seededUsers.size > 50_000) seededUsers.clear();
-  seededUsers.add(userId);
-  return db.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  // Solo cachear después de una reconstrucción autónoma confirmada; una transacción externa aún puede revertirse.
+  if (!executor) {
+    if (seededUsers.size > 50_000) seededUsers.clear();
+    seededUsers.add(userId);
+  }
+  return query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
 }
 
-export async function getPaymentBalances(userId: number, executor?: any) {
+export async function getPaymentBalances(userId: number, executor?: any): Promise<Array<typeof userPaymentBalancesTable.$inferSelect>> {
   return seedExistingBalances(userId, executor);
 }
 
