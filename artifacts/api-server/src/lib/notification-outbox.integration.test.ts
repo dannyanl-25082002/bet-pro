@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 test("notification outbox delivers committed notifications exactly once", { skip: !process.env.DATABASE_URL }, async t => {
-  const { db, usersTable } = await import("@workspace/db");
+  const { db, usersTable, notificationsTable } = await import("@workspace/db");
   const { eq, sql } = await import("drizzle-orm");
   const { enqueueNotification, processNotificationOutbox } = await import("./notifications");
   const [user] = await db.select({ id: usersTable.id }).from(usersTable).limit(1);
@@ -34,8 +34,8 @@ test("notification outbox delivers committed notifications exactly once", { skip
     assert.equal(delivered.rows.length, 1);
     assert.ok((delivered.rows[0] as { delivered_at: Date | null }).delivered_at);
 
-    const inbox = await db.select().from((await import("@workspace/db")).notificationsTable)
-      .where(eq((await import("@workspace/db")).notificationsTable.title, title));
+    const inbox = await db.select().from(notificationsTable)
+      .where(eq(notificationsTable.title, title));
     assert.equal(inbox.length, 1);
 
     // A second drain must not create another inbox row for an acknowledged item.
