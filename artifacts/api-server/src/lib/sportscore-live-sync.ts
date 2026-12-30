@@ -1,7 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, eventsTable, leaguesTable, sportsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
-import { settleFinishedProviderEvent } from "./automatic-settlement";
 
 const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "football", slugs: ["futbol", "football", "soccer"] },
@@ -65,17 +64,51 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
         if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
 
         if (match.status === "finished") {
-          // A final status without both scores is not enough to settle money.
-          if (match.homeScore === null || match.awayScore === null) {
-            if (event.status === "upcoming" || event.status === "live") {
-              await db.update(eventsTable).set({ status: "suspended", updatedAt: new Date() }).where(
-                and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
-              );
+          // Provider scores are provisional until an administrator confirms them.
+          // Once suspended, never overwrite the stored review/settlement score.
+          if (event.status === "suspended") {
+            const hasCompleteProviderScore = match.homeScore !== null && match.awayScore !== null;
+            const differs = hasCompleteProviderScore
+              && (event.homeScore !== match.homeScore || event.awayScore !== match.awayScore);
+            if (differs) {
+              let metadata: Record<string, unknown> = {};
+              try {
+                const parsed = JSON.parse(event.sportDetails ?? "{}");
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed;
+                else metadata = { sourceDetails: event.sportDetails };
+              } catch { metadata = { sourceDetails: event.sportDetails }; }
+              const prior = Array.isArray(metadata.providerResultReviews) ? metadata.providerResultReviews : [];
+              const review = {
+                provider: "SportScore",
+                reportedHomeScore: match.homeScore,
+                reportedAwayScore: match.awayScore,
+                storedHomeScore: event.homeScore,
+                storedAwayScore: event.awayScore,
+                detectedAt: new Date().toISOString(),
+              };
+              const next = [...prior.filter((item: any) =>
+                item?.reportedHomeScore !== review.reportedHomeScore
+                || item?.reportedAwayScore !== review.reportedAwayScore), review].slice(-10);
+              await db.update(eventsTable).set({
+                sportDetails: JSON.stringify({ ...metadata, providerResultReviews: next }),
+                updatedAt: new Date(),
+              }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, "suspended")));
             }
             continue;
           }
-          // This resolves score-based markets and leaves statistics-dependent markets for review.
-          await settleFinishedProviderEvent(event.id, match.homeScore, match.awayScore);
+          if (event.status === "upcoming" || event.status === "live") {
+            const finalUpdates: Record<string, unknown> = {
+              status: "suspended",
+              updatedAt: new Date(),
+            };
+            if (match.homeScore !== null && match.awayScore !== null) {
+              finalUpdates.homeScore = match.homeScore;
+              finalUpdates.awayScore = match.awayScore;
+            }
+            await db.update(eventsTable).set(finalUpdates).where(
+              and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
+            );
+          }
           continue;
         }
 

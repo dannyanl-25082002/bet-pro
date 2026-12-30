@@ -169,6 +169,13 @@
       "when": 1798545600000,
       "tag": "0023_daily_combos",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798549200000,
+      "tag": "0024_sportscore_shared_fixture_cache",
+      "breakpoints": true
     }
   ]
 }

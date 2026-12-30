@@ -1,4 +1,6 @@
 import type { SportCode } from "./sports-provider";
+import { sql } from "drizzle-orm";
+import { hashRateLimitKey } from "./rate-limit-key";
 
 export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
 
@@ -19,16 +21,46 @@ export interface SportScoreMatch {
 }
 
 interface CacheEntry {
-  expiresAt: number;
+  todayKey: string;
+  tomorrowKey: string;
+  todayExpiresAt: number;
+  tomorrowExpiresAt: number;
   cachedAt: string;
-  matches: SportScoreMatch[];
+  todayMatches: SportScoreMatch[];
+  tomorrowMatches: SportScoreMatch[];
 }
 
 const API_BASE = "https://sportscore.com";
-const CACHE_TTL_MS = 60_000;
+const LIVE_CACHE_TTL_MS = 60_000;
+const UPCOMING_CACHE_TTL_MS = 30 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
+// Keep a 20% reserve below the provider's reported (not contractually verified here) 10,000 requests/24 h.
+// The expected baseline is about 4,464 calls/day for three sports; the remaining headroom
+// covers admin discovery, retries and per-instance cache misses without approaching the reported ceiling.
+// PostgreSQL applies this hard ceiling across API instances, although cached payloads remain process-local.
+export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 8_000;
+const DAILY_WINDOW_MS = 24 * 60 * 60_000;
 const cache = new Map<SportScoreSport, CacheEntry>();
 const inFlight = new Map<SportScoreSport, Promise<CacheEntry>>();
+let dailyRequestLimiter: {
+  hit(key: string, max: number, windowMs: number): Promise<{ limited: boolean; retryAfterSec: number }>;
+} | null = null;
+
+async function reserveFromSharedBudget(): Promise<boolean> {
+  // Load the database-backed limiter lazily so pure adapter tests need no database.
+  if (!dailyRequestLimiter) {
+    const { createRateLimiter } = await import("./rate-limit");
+    dailyRequestLimiter = createRateLimiter();
+  }
+  const result = await dailyRequestLimiter.hit(
+    "provider:sportscore:daily-requests",
+    SPORT_SCORE_DAILY_REQUEST_BUDGET,
+    DAILY_WINDOW_MS,
+  );
+  return !result.limited;
+}
+
+let reserveRequest: () => Promise<boolean> = reserveFromSharedBudget;
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -91,9 +123,7 @@ function statusCode(statusText: string): string {
   return "upcoming";
 }
 
-/** Accepts both the documented English envelope and the Spanish widget envelope.
- * Only fixture, participant, score and status fields are normalized; odds and settlement data are ignored.
- */
+/** Normalizes fixture, participant, score and status fields; odds are deliberately ignored. */
 export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSport): SportScoreMatch[] {
   const envelope = record(payload);
   const rows = Array.isArray(payload)
@@ -112,7 +142,6 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
   for (const item of rows) {
     const match = record(item);
     if (!match) continue;
-
     const slug = firstString(match, ["slug", "match_slug"]);
     const sourceUrl = firstString(match, ["url", "match_url", "link"]);
     const externalId = firstString(match, ["id", "match_id", "event_id", "fixture_id"]) ?? slug ?? idFromUrl(sourceUrl);
@@ -136,27 +165,16 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
       sport,
       home,
       away,
-      homeScore: firstNumber(match, [
-        "home_score", "homeScore", "score_home", "local_score", "marcador local", "marcador_local",
-      ]),
-      awayScore: firstNumber(match, [
-        "away_score", "awayScore", "score_away", "visitante_score", "marcador visitante", "marcador_visitante",
-      ]),
+      homeScore: firstNumber(match, ["home_score", "homeScore", "score_home", "local_score", "marcador local", "marcador_local"]),
+      awayScore: firstNumber(match, ["away_score", "awayScore", "score_away", "visitante_score", "marcador visitante", "marcador_visitante"]),
       status: statusCode(statusText),
       statusText,
       startsAt: normalizedStart,
-      competition: nestedName(match, [
-        "competition", "league", "tournament", "competicion", "competición", "liga",
-      ]),
-      homeLogo: firstString(match, [
-        "home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local",
-      ]),
-      awayLogo: firstString(match, [
-        "away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante",
-      ]),
+      competition: nestedName(match, ["competition", "league", "tournament", "competicion", "competición", "liga"]),
+      homeLogo: firstString(match, ["home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local"]),
+      awayLogo: firstString(match, ["away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante"]),
     });
   }
-
   return result;
 }
 
@@ -175,50 +193,92 @@ function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished
   });
 }
 
-export async function getSportScoreMatches(
+async function fetchDate(sport: SportScoreSport, dateKey: string, reserve = true): Promise<SportScoreMatch[]> {
+  if (reserve && !await reserveRequest()) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+  const url = new URL("/api/v1/fixtures/", API_BASE);
+  url.searchParams.set("sport", sport);
+  url.searchParams.set("date", dateKey);
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+  return normalizeSportScoreMatches(await response.json() as unknown, sport);
+}
+
+function emptyEntry(todayKey: string, tomorrowKey: string, now: number): CacheEntry {
+  return {
+    todayKey,
+    tomorrowKey,
+    todayExpiresAt: 0,
+    tomorrowExpiresAt: 0,
+    cachedAt: new Date(now).toISOString(),
+    todayMatches: [],
+    tomorrowMatches: [],
+  };
+}
+
+async function getSportScoreMatchesInMemory(
   sport: SportScoreSport,
   limit = 30,
   now = Date.now(),
   includeFinished = false,
 ): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
   const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const today = new Date(now);
+  const tomorrow = new Date(now + 24 * 60 * 60_000);
+  const todayKey = today.toISOString().slice(0, 10);
+  const tomorrowKey = tomorrow.toISOString().slice(0, 10);
   const existing = cache.get(sport);
-  if (existing && existing.expiresAt > now) {
-    return { matches: filterFixtures(existing.matches, now, includeFinished).slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
-  }
-
+  const cacheHitAtStart = Boolean(
+    existing
+    && existing.todayKey === todayKey
+    && existing.tomorrowKey === tomorrowKey
+    && existing.todayExpiresAt > now
+    && existing.tomorrowExpiresAt > now
+  );
   const pending = inFlight.get(sport);
   if (pending) {
     const entry = await pending;
-    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: true };
+    return {
+      matches: filterFixtures([...entry.todayMatches, ...entry.tomorrowMatches], now, includeFinished).slice(0, safeLimit),
+      cachedAt: entry.cachedAt,
+      cacheHit: true,
+    };
   }
 
   const request = (async (): Promise<CacheEntry> => {
-    // The widget endpoint returns live + recent matches only. The dated fixtures
-    // endpoint includes played, live and upcoming matches for a selected day.
-    const dates = [new Date(now), new Date(now + 24 * 60 * 60 * 1000)];
-    const payloads = await Promise.all(dates.map(async date => {
-      const url = new URL("/api/v1/fixtures/", API_BASE);
-      url.searchParams.set("sport", sport);
-      url.searchParams.set("date", date.toISOString().slice(0, 10));
-      const response = await fetch(url, {
-        method: "GET",
-        headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
-      return response.json() as Promise<unknown>;
-    }));
-    const byId = new Map<string, SportScoreMatch>();
-    for (const payload of payloads) {
-      for (const match of normalizeSportScoreMatches(payload, sport)) byId.set(match.externalId, match);
+    const previous = cache.get(sport);
+    const entry = previous?.todayKey === todayKey && previous.tomorrowKey === tomorrowKey
+      ? previous
+      : emptyEntry(todayKey, tomorrowKey, now);
+    let refreshed = false;
+
+    if (entry.todayExpiresAt <= now) {
+      try {
+        entry.todayMatches = await fetchDate(sport, todayKey);
+        entry.todayExpiresAt = now + LIVE_CACHE_TTL_MS;
+        refreshed = true;
+      } catch (error) {
+        if (entry.todayMatches.length === 0) throw error;
+        // Serve stale data rather than spending extra calls or failing the public feed.
+        entry.todayExpiresAt = now + LIVE_CACHE_TTL_MS;
+      }
     }
-    const matches = filterFixtures([...byId.values()], now, true);
-    const entry: CacheEntry = {
-      expiresAt: now + CACHE_TTL_MS,
-      cachedAt: new Date(now).toISOString(),
-      matches,
-    };
+
+    if (entry.tomorrowExpiresAt <= now) {
+      try {
+        entry.tomorrowMatches = await fetchDate(sport, tomorrowKey);
+        entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
+        refreshed = true;
+      } catch (error) {
+        if (entry.tomorrowMatches.length === 0 && entry.todayMatches.length === 0) throw error;
+        entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
+      }
+    }
+
+    if (refreshed) entry.cachedAt = new Date(now).toISOString();
     cache.set(sport, entry);
     return entry;
   })();
@@ -226,14 +286,140 @@ export async function getSportScoreMatches(
   inFlight.set(sport, request);
   try {
     const entry = await request;
-    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: false };
+    return {
+      matches: filterFixtures([...entry.todayMatches, ...entry.tomorrowMatches], now, includeFinished).slice(0, safeLimit),
+      cachedAt: entry.cachedAt,
+      cacheHit: cacheHitAtStart,
+    };
   } finally {
     if (inFlight.get(sport) === request) inFlight.delete(sport);
   }
 }
 
-/** Test helper: clears only this process-local cache. */
+
+/**
+ * Production cache shared by all API instances. The row lock serializes refreshes:
+ * only the instance holding the PostgreSQL lock can spend provider requests, and
+ * waiters reuse the committed payload. Tests can inject a budget reserver and use
+ * the in-memory implementation without requiring a database.
+ */
+async function reserveSharedBudgetInTransaction(tx: any): Promise<boolean> {
+  const result = await tx.execute(sql`
+    INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
+    VALUES (${hashRateLimitKey("provider:sportscore:daily-requests")}, 1, now() + interval '24 hours')
+    ON CONFLICT (key_hash) DO UPDATE SET
+      hit_count = CASE WHEN rate_limit_buckets.reset_at <= now() THEN 1 ELSE rate_limit_buckets.hit_count + 1 END,
+      reset_at = CASE WHEN rate_limit_buckets.reset_at <= now() THEN EXCLUDED.reset_at ELSE rate_limit_buckets.reset_at END
+    RETURNING hit_count
+  `);
+  const row = result.rows[0] as { hit_count: number } | undefined;
+  if (!row) throw new Error("SPORTSCORE_SHARED_BUDGET_UNAVAILABLE");
+  return Number(row.hit_count) <= SPORT_SCORE_DAILY_REQUEST_BUDGET;
+}
+export async function getSportScoreMatches(
+  sport: SportScoreSport,
+  limit = 30,
+  now = Date.now(),
+  includeFinished = false,
+): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
+  if (reserveRequest !== reserveFromSharedBudget) {
+    return getSportScoreMatchesInMemory(sport, limit, now, includeFinished);
+  }
+  const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const todayKey = new Date(now).toISOString().slice(0, 10);
+  const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
+
+  const { db } = await import("@workspace/db");
+  let fatalError: unknown = null;
+  const cached = await db.transaction(async tx => {
+    await tx.execute(sql`
+      INSERT INTO sportscore_fixture_cache
+        (sport, today_key, tomorrow_key, today_expires_at, tomorrow_expires_at, cached_at)
+      VALUES (${sport}, ${todayKey}, ${tomorrowKey}, to_timestamp(0), to_timestamp(0), now())
+      ON CONFLICT (sport) DO NOTHING
+    `);
+    const result = await tx.execute(sql`
+      SELECT today_key, tomorrow_key, today_expires_at, tomorrow_expires_at,
+             cached_at, today_matches, tomorrow_matches
+      FROM sportscore_fixture_cache
+      WHERE sport = ${sport}
+      FOR UPDATE
+    `);
+    const row = result.rows[0] as {
+      today_key: string;
+      tomorrow_key: string;
+      today_expires_at: Date | string;
+      tomorrow_expires_at: Date | string;
+      cached_at: Date | string;
+      today_matches: SportScoreMatch[];
+      tomorrow_matches: SportScoreMatch[];
+    } | undefined;
+    if (!row) throw new Error("SPORTSCORE_SHARED_CACHE_UNAVAILABLE");
+
+    const sameDates = row.today_key === todayKey && row.tomorrow_key === tomorrowKey;
+    const todayMatches = sameDates && Array.isArray(row.today_matches) ? row.today_matches : [];
+    const tomorrowMatches = sameDates && Array.isArray(row.tomorrow_matches) ? row.tomorrow_matches : [];
+    let todayExpiry = sameDates ? new Date(row.today_expires_at).getTime() : 0;
+    let tomorrowExpiry = sameDates ? new Date(row.tomorrow_expires_at).getTime() : 0;
+    let cachedAt = sameDates ? new Date(row.cached_at).toISOString() : new Date(now).toISOString();
+    const cacheHit = todayExpiry > now && tomorrowExpiry > now;
+    let changed = !sameDates;
+    let today = todayMatches;
+    let tomorrow = tomorrowMatches;
+
+    if (todayExpiry <= now) {
+      try {
+        if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        today = await fetchDate(sport, todayKey, false);
+        todayExpiry = now + LIVE_CACHE_TTL_MS;
+        changed = true;
+      } catch (error) {
+        if (today.length === 0) fatalError = error;
+        todayExpiry = now + LIVE_CACHE_TTL_MS;
+      }
+    }
+    if (tomorrowExpiry <= now) {
+      try {
+        if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        tomorrow = await fetchDate(sport, tomorrowKey, false);
+        tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
+        changed = true;
+      } catch (error) {
+        if (tomorrow.length === 0 && today.length === 0) fatalError = fatalError ?? error;
+        tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
+      }
+    }
+    if (changed) {
+      cachedAt = new Date(now).toISOString();
+      await tx.execute(sql`
+        UPDATE sportscore_fixture_cache
+        SET today_key = ${todayKey},
+            tomorrow_key = ${tomorrowKey},
+            today_expires_at = to_timestamp(${todayExpiry} / 1000.0),
+            tomorrow_expires_at = to_timestamp(${tomorrowExpiry} / 1000.0),
+            cached_at = ${cachedAt}::timestamptz,
+            today_matches = ${JSON.stringify(today)}::jsonb,
+            tomorrow_matches = ${JSON.stringify(tomorrow)}::jsonb,
+            updated_at = now()
+        WHERE sport = ${sport}
+      `);
+    }
+    return {
+      matches: filterFixtures([...today, ...tomorrow], now, includeFinished).slice(0, safeLimit),
+      cachedAt,
+      cacheHit,
+    };
+  });
+  if (fatalError) throw fatalError;
+  return cached;
+}
+
+/** Test helpers: clear process cache and inject an isolated request-budget reservation. */
 export function clearSportScoreCache(): void {
   cache.clear();
   inFlight.clear();
+}
+
+export function setSportScoreRequestBudgetForTests(reserver?: () => Promise<boolean>): void {
+  reserveRequest = reserver ?? reserveFromSharedBudget;
 }
