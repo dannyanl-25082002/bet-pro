@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable,
 } from "@workspace/db";
@@ -72,7 +72,7 @@ export async function settleFinishedProviderEvent(
   const initialBetIds = [...new Set(initialSelections.map(selection => selection.betId))];
   if (initialBetIds.length) {
     const initialBets = await db.select().from(betsTable).where(
-      and(eq(betsTable.status, "pending"), sql`${betsTable.id} = ANY(ARRAY[${sql.join(initialBetIds.map(id => sql`${id}`), sql`,`)}]::int[])`),
+      and(eq(betsTable.status, "pending"), inArray(betsTable.id, initialBetIds)),
     );
     for (const userId of [...new Set(initialBets.map(bet => bet.userId))]) await getPaymentBalances(userId);
   }
@@ -114,7 +114,7 @@ export async function settleFinishedProviderEvent(
       await recordBetSettlementAudit(tx, {
         idempotencyKey: `selection-auto-settle:${selection.id}:${providerExternalId}:${homeScore}:${awayScore}`,
         action: "selection_resolved", entityType: "selection", entityId: selection.id,
-        eventId, betId: selection.betId, selectionId: selection.id, userId: selection.userId,
+        eventId, betId: selection.betId, selectionId: selection.id,
         performedBy: null, outcome, homeScore, awayScore,
         metadata: { actorType: "system", source: "sportscore", providerExternalId },
       });
