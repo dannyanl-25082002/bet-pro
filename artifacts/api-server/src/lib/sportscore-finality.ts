@@ -41,6 +41,10 @@ export function readProviderFinality(metadata: Record<string, unknown>): Provide
   return row as ProviderFinality;
 }
 
+export function isProviderResultReviewRequired(metadata: Record<string, unknown>): boolean {
+  return metadata.providerResultReviewRequired === true;
+}
+
 export function isProviderFinalityMature(finality: ProviderFinality, now = Date.now()): boolean {
   const firstSeen = Date.parse(finality.firstSeenAt);
   return Number.isFinite(firstSeen) && now - firstSeen >= SPORT_SCORE_FINALITY_GRACE_MS;
