@@ -51,18 +51,29 @@ async function saveProviderIncident(
   incident: Record<string, unknown>,
   expectedSportDetails: string | null,
 ): Promise<void> {
-  const [saved] = await db.update(eventsTable).set({
-    sportDetails: JSON.stringify({ ...metadata, [key]: appendRecent(metadata[key], incident) }),
-    updatedAt: new Date(),
-  }).where(and(
-    eq(eventsTable.id, eventId),
-    eq(eventsTable.status, status),
-    expectedSportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, expectedSportDetails),
-  )).returning({ id: eventsTable.id });
-  if (!saved) return;
-
   const idempotencyKey = `sportscore-result-review:${eventId}:${String(incident.externalId ?? "unknown")}:${String(incident.reason ?? "unknown")}:${String(incident.reportedHomeScore ?? incident.newHomeScore ?? "")}:${String(incident.reportedAwayScore ?? incident.newAwayScore ?? "")}`;
   await db.transaction(async tx => {
+    // Serialize incident recording with settlement. If settlement won the race,
+    // record the correction against the now-finished event instead of silently
+    // dropping it because the caller's earlier snapshot is stale.
+    const [current] = await tx.select().from(eventsTable)
+      .where(eq(eventsTable.id, eventId)).for("update").limit(1);
+    if (!current) return;
+    const afterSettlement = status === "suspended" && current.status === "finished";
+    if (current.status !== status && !afterSettlement) return;
+    const currentMetadata = readProviderMetadata(current.sportDetails);
+    const targetKey = afterSettlement ? "providerResultReviews" : key;
+    const nextMetadata = {
+      ...currentMetadata,
+      [targetKey]: appendRecent(currentMetadata[targetKey], {
+        ...incident,
+        ...(afterSettlement ? { reason: "result_changed_after_settlement", settlementUnaffected: true } : {}),
+      }),
+    };
+    await tx.update(eventsTable).set({
+      sportDetails: JSON.stringify(nextMetadata),
+      updatedAt: new Date(),
+    }).where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, current.status)));
     await recordBetSettlementAudit(tx, {
       idempotencyKey,
       action: "provider_result_review",
@@ -72,7 +83,10 @@ async function saveProviderIncident(
       performedBy: null,
       outcome: "review_required",
       notes: String(incident.reason ?? "Provider result requires review"),
-      metadata: buildSystemProviderIncidentMetadata(incident),
+      metadata: buildSystemProviderIncidentMetadata({
+        ...incident,
+        ...(afterSettlement ? { reason: "result_changed_after_settlement", settlementUnaffected: true } : {}),
+      }),
     });
   });
 }
@@ -240,7 +254,30 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
             event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
           )).returning({ id: eventsTable.id });
 
-          if (!saved) continue;
+          if (!saved) {
+            // The settlement transaction may have completed while this provider
+            // snapshot was being processed. Re-read after the CAS miss and retain
+            // the correction as an audited post-settlement incident.
+            const [latest] = await db.select().from(eventsTable)
+              .where(eq(eventsTable.id, event.id)).limit(1);
+            if (latest?.status === "finished") {
+              await saveProviderIncident(latest.id, "finished", readProviderMetadata(latest.sportDetails),
+                "providerResultReviews", {
+                  provider: "SportScore",
+                  externalId: match.externalId,
+                  reportedHome: match.home,
+                  reportedAway: match.away,
+                  reportedHomeScore: match.homeScore,
+                  reportedAwayScore: match.awayScore,
+                  storedHomeScore: latest.homeScore,
+                  storedAwayScore: latest.awayScore,
+                  reason: "result_changed_after_settlement",
+                  detectedAt: new Date().toISOString(),
+                  settlementUnaffected: true,
+                }, latest.sportDetails);
+            }
+            continue;
+          }
           if (isProviderFinalityMature(updated.finality)) {
             const result = await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             if (result === "score_conflict") {
