@@ -234,6 +234,37 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
       if (!league) continue;
       const event = eventByExternalKey.get(externalEventKey(sport + ":" + match.externalId));
       if (!event || !selectedLeagueIds.has(event.leagueId) || event.status === "finished" || event.status === "cancelled") continue;
+      // A provider correction after suspension is an incident for administrator review.
+      // Never overwrite the stored score or settled financial records from the provider.
+      if (event.status === "suspended" && match.status === "finished"
+        && match.homeScore !== null && match.awayScore !== null
+        && (event.homeScore !== match.homeScore || event.awayScore !== match.awayScore)) {
+        let metadata: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(event.sportDetails ?? "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed;
+          else metadata = { sourceDetails: event.sportDetails };
+        } catch { metadata = { sourceDetails: event.sportDetails }; }
+        const prior = Array.isArray(metadata.providerResultReviews) ? metadata.providerResultReviews : [];
+        const review = {
+          provider: "SportScore",
+          reportedHomeScore: match.homeScore,
+          reportedAwayScore: match.awayScore,
+          storedHomeScore: event.homeScore,
+          storedAwayScore: event.awayScore,
+          detectedAt: new Date().toISOString(),
+        };
+        const next = [...prior.filter((item: any) =>
+          item?.reportedHomeScore !== review.reportedHomeScore
+          || item?.reportedAwayScore !== review.reportedAwayScore), review].slice(-10);
+        const [incident] = await db.update(eventsTable).set({
+          sportDetails: JSON.stringify({ ...metadata, providerResultReviews: next }),
+          updatedAt: new Date(),
+        }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, "suspended"))).returning({ id: eventsTable.id });
+        if (incident) updated++;
+        continue;
+      }
+
       const updates: Record<string, unknown> = { updatedAt: new Date() };
       if (match.homeScore !== null && event.homeScore !== match.homeScore) updates.homeScore = match.homeScore;
       if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
@@ -247,7 +278,10 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
       }
       const changed = Object.keys(updates).length > 1;
       if (!changed) continue;
-      await db.update(eventsTable).set(updates).where(eq(eventsTable.id, event.id));
+      const [saved] = await db.update(eventsTable).set(updates)
+        .where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)))
+        .returning({ id: eventsTable.id });
+      if (!saved) continue;
       updated++;
       if (updates.homeScore !== undefined || updates.awayScore !== undefined) scoreUpdates++;
     }
