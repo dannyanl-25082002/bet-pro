@@ -1,7 +1,8 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
+import { db, eventsTable, leaguesTable, sportsTable, teamsTable, usersTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
+import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import {
   isProviderFinalityMature,
   readProviderFinality,
@@ -32,7 +33,7 @@ function externalEventKey(value: string): number {
 }
 
 function appendRecent(items: unknown, item: Record<string, unknown>): Record<string, unknown>[] {
-  const identity = (value: Record<string, unknown>) => [value.provider, value.externalId, value.reason, value.reportedHomeScore, value.reportedAwayScore].map(part => String(part ?? "")).join("|");
+  const identity = (value: Record<string, unknown>) => [value.provider, value.externalId, value.reason, value.reportedHomeScore, value.reportedAwayScore, value.newHomeScore, value.newAwayScore].map(part => String(part ?? "")).join("|");
   const previous = Array.isArray(items) ? items.filter(
     (value): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value),
   ) : [];
@@ -48,14 +49,33 @@ async function saveProviderIncident(
   incident: Record<string, unknown>,
   expectedSportDetails: string | null,
 ): Promise<void> {
-  await db.update(eventsTable).set({
+  const [saved] = await db.update(eventsTable).set({
     sportDetails: JSON.stringify({ ...metadata, [key]: appendRecent(metadata[key], incident) }),
     updatedAt: new Date(),
   }).where(and(
     eq(eventsTable.id, eventId),
     eq(eventsTable.status, status),
     expectedSportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, expectedSportDetails),
-  ));
+  )).returning({ id: eventsTable.id });
+  if (!saved) return;
+
+  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
+    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))).orderBy(usersTable.id).limit(1);
+  if (!actor) return;
+  const idempotencyKey = `sportscore-result-review:${eventId}:${String(incident.externalId ?? "unknown")}:${String(incident.reason ?? "unknown")}:${String(incident.reportedHomeScore ?? incident.newHomeScore ?? "")}:${String(incident.reportedAwayScore ?? incident.newAwayScore ?? "")}`;
+  await db.transaction(async tx => {
+    await recordBetSettlementAudit(tx, {
+      idempotencyKey,
+      action: "provider_result_review",
+      entityType: "event",
+      entityId: eventId,
+      eventId,
+      performedBy: actor.id,
+      outcome: "review_required",
+      notes: String(incident.reason ?? "Provider result requires review"),
+      metadata: { provider: "SportScore", ...incident },
+    });
+  });
 }
 
 /**
