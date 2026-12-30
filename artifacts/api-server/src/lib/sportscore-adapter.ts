@@ -1,5 +1,4 @@
 import type { SportCode } from "./sports-provider";
-import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { hashRateLimitKey } from "./rate-limit-key";
 
@@ -330,6 +329,7 @@ export async function getSportScoreMatches(
   const todayKey = new Date(now).toISOString().slice(0, 10);
   const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
 
+  const { db } = await import("@workspace/db");
   let fatalError: unknown = null;
   const cached = await db.transaction(async tx => {
     await tx.execute(sql`
