@@ -40,8 +40,8 @@ test("notification outbox delivers committed notifications exactly once", { skip
 
     // A second drain must not create another inbox row for an acknowledged item.
     await processNotificationOutbox(100);
-    const afterRetry = await db.select().from((await import("@workspace/db")).notificationsTable)
-      .where(eq((await import("@workspace/db")).notificationsTable.title, title));
+    const afterRetry = await db.select().from(notificationsTable)
+      .where(eq(notificationsTable.title, title));
     assert.equal(afterRetry.length, 1);
   } finally {
     await db.execute(sql`DELETE FROM notifications WHERE title = ${title}`);
