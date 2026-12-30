@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  SPORT_SCORE_FINALITY_GRACE_MS,
+  isProviderFinalityMature,
+  readProviderFinality,
+  updateProviderFinality,
+} from "./sportscore-finality";
+
+test("SportScore final result is not mature before five minutes", () => {
+  const now = new Date("2026-12-30T12:00:00.000Z");
+  const { finality } = updateProviderFinality({}, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Finished",
+  }, now);
+  assert.equal(isProviderFinalityMature(finality, now.getTime() + SPORT_SCORE_FINALITY_GRACE_MS - 1), false);
+  assert.equal(isProviderFinalityMature(finality, now.getTime() + SPORT_SCORE_FINALITY_GRACE_MS), true);
+});
+
+test("repeated identical final result preserves the original grace-window start", () => {
+  const first = new Date("2026-12-30T12:00:00.000Z");
+  const later = new Date(first.getTime() + 2 * 60_000);
+  const initial = updateProviderFinality({}, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Finished",
+  }, first);
+  const repeated = updateProviderFinality(initial.metadata, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Full time",
+  }, later);
+  assert.equal(repeated.finality.firstSeenAt, first.toISOString());
+  assert.equal(repeated.finality.lastSeenAt, later.toISOString());
+  assert.equal(repeated.corrected, false);
+});
+
+test("score correction resets the grace window and increments the revision", () => {
+  const first = new Date("2026-12-30T12:00:00.000Z");
+  const correctedAt = new Date(first.getTime() + 3 * 60_000);
+  const initial = updateProviderFinality({}, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Finished",
+  }, first);
+  const corrected = updateProviderFinality(initial.metadata, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 2, statusText: "Finished",
+  }, correctedAt);
+  assert.equal(corrected.corrected, true);
+  assert.equal(corrected.finality.firstSeenAt, correctedAt.toISOString());
+  assert.equal(corrected.finality.revision, 2);
+  assert.equal(isProviderFinalityMature(corrected.finality, correctedAt.getTime() + SPORT_SCORE_FINALITY_GRACE_MS - 1), false);
+});
+
+test("malformed provider finality metadata is rejected", () => {
+  assert.equal(readProviderFinality({ providerFinality: { provider: "other" } }), null);
+});

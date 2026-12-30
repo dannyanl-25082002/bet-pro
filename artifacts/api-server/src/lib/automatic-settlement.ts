@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable,
 } from "@workspace/db";
@@ -7,6 +7,7 @@ import { settleBetFunding } from "./funds";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { applyOddsBoost, combineOdds, payoutFor } from "./money";
 import { resolveSelectionWithStatistics } from "./settlement-context";
+import { isProviderFinalityMature, readProviderFinality, readProviderMetadata } from "./sportscore-finality";
 
 async function resolveBetIfComplete(betId: number): Promise<void> {
   const [bet] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
@@ -48,38 +49,65 @@ async function resolveBetIfComplete(betId: number): Promise<void> {
   }
 }
 
-
 /**
- * Settles score-based markets after SportScore reports a completed fixture.
- * Markets requiring statistics stay pending for an operator; no statistics are inferred.
- * All transitions are retryable and the wallet operation is protected by settleBetFunding's CAS/idempotency.
+ * Settles score-based markets only after the same SportScore final result has remained
+ * unchanged for the full five-minute grace window. Statistics-dependent markets stay
+ * pending for operator review. Wallet movements reuse settleBetFunding's transactional
+ * CAS and idempotency keys.
  */
 export async function settleFinishedProviderEvent(
   eventId: number,
   homeScore: number,
   awayScore: number,
-): Promise<"settled" | "already" | "score_conflict" | "no_admin"> {
-  if (!Number.isInteger(homeScore) || homeScore < 0 || !Number.isInteger(awayScore) || awayScore < 0) return "already";
-
-  // The audit table requires a real admin actor. The automated source is explicitly identified in metadata.
-  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))).orderBy(usersTable.id).limit(1);
-  if (!actor) return "no_admin";
+  providerExternalId: string,
+): Promise<"settled" | "already" | "score_conflict" | "not_ready" | "no_admin"> {
+  if (!Number.isSafeInteger(homeScore) || homeScore < 0
+    || !Number.isSafeInteger(awayScore) || awayScore < 0
+    || !providerExternalId.trim()) return "not_ready";
 
   const gate = await db.transaction(async tx => {
     const [event] = await tx.select().from(eventsTable).where(eq(eventsTable.id, eventId)).for("update").limit(1);
     if (!event || event.status === "finished" || event.status === "cancelled") return "already" as const;
-    if (event.status === "suspended" && (event.homeScore !== homeScore || event.awayScore !== awayScore)) return "score_conflict" as const;
-    if (!["upcoming", "live", "suspended"].includes(event.status)) return "already" as const;
-    await tx.update(eventsTable).set({
-      status: "suspended", homeScore, awayScore, updatedAt: new Date(),
-    }).where(eq(eventsTable.id, eventId));
+    if (event.status !== "suspended") return "not_ready" as const;
+    if (event.homeScore !== homeScore || event.awayScore !== awayScore) return "score_conflict" as const;
+
+    const metadata = readProviderMetadata(event.sportDetails);
+    const finality = readProviderFinality(metadata);
+    if (!finality || finality.externalId !== providerExternalId
+      || finality.homeScore !== homeScore || finality.awayScore !== awayScore
+      || !isProviderFinalityMature(finality)) return "not_ready" as const;
+
+    // Claim this exact result before touching selections or wallets. Provider syncs
+    // compare sportDetails as well as status, so a correction cannot race this claim.
+    if (!finality.settlementStartedAt) {
+      const claimedMetadata = {
+        ...metadata,
+        providerFinality: { ...finality, settlementStartedAt: new Date().toISOString() },
+      };
+      const [claimed] = await tx.update(eventsTable).set({
+        sportDetails: JSON.stringify(claimedMetadata),
+        updatedAt: new Date(),
+      }).where(and(
+        eq(eventsTable.id, eventId),
+        eq(eventsTable.status, "suspended"),
+        eq(eventsTable.homeScore, homeScore),
+        eq(eventsTable.awayScore, awayScore),
+        event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+      )).returning({ id: eventsTable.id });
+      if (!claimed) return "not_ready" as const;
+    }
     return "ready" as const;
   });
   if (gate !== "ready") return gate;
 
+  // Audit records require a real, active privileged actor. Include superadmin installations.
+  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
+    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active")))
+    .orderBy(usersTable.id).limit(1);
+  if (!actor) return "no_admin";
+
   const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
-  if (!event) return "already";
+  if (!event || event.status !== "suspended" || event.homeScore !== homeScore || event.awayScore !== awayScore) return "already";
   const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
   const marketById = new Map(markets.map(market => [market.id, market]));
   const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
@@ -96,6 +124,7 @@ export async function settleFinishedProviderEvent(
       .where(and(eq(betSelectionsTable.id, selection.id), eq(betSelectionsTable.status, "pending")));
   }
 
+  // A combination is settled only when every leg has left pending status.
   for (const betId of new Set(selections.map(selection => selection.betId))) {
     await resolveBetIfComplete(betId);
   }
@@ -107,13 +136,15 @@ export async function settleFinishedProviderEvent(
       .returning({ id: eventsTable.id });
     if (!finished) return;
     await recordBetSettlementAudit(tx, {
-      idempotencyKey: `event-auto-settle:${eventId}:${homeScore}:${awayScore}`,
+      idempotencyKey: `event-auto-settle:${eventId}:${providerExternalId}:${homeScore}:${awayScore}`,
       action: "event_settled", entityType: "event", entityId: eventId, eventId,
       performedBy: actor.id, outcome: "finished", homeScore, awayScore,
-      notes: "Liquidación automática tras resultado final confirmado por SportScore",
+      notes: "Liquidación automática tras cinco minutos con resultado final estable de SportScore",
       metadata: {
         source: "sportscore",
+        providerExternalId,
         automatic: true,
+        gracePeriodMs: 5 * 60_000,
         pendingManualSelections,
         statisticsProvided: false,
       },

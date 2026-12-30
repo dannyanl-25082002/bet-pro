@@ -1,6 +1,14 @@
-import { and, eq } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable } from "@workspace/db";
+import { and, eq, isNull } from "drizzle-orm";
+import { db, eventsTable, leaguesTable, sportsTable, teamsTable, usersTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
+import { settleFinishedProviderEvent } from "./automatic-settlement";
+import { recordBetSettlementAudit } from "./bet-settlement-audit";
+import {
+  isProviderFinalityMature,
+  readProviderFinality,
+  readProviderMetadata,
+  updateProviderFinality,
+} from "./sportscore-finality";
 
 const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "football", slugs: ["futbol", "football", "soccer"] },
@@ -11,7 +19,8 @@ const SYNC_INTERVAL_MS = 60_000;
 const lastSync = new Map<SportScoreSport, number>();
 
 function normalize(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
 function externalEventKey(value: string): number {
@@ -23,16 +32,61 @@ function externalEventKey(value: string): number {
   return (hash >>> 1) || 1;
 }
 
+function appendRecent(items: unknown, item: Record<string, unknown>): Record<string, unknown>[] {
+  const identity = (value: Record<string, unknown>) => [value.provider, value.externalId, value.reason, value.reportedHomeScore, value.reportedAwayScore, value.newHomeScore, value.newAwayScore].map(part => String(part ?? "")).join("|");
+  const previous = Array.isArray(items) ? items.filter(
+    (value): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value),
+  ) : [];
+  const key = JSON.stringify(item);
+  return [...previous.filter(value => identity(value) !== identity(item) && JSON.stringify(value) !== key), item].slice(-10);
+}
+
+async function saveProviderIncident(
+  eventId: number,
+  status: typeof eventsTable.$inferSelect.status,
+  metadata: Record<string, unknown>,
+  key: "providerResultReviews" | "providerResultIssues",
+  incident: Record<string, unknown>,
+  expectedSportDetails: string | null,
+): Promise<void> {
+  const [saved] = await db.update(eventsTable).set({
+    sportDetails: JSON.stringify({ ...metadata, [key]: appendRecent(metadata[key], incident) }),
+    updatedAt: new Date(),
+  }).where(and(
+    eq(eventsTable.id, eventId),
+    eq(eventsTable.status, status),
+    expectedSportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, expectedSportDetails),
+  )).returning({ id: eventsTable.id });
+  if (!saved) return;
+
+  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
+    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))).orderBy(usersTable.id).limit(1);
+  if (!actor) return;
+  const idempotencyKey = `sportscore-result-review:${eventId}:${String(incident.externalId ?? "unknown")}:${String(incident.reason ?? "unknown")}:${String(incident.reportedHomeScore ?? incident.newHomeScore ?? "")}:${String(incident.reportedAwayScore ?? incident.newAwayScore ?? "")}`;
+  await db.transaction(async tx => {
+    await recordBetSettlementAudit(tx, {
+      idempotencyKey,
+      action: "provider_result_review",
+      entityType: "event",
+      entityId: eventId,
+      eventId,
+      performedBy: actor.id,
+      outcome: "review_required",
+      notes: String(incident.reason ?? "Provider result requires review"),
+      metadata: { provider: "SportScore", ...incident },
+    });
+  });
+}
+
 /**
- * Refreshes already-imported events only. It never imports fixtures, changes odds,
- * or settles bets. The public live feed invokes it on demand with a process-local
- * cooldown, keeping the free provider within its existing cache/rate constraints.
+ * Refreshes selected, already-imported events only. Final scores are held in a
+ * five-minute grace window; a changed result restarts the window. Settled results
+ * are immutable: a later provider correction creates an admin-review incident.
  */
 export async function refreshSelectedLiveEvents(): Promise<void> {
   for (const configured of SPORTS) {
     const now = Date.now();
     if (now - (lastSync.get(configured.code) ?? 0) < SYNC_INTERVAL_MS) continue;
-    // Reserve the slot before network I/O to coalesce concurrent public requests.
     lastSync.set(configured.code, now);
 
     try {
@@ -51,84 +105,176 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
       const eventByExternalId = new Map(
         eventRows.filter(event => event.externalId !== null).map(event => [event.externalId!, event]),
       );
+      const teams = await db.select().from(teamsTable).where(eq(teamsTable.sportId, sport.id));
+      const teamById = new Map(teams.map(team => [team.id, team]));
 
       for (const match of feed.matches) {
-        if (!match.competition || !match.startsAt) continue;
+        if (!match.competition) continue;
         const leagueId = leagueByName.get(normalize(match.competition));
         if (!leagueId) continue;
         const event = eventByExternalId.get(externalEventKey(configured.code + ":" + match.externalId));
-        if (!event || event.leagueId !== leagueId || ["finished", "cancelled"].includes(event.status)) continue;
+        if (!event || event.leagueId !== leagueId) continue;
 
-        const updates: Record<string, unknown> = {};
-        if (match.homeScore !== null && event.homeScore !== match.homeScore) updates.homeScore = match.homeScore;
-        if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
+        const homeTeam = teamById.get(event.homeTeamId);
+        const awayTeam = teamById.get(event.awayTeamId);
+        const participantsMatch = Boolean(homeTeam && awayTeam
+          && normalize(homeTeam.name) === normalize(match.home)
+          && normalize(awayTeam.name) === normalize(match.away));
 
-        if (match.status === "finished") {
-          // Provider scores are provisional until an administrator confirms them.
-          // Once suspended, never overwrite the stored review/settlement score.
-          if (event.status === "suspended") {
-            const hasCompleteProviderScore = match.homeScore !== null && match.awayScore !== null;
-            const differs = hasCompleteProviderScore
-              && (event.homeScore !== match.homeScore || event.awayScore !== match.awayScore);
-            if (differs) {
-              let metadata: Record<string, unknown> = {};
-              try {
-                const parsed = JSON.parse(event.sportDetails ?? "{}");
-                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed;
-                else metadata = { sourceDetails: event.sportDetails };
-              } catch { metadata = { sourceDetails: event.sportDetails }; }
-              const prior = Array.isArray(metadata.providerResultReviews) ? metadata.providerResultReviews : [];
-              const review = {
-                provider: "SportScore",
-                reportedHomeScore: match.homeScore,
-                reportedAwayScore: match.awayScore,
-                storedHomeScore: event.homeScore,
-                storedAwayScore: event.awayScore,
-                detectedAt: new Date().toISOString(),
-              };
-              const next = [...prior.filter((item: any) =>
-                item?.reportedHomeScore !== review.reportedHomeScore
-                || item?.reportedAwayScore !== review.reportedAwayScore), review].slice(-10);
-              await db.update(eventsTable).set({
-                sportDetails: JSON.stringify({ ...metadata, providerResultReviews: next }),
-                updatedAt: new Date(),
-              }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, "suspended")));
-            }
-            continue;
-          }
-          if (event.status === "upcoming" || event.status === "live") {
-            const finalUpdates: Record<string, unknown> = {
-              status: "suspended",
-              updatedAt: new Date(),
-            };
-            if (match.homeScore !== null && match.awayScore !== null) {
-              finalUpdates.homeScore = match.homeScore;
-              finalUpdates.awayScore = match.awayScore;
-            }
-            await db.update(eventsTable).set(finalUpdates).where(
-              and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
-            );
+        // A cancelled event may already have refunded its bets. A later provider
+        // status correction must never reopen it or settle those refunded wagers.
+        if (event.status === "cancelled") {
+          if (match.status === "finished") {
+            const metadata = readProviderMetadata(event.sportDetails);
+            await saveProviderIncident(event.id, "cancelled", metadata, "providerResultIssues", {
+              provider: "SportScore",
+              externalId: match.externalId,
+              reportedHomeScore: match.homeScore,
+              reportedAwayScore: match.awayScore,
+              reason: "provider_finished_after_event_cancelled",
+              detectedAt: new Date().toISOString(),
+              settlementUnaffected: true,
+            }, event.sportDetails);
           }
           continue;
         }
 
-        if (["cancelled", "suspended"].includes(match.status)) {
-          if (event.status === "upcoming" || event.status === "live") updates.status = "suspended";
+        if (match.status === "finished") {
+          const metadata = readProviderMetadata(event.sportDetails);
+          const hasCompleteScore = match.homeScore !== null && Number.isSafeInteger(match.homeScore)
+            && match.homeScore >= 0 && match.awayScore !== null && Number.isSafeInteger(match.awayScore)
+            && match.awayScore >= 0;
+
+          if (event.status === "finished") {
+            const differs = !hasCompleteScore || !participantsMatch
+              || event.homeScore !== match.homeScore || event.awayScore !== match.awayScore;
+            if (differs) {
+              await saveProviderIncident(event.id, "finished", metadata, "providerResultReviews", {
+                provider: "SportScore",
+                externalId: match.externalId,
+                reportedHome: match.home,
+                reportedAway: match.away,
+                reportedHomeScore: match.homeScore,
+                reportedAwayScore: match.awayScore,
+                storedHomeScore: event.homeScore,
+                storedAwayScore: event.awayScore,
+                reason: !participantsMatch ? "participant_mismatch" : !hasCompleteScore ? "incomplete_score" : "result_changed_after_settlement",
+                detectedAt: new Date().toISOString(),
+                settlementUnaffected: true,
+              }, event.sportDetails);
+            }
+            continue;
+          }
+
+          const existingFinality = readProviderFinality(metadata);
+          if (existingFinality?.settlementStartedAt) {
+            const changedDuringSettlement = !participantsMatch
+              || existingFinality.externalId !== match.externalId
+              || existingFinality.homeScore !== match.homeScore
+              || existingFinality.awayScore !== match.awayScore;
+            if (changedDuringSettlement) {
+              await saveProviderIncident(event.id, event.status, metadata, "providerResultIssues", {
+                provider: "SportScore",
+                externalId: match.externalId,
+                reportedHome: match.home,
+                reportedAway: match.away,
+                reportedHomeScore: match.homeScore,
+                reportedAwayScore: match.awayScore,
+                reason: "provider_result_changed_during_settlement",
+                detectedAt: new Date().toISOString(),
+                settlementClaimPreserved: true,
+              }, event.sportDetails);
+            } else if (isProviderFinalityMature(existingFinality)) {
+              await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
+            }
+            continue;
+          }
+
+          if (!hasCompleteScore || !participantsMatch) {
+            const issue = {
+              provider: "SportScore",
+              externalId: match.externalId,
+              reportedHome: match.home,
+              reportedAway: match.away,
+              reportedHomeScore: match.homeScore,
+              reportedAwayScore: match.awayScore,
+              reason: !participantsMatch ? "participant_mismatch" : "incomplete_score",
+              detectedAt: new Date().toISOString(),
+            };
+            await db.update(eventsTable).set({
+              status: "suspended",
+              sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
+              updatedAt: new Date(),
+            }).where(and(
+              eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+              event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+            ));
+            continue;
+          }
+
+          const updated = updateProviderFinality(metadata, {
+            externalId: match.externalId,
+            homeScore: match.homeScore!,
+            awayScore: match.awayScore!,
+            statusText: match.statusText,
+          });
+          const corrections = updated.corrected
+            ? appendRecent(metadata.providerResultCorrections, {
+                provider: "SportScore",
+                externalId: match.externalId,
+                previousFinality: readProviderFinality(metadata),
+                newHomeScore: match.homeScore,
+                newAwayScore: match.awayScore,
+                detectedAt: new Date().toISOString(),
+                graceWindowRestarted: true,
+              })
+            : metadata.providerResultCorrections;
+
+          const [saved] = await db.update(eventsTable).set({
+            status: "suspended",
+            homeScore: match.homeScore,
+            awayScore: match.awayScore,
+            sportDetails: JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }),
+            updatedAt: new Date(),
+          }).where(and(
+            eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+            event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+          )).returning({ id: eventsTable.id });
+
+          if (!saved) continue;
+          if (isProviderFinalityMature(updated.finality)) {
+            const result = await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
+            if (result === "score_conflict") {
+              await saveProviderIncident(event.id, "suspended", updated.metadata, "providerResultIssues", {
+                provider: "SportScore",
+                externalId: match.externalId,
+                reason: "settlement_score_conflict",
+                detectedAt: new Date().toISOString(),
+              }, JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }));
+            }
+          }
+          continue;
+        }
+
+        // Never let a non-final or stale in-play status reopen or rewrite a result under review.
+        if (event.status === "finished" || event.status === "suspended") continue;
+        if (!participantsMatch) continue;
+
+        const updates: Record<string, unknown> = {};
+        if (match.homeScore !== null && event.homeScore !== match.homeScore) updates.homeScore = match.homeScore;
+        if (match.awayScore !== null && event.awayScore !== match.awayScore) updates.awayScore = match.awayScore;
+        if (match.status === "cancelled" || match.status === "suspended") {
+          updates.status = "suspended";
         } else if (match.status === "live" && event.status === "upcoming") {
           updates.status = "live";
         }
-
         if (Object.keys(updates).length === 0) continue;
         updates.updatedAt = new Date();
-        // Compare-and-set protects an event that an administrator has just settled
-        // or cancelled while this provider response was in flight.
         await db.update(eventsTable).set(updates).where(
           and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
         );
       }
     } catch {
-      // Provider outages must not break the public live-events endpoint.
-      // The next request retries after the short cooldown.
       lastSync.set(configured.code, Date.now() - SYNC_INTERVAL_MS + 10_000);
     }
   }
