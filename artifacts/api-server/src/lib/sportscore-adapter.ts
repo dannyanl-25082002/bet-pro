@@ -1,6 +1,7 @@
 import type { SportCode } from "./sports-provider";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { hashRateLimitKey } from "./rate-limit-key";
 
 export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
 
@@ -193,8 +194,8 @@ function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished
   });
 }
 
-async function fetchDate(sport: SportScoreSport, dateKey: string): Promise<SportScoreMatch[]> {
-  if (!await reserveRequest()) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+async function fetchDate(sport: SportScoreSport, dateKey: string, reserve = true): Promise<SportScoreMatch[]> {
+  if (reserve && !await reserveRequest()) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
   const url = new URL("/api/v1/fixtures/", API_BASE);
   url.searchParams.set("sport", sport);
   url.searchParams.set("date", dateKey);
@@ -303,6 +304,19 @@ async function getSportScoreMatchesInMemory(
  * waiters reuse the committed payload. Tests can inject a budget reserver and use
  * the in-memory implementation without requiring a database.
  */
+async function reserveSharedBudgetInTransaction(tx: any): Promise<boolean> {
+  const result = await tx.execute(sql`
+    INSERT INTO rate_limit_buckets (key_hash, hit_count, reset_at)
+    VALUES (${hashRateLimitKey("provider:sportscore:daily-requests")}, 1, now() + interval '24 hours')
+    ON CONFLICT (key_hash) DO UPDATE SET
+      hit_count = CASE WHEN rate_limit_buckets.reset_at <= now() THEN 1 ELSE rate_limit_buckets.hit_count + 1 END,
+      reset_at = CASE WHEN rate_limit_buckets.reset_at <= now() THEN EXCLUDED.reset_at ELSE rate_limit_buckets.reset_at END
+    RETURNING hit_count
+  `);
+  const row = result.rows[0] as { hit_count: number } | undefined;
+  if (!row) throw new Error("SPORTSCORE_SHARED_BUDGET_UNAVAILABLE");
+  return Number(row.hit_count) <= SPORT_SCORE_DAILY_REQUEST_BUDGET;
+}
 export async function getSportScoreMatches(
   sport: SportScoreSport,
   limit = 30,
@@ -354,7 +368,8 @@ export async function getSportScoreMatches(
 
     if (todayExpiry <= now) {
       try {
-        today = await fetchDate(sport, todayKey);
+        if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        today = await fetchDate(sport, todayKey, false);
         todayExpiry = now + LIVE_CACHE_TTL_MS;
         changed = true;
       } catch (error) {
@@ -364,7 +379,8 @@ export async function getSportScoreMatches(
     }
     if (tomorrowExpiry <= now) {
       try {
-        tomorrow = await fetchDate(sport, tomorrowKey);
+        if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        tomorrow = await fetchDate(sport, tomorrowKey, false);
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
         changed = true;
       } catch (error) {
