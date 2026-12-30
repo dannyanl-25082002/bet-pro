@@ -4,7 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { requirePermission } from "../middlewares/auth.middleware";
 import { SPORTS_CATALOG } from "../lib/sports-provider";
 import { SPORTS_PROVIDER_CANDIDATES } from "../lib/provider-registry";
-import { getSportScoreMatches, type SportScoreSport } from "../lib/sportscore-adapter";
+import { getSportScoreMatches, SPORT_SCORE_DAILY_REQUEST_BUDGET, type SportScoreSport } from "../lib/sportscore-adapter";
 import { writeAudit } from "../lib/audit";
 
 const router = Router();
@@ -48,6 +48,8 @@ router.get("/sportscore/matches", async (req, res) => {
       cachedAt: result.cachedAt,
       cacheHit: result.cacheHit,
       cacheSeconds: 60,
+      upcomingCacheSeconds: 1_800,
+      dailyRequestBudget: SPORT_SCORE_DAILY_REQUEST_BUDGET,
       usage: "display_only",
       attribution: { text: "Powered by SportScore", url: "https://sportscore.com/" },
       warning: "Datos informativos. No utilizar para crear cuotas, aceptar apuestas ni liquidar resultados.",
