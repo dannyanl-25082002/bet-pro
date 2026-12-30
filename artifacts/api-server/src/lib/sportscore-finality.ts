@@ -9,6 +9,7 @@ export type ProviderFinality = {
   lastSeenAt: string;
   statusText: string;
   revision: number;
+  settlementStartedAt?: string;
 };
 
 export function readProviderMetadata(value: string | null): Record<string, unknown> {
@@ -33,6 +34,7 @@ export function readProviderFinality(metadata: Record<string, unknown>): Provide
     || typeof row.firstSeenAt !== "string" || !Number.isFinite(Date.parse(row.firstSeenAt))
     || typeof row.lastSeenAt !== "string" || !Number.isFinite(Date.parse(row.lastSeenAt))
     || typeof row.statusText !== "string" || typeof row.revision !== "number") return null;
+  if (row.settlementStartedAt !== undefined && (typeof row.settlementStartedAt !== "string" || !Number.isFinite(Date.parse(row.settlementStartedAt)))) return null;
   return row as ProviderFinality;
 }
 
