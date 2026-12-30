@@ -63,8 +63,10 @@ async function saveProviderIncident(
     if (current.status !== status && !afterSettlement) return;
     const currentMetadata = readProviderMetadata(current.sportDetails);
     const targetKey = afterSettlement ? "providerResultReviews" : key;
+    const reviewRequired = afterSettlement || incident.reason === "provider_result_changed_during_settlement";
     const nextMetadata = {
       ...currentMetadata,
+      ...(reviewRequired ? { providerResultReviewRequired: true } : {}),
       [targetKey]: appendRecent(currentMetadata[targetKey], {
         ...incident,
         ...(afterSettlement ? { reason: "result_changed_after_settlement", settlementUnaffected: true } : {}),
