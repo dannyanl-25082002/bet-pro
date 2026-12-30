@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
@@ -46,11 +46,16 @@ async function saveProviderIncident(
   metadata: Record<string, unknown>,
   key: "providerResultReviews" | "providerResultIssues",
   incident: Record<string, unknown>,
+  expectedSportDetails: string | null,
 ): Promise<void> {
   await db.update(eventsTable).set({
     sportDetails: JSON.stringify({ ...metadata, [key]: appendRecent(metadata[key], incident) }),
     updatedAt: new Date(),
-  }).where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, status)));
+  }).where(and(
+    eq(eventsTable.id, eventId),
+    eq(eventsTable.status, status),
+    expectedSportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, expectedSportDetails),
+  ));
 }
 
 /**
@@ -118,7 +123,31 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
                 reason: !participantsMatch ? "participant_mismatch" : !hasCompleteScore ? "incomplete_score" : "result_changed_after_settlement",
                 detectedAt: new Date().toISOString(),
                 settlementUnaffected: true,
-              });
+              }, event.sportDetails);
+            }
+            continue;
+          }
+
+          const existingFinality = readProviderFinality(metadata);
+          if (existingFinality?.settlementStartedAt) {
+            const changedDuringSettlement = !participantsMatch
+              || existingFinality.externalId !== match.externalId
+              || existingFinality.homeScore !== match.homeScore
+              || existingFinality.awayScore !== match.awayScore;
+            if (changedDuringSettlement) {
+              await saveProviderIncident(event.id, event.status, metadata, "providerResultIssues", {
+                provider: "SportScore",
+                externalId: match.externalId,
+                reportedHome: match.home,
+                reportedAway: match.away,
+                reportedHomeScore: match.homeScore,
+                reportedAwayScore: match.awayScore,
+                reason: "provider_result_changed_during_settlement",
+                detectedAt: new Date().toISOString(),
+                settlementClaimPreserved: true,
+              }, event.sportDetails);
+            } else if (isProviderFinalityMature(existingFinality)) {
+              await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             }
             continue;
           }
@@ -138,7 +167,10 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
               status: "suspended",
               sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
               updatedAt: new Date(),
-            }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)));
+            }).where(and(
+              eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+              event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+            ));
             continue;
           }
 
@@ -166,7 +198,10 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
             awayScore: match.awayScore,
             sportDetails: JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }),
             updatedAt: new Date(),
-          }).where(and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status))).returning({ id: eventsTable.id });
+          }).where(and(
+            eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+            event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+          )).returning({ id: eventsTable.id });
 
           if (!saved) continue;
           if (isProviderFinalityMature(updated.finality)) {
@@ -177,7 +212,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
                 externalId: match.externalId,
                 reason: "settlement_score_conflict",
                 detectedAt: new Date().toISOString(),
-              });
+              }, JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }));
             }
           }
           continue;
