@@ -55,13 +55,12 @@ export function updateProviderFinality(
     || current.awayScore !== incoming.awayScore
   ));
   const timestamp = now.toISOString();
-  const sameResult = current && !corrected;
   const finality: ProviderFinality = {
     provider: "SportScore",
     externalId: incoming.externalId,
     homeScore: incoming.homeScore,
     awayScore: incoming.awayScore,
-    firstSeenAt: sameResult ? current.firstSeenAt : timestamp,
+    firstSeenAt: current && !corrected ? current.firstSeenAt : timestamp,
     lastSeenAt: timestamp,
     statusText: incoming.statusText.slice(0, 120),
     revision: current ? current.revision + (corrected ? 1 : 0) : 1,
