@@ -46,8 +46,8 @@ export async function processNotificationOutbox(batchSize = 50): Promise<number>
         AND available_at <= NOW()
         AND (locked_until IS NULL OR locked_until < NOW())
       ORDER BY created_at, id
-      FOR UPDATE SKIP LOCKED
       LIMIT ${safeBatchSize}
+      FOR UPDATE SKIP LOCKED
     )
     UPDATE notification_outbox AS outbox
     SET locked_until = NOW() + INTERVAL '2 minutes',
