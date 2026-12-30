@@ -4,6 +4,7 @@ import {
   clearSportScoreCache,
   getSportScoreMatches,
   normalizeSportScoreMatches,
+  setSportScoreRequestBudgetForTests,
 } from "./sportscore-adapter";
 
 test("normalizes documented SportScore match fields and excludes provider odds", () => {
@@ -146,8 +147,9 @@ test("keeps upcoming and live fixture statuses recognizable", () => {
   assert.equal(matches[2].status, "upcoming");
 });
 
-test("uses dated fixtures for today and tomorrow and caches both requests for 60 seconds", async () => {
+test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 minutes", async () => {
   clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
   const originalFetch = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = (async (input) => {
@@ -180,5 +182,6 @@ test("uses dated fixtures for today and tomorrow and caches both requests for 60
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
   }
 });
