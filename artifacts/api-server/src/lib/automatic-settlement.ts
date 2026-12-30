@@ -76,6 +76,26 @@ export async function settleFinishedProviderEvent(
     if (!finality || finality.externalId !== providerExternalId
       || finality.homeScore !== homeScore || finality.awayScore !== awayScore
       || !isProviderFinalityMature(finality)) return "not_ready" as const;
+
+    // Claim this exact result before touching selections or wallets. Provider syncs
+    // compare sportDetails as well as status, so a correction cannot race this claim.
+    if (!finality.settlementStartedAt) {
+      const claimedMetadata = {
+        ...metadata,
+        providerFinality: { ...finality, settlementStartedAt: new Date().toISOString() },
+      };
+      const [claimed] = await tx.update(eventsTable).set({
+        sportDetails: JSON.stringify(claimedMetadata),
+        updatedAt: new Date(),
+      }).where(and(
+        eq(eventsTable.id, eventId),
+        eq(eventsTable.status, "suspended"),
+        eq(eventsTable.homeScore, homeScore),
+        eq(eventsTable.awayScore, awayScore),
+        eq(eventsTable.sportDetails, event.sportDetails),
+      )).returning({ id: eventsTable.id });
+      if (!claimed) return "not_ready" as const;
+    }
     return "ready" as const;
   });
   if (gate !== "ready") return gate;
