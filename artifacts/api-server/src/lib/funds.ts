@@ -31,7 +31,13 @@ async function seedExistingBalances(userId: number, executor?: any): Promise<Arr
   for (const deposit of approvedDeposits) netByMethod.set(deposit.method, (netByMethod.get(deposit.method) || 0) + Number(deposit.amount));
   for (const withdrawal of completedWithdrawals) netByMethod.set(withdrawal.method, (netByMethod.get(withdrawal.method) || 0) - Number(withdrawal.amount));
 
-  const positiveNet: Array<[PaymentMethod, number]> = [...netByMethod.entries()].filter(([, amount]) => amount > 0);
+  const positiveNet = [...netByMethod.entries()].reduce<Array<[PaymentMethod, number]>>(
+    (result, [method, amount]) => {
+      if (amount > 0) result.push([method, amount]);
+      return result;
+    },
+    [],
+  );
   const totalNet = positiveNet.reduce((sum, [, amount]) => sum + amount, 0);
   if (current.length === 0 && Number(user.balance) > 0 && totalNet > 0) {
     let distributed = 0;
@@ -50,10 +56,17 @@ async function seedExistingBalances(userId: number, executor?: any): Promise<Arr
   }
 
   const balances: Array<typeof userPaymentBalancesTable.$inferSelect> = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
-  const weights: Array<[PaymentMethod, number]> = totalNet > 0
-    ? positiveNet
-    : balances.map(balance => [balance.method as PaymentMethod, Number(balance.availableBalance) + Number(balance.retainedBalance)])
-        .filter(([, amount]) => amount > 0);
+  const weights: Array<[PaymentMethod, number]> =
+    totalNet > 0
+      ? positiveNet
+      : balances.reduce<Array<[PaymentMethod, number]>>(
+          (result, balance) => {
+            const amount = Number(balance.availableBalance) + Number(balance.retainedBalance);
+            if (amount > 0) result.push([balance.method as PaymentMethod, amount]);
+            return result;
+          },
+          [],
+        );
   const weightTotal = weights.reduce((sum, [, amount]) => sum + amount, 0);
   if (weightTotal > 0) {
     const pendingBets = await query.select().from(betsTable)
