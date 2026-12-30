@@ -5,6 +5,7 @@ import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import {
   isProviderFinalityMature,
+  isProviderSettlementResumable,
   readProviderFinality,
   readProviderMetadata,
   updateProviderFinality,
@@ -181,7 +182,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
                 detectedAt: new Date().toISOString(),
                 settlementClaimPreserved: true,
               }, event.sportDetails);
-            } else if (isProviderFinalityMature(existingFinality)) {
+            } else if (isProviderSettlementResumable(existingFinality)) {
               await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             }
             continue;
