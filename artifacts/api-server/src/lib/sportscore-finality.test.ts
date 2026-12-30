@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   SPORT_SCORE_FINALITY_GRACE_MS,
   isProviderFinalityMature,
+  isProviderResultReviewRequired,
   isProviderSettlementResumable,
   readProviderFinality,
   updateProviderFinality,
@@ -70,4 +71,11 @@ test("a claimed mature settlement remains eligible for recovery after interrupti
   const leased = { ...claimed, settlementLeaseUntil: "2026-12-30T12:07:00.000Z" };
   assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:06:59.999Z")), false);
   assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:07:00.000Z")), true);
+});
+
+
+test("provider correction review hold blocks automatic settlement until reviewed", () => {
+  assert.equal(isProviderResultReviewRequired({}), false);
+  assert.equal(isProviderResultReviewRequired({ providerResultReviewRequired: false }), false);
+  assert.equal(isProviderResultReviewRequired({ providerResultReviewRequired: true }), true);
 });
