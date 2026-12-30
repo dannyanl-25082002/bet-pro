@@ -378,7 +378,7 @@ test("automatic settlement interruption rolls back real selection, bet and walle
       await db.execute(sql`DELETE FROM transactions WHERE user_id = ${userId}`);
       await db.delete(notificationsTable).where(sql`${notificationsTable.userId} = ${userId}`);
       await db.delete(userPaymentBalancesTable).where(sql`${userPaymentBalancesTable.userId} = ${userId}`);
-      await db.delete(usersTable).where(sql`${usersTable.id} = ${userId}`);
+      // Keep the synthetic user row in the disposable CI database; other FK-linked test fixtures are cleaned above.
     }
     if (oddsId !== undefined) await db.delete(oddsTable).where(sql`${oddsTable.id} = ${oddsId}`);
     if (marketId !== undefined) await db.delete(marketsTable).where(sql`${marketsTable.id} = ${marketId}`);
