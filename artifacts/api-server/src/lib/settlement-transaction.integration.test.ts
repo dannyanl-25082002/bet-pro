@@ -249,7 +249,7 @@ test("a provider score correction committed before the settlement lock cannot se
 test("automatic settlement interruption rolls back real selection, bet and wallet changes", { skip: !process.env.DATABASE_URL }, async () => {
   const {
     db, sportsTable, leaguesTable, teamsTable, eventsTable, marketsTable, oddsTable,
-    usersTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable,
+    usersTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable, notificationsTable,
   } = await import("@workspace/db");
   const { sql } = await import("drizzle-orm");
   const { settleFinishedProviderEvent } = await import("./automatic-settlement");
@@ -373,6 +373,8 @@ test("automatic settlement interruption rolls back real selection, bet and walle
       await db.delete(betsTable).where(sql`${betsTable.id} = ${betId}`);
     }
     if (userId !== undefined) {
+      await db.execute(sql`DELETE FROM transactions WHERE user_id = ${userId}`);
+      await db.delete(notificationsTable).where(sql`${notificationsTable.userId} = ${userId}`);
       await db.delete(userPaymentBalancesTable).where(sql`${userPaymentBalancesTable.userId} = ${userId}`);
       await db.delete(usersTable).where(sql`${usersTable.id} = ${userId}`);
     }
