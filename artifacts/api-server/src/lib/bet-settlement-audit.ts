@@ -19,7 +19,7 @@ export async function recordBetSettlementAudit(
     betId?: number;
     selectionId?: number;
     userId?: number;
-    performedBy?: number | null;
+    performedBy: number | null;
     outcome?: string;
     homeScore?: number;
     awayScore?: number;
