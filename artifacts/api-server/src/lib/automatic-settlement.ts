@@ -82,7 +82,7 @@ export async function settleFinishedProviderEvent(
 
   // Audit records require a real, active privileged actor. Include superadmin installations.
   const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))))
+    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active")))
     .orderBy(usersTable.id).limit(1);
   if (!actor) return "no_admin";
 
