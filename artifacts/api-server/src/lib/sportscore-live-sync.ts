@@ -3,6 +3,7 @@ import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspa
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
+import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
 import {
   isProviderFinalityMature,
   isProviderSettlementResumable,
@@ -71,7 +72,7 @@ async function saveProviderIncident(
       performedBy: null,
       outcome: "review_required",
       notes: String(incident.reason ?? "Provider result requires review"),
-      metadata: { provider: "SportScore", actorType: "system", ...incident },
+      metadata: buildSystemProviderIncidentMetadata(incident),
     });
   });
 }
