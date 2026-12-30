@@ -110,9 +110,10 @@ export async function settleBetFunding(
   payout = 0,
   notes?: string,
   options?: { resolvePendingSelections?: boolean; performedBy?: number; source?: string; auditAction?: string; auditDetails?: string },
+  executor?: any,
 ): Promise<"funded" | "legacy" | "already"> {
-  await seedExistingBalances(userId);
-  return db.transaction(async (tx) => {
+  if (!executor) await seedExistingBalances(userId);
+  const settle = async (tx: any) => {
     const set: Partial<typeof betsTable.$inferInsert> = {
       status,
       settledAt: new Date(),
@@ -187,7 +188,8 @@ export async function settleBetFunding(
       await tx.insert(transactionsTable).values({ userId, type: "win", amount: payout.toFixed(2), description: `Ganancia apuesta #${betId}` });
     }
     return allocations.length > 0 ? "funded" : "legacy";
-  });
+  };
+  return executor ? settle(executor) : db.transaction(settle);
 }
 /** Totales del historial de movimientos de un usuario, calculados en la base de datos. */
 export async function getTransactionTotals(userId: number) {
