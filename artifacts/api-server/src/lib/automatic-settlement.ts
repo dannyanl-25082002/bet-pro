@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
-  db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable, adminUserRolesTable, adminRolesTable,
+  db, betsTable, betSelectionsTable, eventsTable, marketsTable,
 } from "@workspace/db";
 import { createNotification } from "./notifications";
 import { settleBetFunding } from "./funds";
@@ -60,7 +60,7 @@ export async function settleFinishedProviderEvent(
   homeScore: number,
   awayScore: number,
   providerExternalId: string,
-): Promise<"settled" | "already" | "score_conflict" | "not_ready" | "no_admin"> {
+): Promise<"settled" | "already" | "score_conflict" | "not_ready"> {
   if (!Number.isSafeInteger(homeScore) || homeScore < 0
     || !Number.isSafeInteger(awayScore) || awayScore < 0
     || !providerExternalId.trim()) return "not_ready";
@@ -100,20 +100,6 @@ export async function settleFinishedProviderEvent(
   });
   if (gate !== "ready") return gate;
 
-  // Audit records require a real, active privileged actor. Include superadmin installations.
-  // Attribute automated financial decisions to the configured super-admin, not
-  // an arbitrary staff account. The audit metadata still marks the action as automatic.
-  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .innerJoin(adminUserRolesTable, eq(adminUserRolesTable.userId, usersTable.id))
-    .innerJoin(adminRolesTable, eq(adminRolesTable.id, adminUserRolesTable.roleId))
-    .where(and(
-      eq(adminRolesTable.key, "super_admin"),
-      eq(usersTable.role, "admin"),
-      eq(usersTable.status, "active"),
-    ))
-    .orderBy(usersTable.id).limit(1);
-  if (!actor) return "no_admin";
-
   const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
   if (!event || event.status !== "suspended" || event.homeScore !== homeScore || event.awayScore !== awayScore) return "already";
   const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
@@ -146,10 +132,11 @@ export async function settleFinishedProviderEvent(
     await recordBetSettlementAudit(tx, {
       idempotencyKey: `event-auto-settle:${eventId}:${providerExternalId}:${homeScore}:${awayScore}`,
       action: "event_settled", entityType: "event", entityId: eventId, eventId,
-      performedBy: actor.id, outcome: "finished", homeScore, awayScore,
+      performedBy: null, outcome: "finished", homeScore, awayScore,
       notes: "Liquidación automática tras cinco minutos con resultado final estable de SportScore",
       metadata: {
         source: "sportscore",
+        actorType: "system",
         providerExternalId,
         automatic: true,
         gracePeriodMs: 5 * 60_000,
