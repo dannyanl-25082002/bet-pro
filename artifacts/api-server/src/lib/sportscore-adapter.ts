@@ -32,9 +32,11 @@ const API_BASE = "https://sportscore.com";
 const LIVE_CACHE_TTL_MS = 60_000;
 const UPCOMING_CACHE_TTL_MS = 30 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
-// Keep a 10%+ safety margin below the provider's reported 10,000 requests/24 h.
-// The shared PostgreSQL limiter makes this ceiling apply across API instances.
-export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 4_480;
+// Keep a 20% reserve below the provider's reported (not contractually verified here) 10,000 requests/24 h.
+// The expected baseline is about 4,464 calls/day for three sports; the remaining headroom
+// covers admin discovery, retries and per-instance cache misses without approaching the reported ceiling.
+// PostgreSQL applies this hard ceiling across API instances, although cached payloads remain process-local.
+export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 8_000;
 const DAILY_WINDOW_MS = 24 * 60 * 60_000;
 const cache = new Map<SportScoreSport, CacheEntry>();
 const inFlight = new Map<SportScoreSport, Promise<CacheEntry>>();
