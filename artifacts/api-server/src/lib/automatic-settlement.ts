@@ -86,6 +86,10 @@ export async function settleFinishedProviderEvent(
     if (event.homeScore !== homeScore || event.awayScore !== awayScore) return "score_conflict" as const;
 
     const metadata = readProviderMetadata(event.sportDetails);
+    // A provider correction observed while an older settlement was claimed is
+    // a manual-review boundary. Never continue resolving selections from the
+    // previously claimed score after that incident has been recorded.
+    if (metadata.providerResultReviewRequired === true) return "not_ready" as const;
     const finality = readProviderFinality(metadata);
     if (!finality || finality.externalId !== providerExternalId
       || finality.homeScore !== homeScore || finality.awayScore !== awayScore
