@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
   type notification_type NOT NULL,
   title text NOT NULL,
   message text NOT NULL,
-  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  attempts integer NOT NULL DEFAULT 0,
   available_at timestamp NOT NULL DEFAULT now(),
   locked_until timestamp,
   delivered_at timestamp,
