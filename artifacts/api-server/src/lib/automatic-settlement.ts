@@ -3,57 +3,58 @@ import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable,
 } from "@workspace/db";
 import { createNotification } from "./notifications";
-import { settleBetFunding } from "./funds";
+import { getPaymentBalances, settleBetFunding } from "./funds";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { applyOddsBoost, combineOdds, payoutFor } from "./money";
 import { resolveSelectionWithStatistics } from "./settlement-context";
 import { isProviderFinalityMature, readProviderFinality, readProviderMetadata } from "./sportscore-finality";
 
-async function resolveBetIfComplete(betId: number): Promise<void> {
-  const [bet] = await db.select().from(betsTable).where(eq(betsTable.id, betId)).limit(1);
+type SettlementNotice = {
+  userId: number;
+  type: "bet";
+  title: string;
+  message: string;
+};
+
+async function resolveBetIfComplete(tx: any, betId: number, notices: SettlementNotice[]): Promise<void> {
+  const [bet] = await tx.select().from(betsTable).where(eq(betsTable.id, betId)).for("update").limit(1);
   if (!bet || bet.status !== "pending") return;
 
-  const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
-  if (selections.length === 0 || selections.some(selection => selection.status === "pending")) return;
+  const selections = await tx.select().from(betSelectionsTable).where(eq(betSelectionsTable.betId, betId));
+  if (selections.length === 0 || selections.some((selection: any) => selection.status === "pending")) return;
 
   const stake = Number(bet.amount);
-  if (selections.some(selection => selection.status === "lost")) {
-    const result = await settleBetFunding(betId, bet.userId, stake, "lost");
-    if (result !== "already") {
-      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta perdida", message: `Tu apuesta #${betId} no fue acertada.` });
-    }
+  if (selections.some((selection: any) => selection.status === "lost")) {
+    const result = await settleBetFunding(betId, bet.userId, stake, "lost", 0, undefined, undefined, tx);
+    if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta perdida", message: `Tu apuesta #${betId} no fue acertada.` });
     return;
   }
 
-  const won = selections.filter(selection => selection.status === "won");
+  const won = selections.filter((selection: any) => selection.status === "won");
   if (won.length === 0) {
-    const result = await settleBetFunding(betId, bet.userId, stake, "cancelled", 0, "Todas las selecciones fueron anuladas");
-    if (result !== "already") {
-      await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta reembolsada", message: `Tu apuesta #${betId} fue anulada y el importe fue reembolsado.` });
-    }
+    const result = await settleBetFunding(betId, bet.userId, stake, "cancelled", 0, "Todas las selecciones fueron anuladas", undefined, tx);
+    if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta reembolsada", message: `Tu apuesta #${betId} fue anulada y el importe fue reembolsado.` });
     return;
   }
 
-  const odds = combineOdds(won.map(selection => selection.oddsValue));
+  const odds = combineOdds(won.map((selection: any) => selection.oddsValue));
   const basePayout = payoutFor(stake, odds);
-  const redemption = await db.execute(sql`SELECT odds_boost_percent
+  const redemption = await tx.execute(sql`SELECT odds_boost_percent
     FROM promotion_redemptions WHERE bet_id = ${betId}
     ORDER BY redeemed_at ASC, id ASC LIMIT 1`);
   const boost = redemption.rows.length
     ? Number((redemption.rows[0] as { odds_boost_percent: string }).odds_boost_percent)
     : 0;
   const payout = applyOddsBoost(basePayout, boost);
-  const result = await settleBetFunding(betId, bet.userId, stake, "won", payout);
-  if (result !== "already") {
-    await createNotification({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${payout.toFixed(2)} en tu apuesta #${betId}.` });
-  }
+  const result = await settleBetFunding(betId, bet.userId, stake, "won", payout, undefined, undefined, tx);
+  if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${payout.toFixed(2)} en tu apuesta #${betId}.` });
 }
 
 /**
- * Settles score-based markets only after the same SportScore final result has remained
- * unchanged for the full five-minute grace window. Statistics-dependent markets stay
- * pending for operator review. Wallet movements reuse settleBetFunding's transactional
- * CAS and idempotency keys.
+ * Settles a mature SportScore result atomically. The event row lock is held from
+ * finality validation through selection resolution, wallet movements and event
+ * closure. Provider corrections therefore serialize behind this transaction.
+ * Any interruption rolls back every selection and financial mutation together.
  */
 export async function settleFinishedProviderEvent(
   eventId: number,
@@ -65,8 +66,21 @@ export async function settleFinishedProviderEvent(
     || !Number.isSafeInteger(awayScore) || awayScore < 0
     || !providerExternalId.trim()) return "not_ready";
 
-  const gate = await db.transaction(async tx => {
-    const [event] = await tx.select().from(eventsTable).where(eq(eventsTable.id, eventId)).for("update").limit(1);
+  // Seed legacy funding allocations before opening the settlement transaction.
+  // The transaction below then performs every actual settlement mutation atomically.
+  const initialSelections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
+  const initialBetIds = [...new Set(initialSelections.map(selection => selection.betId))];
+  if (initialBetIds.length) {
+    const initialBets = await db.select().from(betsTable).where(
+      and(eq(betsTable.status, "pending"), sql`${betsTable.id} = ANY(ARRAY[${sql.join(initialBetIds.map(id => sql`${id}`), sql`,`)}]::int[])`),
+    );
+    for (const userId of [...new Set(initialBets.map(bet => bet.userId))]) await getPaymentBalances(userId);
+  }
+
+  const notices: SettlementNotice[] = [];
+  const result = await db.transaction(async (tx) => {
+    const [event] = await tx.select().from(eventsTable)
+      .where(eq(eventsTable.id, eventId)).for("update").limit(1);
     if (!event || event.status === "finished" || event.status === "cancelled") return "already" as const;
     if (event.status !== "suspended") return "not_ready" as const;
     if (event.homeScore !== homeScore || event.awayScore !== awayScore) return "score_conflict" as const;
@@ -76,82 +90,66 @@ export async function settleFinishedProviderEvent(
     if (!finality || finality.externalId !== providerExternalId
       || finality.homeScore !== homeScore || finality.awayScore !== awayScore
       || !isProviderFinalityMature(finality)) return "not_ready" as const;
-
-    // Claim this exact result with a bounded lease. The row lock serializes
-    // competing workers; only one may proceed while the lease is active. If a
-    // process dies, a later sync can recover after the lease expires.
-    const now = Date.now();
-    if (finality.settlementLeaseUntil && Date.parse(finality.settlementLeaseUntil) > now) {
+    // Honor a lease left by a previous version, but never create a lease that can
+    // expire while this transaction is still working: PostgreSQL row lock is the
+    // exclusive claim for the complete operation.
+    if (finality.settlementLeaseUntil && Date.parse(finality.settlementLeaseUntil) > Date.now()) {
       return "not_ready" as const;
     }
-    const claimedAt = new Date(now);
-    const claimedMetadata = {
-      ...metadata,
-      providerFinality: {
-        ...finality,
-        settlementStartedAt: finality.settlementStartedAt ?? claimedAt.toISOString(),
-        settlementLeaseUntil: new Date(now + 5 * 60_000).toISOString(),
-      },
-    };
-    const [claimed] = await tx.update(eventsTable).set({
-      sportDetails: JSON.stringify(claimedMetadata),
-      updatedAt: claimedAt,
-    }).where(and(
-      eq(eventsTable.id, eventId),
-      eq(eventsTable.status, "suspended"),
-      eq(eventsTable.homeScore, homeScore),
-      eq(eventsTable.awayScore, awayScore),
-      event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-    )).returning({ id: eventsTable.id });
-    if (!claimed) return "not_ready" as const;
-    return "ready" as const;
-  });
-  if (gate !== "ready") return gate;
 
-  const [event] = await db.select().from(eventsTable).where(eq(eventsTable.id, eventId)).limit(1);
-  if (!event || event.status !== "suspended" || event.homeScore !== homeScore || event.awayScore !== awayScore) return "already";
-  const markets = await db.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
-  const marketById = new Map(markets.map(market => [market.id, market]));
-  const selections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
+    const markets = await tx.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
+    const marketById = new Map(markets.map((market: any) => [market.id, market]));
+    const selections = await tx.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
+    let pendingManualSelections = 0;
 
-  let pendingManualSelections = 0;
-  for (const selection of selections) {
-    if (selection.status !== "pending") continue;
-    const market = marketById.get(selection.marketId);
-    const outcome = market
-      ? resolveSelectionWithStatistics(market.type, selection.oddsLabel, homeScore, awayScore, null)
-      : "manual";
-    if (outcome === "manual") { pendingManualSelections++; continue; }
-    await db.update(betSelectionsTable).set({ status: outcome })
-      .where(and(eq(betSelectionsTable.id, selection.id), eq(betSelectionsTable.status, "pending")));
-  }
+    for (const selection of selections) {
+      if (selection.status !== "pending") continue;
+      const market = marketById.get(selection.marketId) as typeof markets[number] | undefined;
+      const outcome = market
+        ? resolveSelectionWithStatistics(market.type, selection.oddsLabel, homeScore, awayScore, null)
+        : "manual";
+      if (outcome === "manual") { pendingManualSelections++; continue; }
+      await tx.update(betSelectionsTable).set({ status: outcome })
+        .where(and(eq(betSelectionsTable.id, selection.id), eq(betSelectionsTable.status, "pending")));
+      await recordBetSettlementAudit(tx, {
+        idempotencyKey: `selection-auto-settle:${selection.id}:${providerExternalId}:${homeScore}:${awayScore}`,
+        action: "selection_resolved", entityType: "selection", entityId: selection.id,
+        eventId, betId: selection.betId, selectionId: selection.id, userId: selection.userId,
+        performedBy: null, outcome, homeScore, awayScore,
+        metadata: { actorType: "system", source: "sportscore", providerExternalId },
+      });
+    }
 
-  // A combination is settled only when every leg has left pending status.
-  for (const betId of new Set(selections.map(selection => selection.betId))) {
-    await resolveBetIfComplete(betId);
-  }
+    for (const betId of new Set(selections.map(selection => selection.betId))) {
+      await resolveBetIfComplete(tx, betId, notices);
+    }
 
-  await db.transaction(async tx => {
     const [finished] = await tx.update(eventsTable).set({ status: "finished", updatedAt: new Date() })
-      .where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, "suspended"),
-        eq(eventsTable.homeScore, homeScore), eq(eventsTable.awayScore, awayScore)))
-      .returning({ id: eventsTable.id });
-    if (!finished) return;
+      .where(and(
+        eq(eventsTable.id, eventId),
+        eq(eventsTable.status, "suspended"),
+        eq(eventsTable.homeScore, homeScore),
+        eq(eventsTable.awayScore, awayScore),
+        event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+      )).returning({ id: eventsTable.id });
+    if (!finished) throw new Error("Provider event changed while its settlement lock was held");
+
     await recordBetSettlementAudit(tx, {
       idempotencyKey: `event-auto-settle:${eventId}:${providerExternalId}:${homeScore}:${awayScore}`,
       action: "event_settled", entityType: "event", entityId: eventId, eventId,
       performedBy: null, outcome: "finished", homeScore, awayScore,
       notes: "Liquidación automática tras cinco minutos con resultado final estable de SportScore",
       metadata: {
-        source: "sportscore",
-        actorType: "system",
-        providerExternalId,
-        automatic: true,
-        gracePeriodMs: 5 * 60_000,
-        pendingManualSelections,
-        statisticsProvided: false,
+        source: "sportscore", actorType: "system", providerExternalId, automatic: true,
+        gracePeriodMs: 5 * 60_000, pendingManualSelections, statisticsProvided: false,
+        finalityRevision: finality.revision,
       },
     });
+    return "settled" as const;
   });
-  return "settled";
+
+  if (result === "settled") {
+    for (const notice of notices) await createNotification(notice);
+  }
+  return result;
 }
