@@ -92,7 +92,7 @@ export default function AdminImportEvents() {
   }), [eligibleMatches, search, statusFilter, dateFilter]);
   const liveCount = eligibleMatches.filter(match => match.status === "live").length;
   const upcomingCount = eligibleMatches.length - liveCount;
-  const selectedMatches = visibleMatches.filter(match => selectedIds.includes(match.externalId));
+  const selectedMatches = eligibleMatches.filter(match => selectedIds.includes(match.externalId));
   const allVisibleSelected = visibleMatches.length > 0 && visibleMatches.every(match => selectedIds.includes(match.externalId));
   const leagueFor = (match: Match) => selectedLeagues.find(item => normalize(item.name) === normalize(match.competition ?? ""));
   const toggleSelected = (id: string) => setSelectedIds(prev => prev.includes(id) ? prev.filter(value => value !== id) : [...prev, id]);
