@@ -1,4 +1,5 @@
 import type { SportCode } from "./sports-provider";
+import { createRateLimiter } from "./rate-limit";
 
 export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
 
@@ -19,16 +20,34 @@ export interface SportScoreMatch {
 }
 
 interface CacheEntry {
-  expiresAt: number;
+  todayKey: string;
+  tomorrowKey: string;
+  todayExpiresAt: number;
+  tomorrowExpiresAt: number;
   cachedAt: string;
-  matches: SportScoreMatch[];
+  todayMatches: SportScoreMatch[];
+  tomorrowMatches: SportScoreMatch[];
 }
 
 const API_BASE = "https://sportscore.com";
-const CACHE_TTL_MS = 60_000;
+const LIVE_CACHE_TTL_MS = 60_000;
+const UPCOMING_CACHE_TTL_MS = 30 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
+// Keep a 10%+ safety margin below the provider's reported 10,000 requests/24 h.
+// The shared PostgreSQL limiter makes this ceiling apply across API instances.
+export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 4_480;
+const DAILY_WINDOW_MS = 24 * 60 * 60_000;
+const dailyRequestLimiter = createRateLimiter();
 const cache = new Map<SportScoreSport, CacheEntry>();
 const inFlight = new Map<SportScoreSport, Promise<CacheEntry>>();
+let reserveRequest: () => Promise<boolean> = async () => {
+  const result = await dailyRequestLimiter.hit(
+    "provider:sportscore:daily-requests",
+    SPORT_SCORE_DAILY_REQUEST_BUDGET,
+    DAILY_WINDOW_MS,
+  );
+  return !result.limited;
+};
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -49,7 +68,7 @@ function firstNumber(source: Record<string, unknown>, keys: string[]): number | 
   for (const key of keys) {
     const value = source[key];
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
-    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    if (typeof value === "string" && /^\\d+$/.test(value.trim())) {
       const parsed = Number(value);
       if (Number.isSafeInteger(parsed)) return parsed;
     }
@@ -83,17 +102,15 @@ function idFromUrl(value: string | null): string | null {
 }
 
 function statusCode(statusText: string): string {
-  const value = statusText.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  if (/live|in.?play|\b1h\b|\b2h\b|\bht\b|half.?time|quarter|\bq[1-4]\b|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo|en curso/.test(value)) return "live";
-  if (/finished|full.?time|\bft\b|\baet\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
+  const value = statusText.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+  if (/live|in.?play|\\b1h\\b|\\b2h\\b|\\bht\\b|half.?time|quarter|\\bq[1-4]\\b|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo|en curso/.test(value)) return "live";
+  if (/finished|full.?time|\\bft\\b|\\baet\\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
   if (/postponed|suspend|aplazad|suspendid/.test(value)) return "suspended";
   if (/cancel|abandon|cancelad|anulad/.test(value)) return "cancelled";
   return "upcoming";
 }
 
-/** Accepts both the documented English envelope and the Spanish widget envelope.
- * Only fixture, participant, score and status fields are normalized; odds and settlement data are ignored.
- */
+/** Normalizes fixture, participant, score and status fields; odds are deliberately ignored. */
 export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSport): SportScoreMatch[] {
   const envelope = record(payload);
   const rows = Array.isArray(payload)
@@ -112,7 +129,6 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
   for (const item of rows) {
     const match = record(item);
     if (!match) continue;
-
     const slug = firstString(match, ["slug", "match_slug"]);
     const sourceUrl = firstString(match, ["url", "match_url", "link"]);
     const externalId = firstString(match, ["id", "match_id", "event_id", "fixture_id"]) ?? slug ?? idFromUrl(sourceUrl);
@@ -136,27 +152,16 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
       sport,
       home,
       away,
-      homeScore: firstNumber(match, [
-        "home_score", "homeScore", "score_home", "local_score", "marcador local", "marcador_local",
-      ]),
-      awayScore: firstNumber(match, [
-        "away_score", "awayScore", "score_away", "visitante_score", "marcador visitante", "marcador_visitante",
-      ]),
+      homeScore: firstNumber(match, ["home_score", "homeScore", "score_home", "local_score", "marcador local", "marcador_local"]),
+      awayScore: firstNumber(match, ["away_score", "awayScore", "score_away", "visitante_score", "marcador visitante", "marcador_visitante"]),
       status: statusCode(statusText),
       statusText,
       startsAt: normalizedStart,
-      competition: nestedName(match, [
-        "competition", "league", "tournament", "competicion", "competición", "liga",
-      ]),
-      homeLogo: firstString(match, [
-        "home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local",
-      ]),
-      awayLogo: firstString(match, [
-        "away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante",
-      ]),
+      competition: nestedName(match, ["competition", "league", "tournament", "competicion", "competición", "liga"]),
+      homeLogo: firstString(match, ["home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local"]),
+      awayLogo: firstString(match, ["away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante"]),
     });
   }
-
   return result;
 }
 
@@ -175,6 +180,32 @@ function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished
   });
 }
 
+async function fetchDate(sport: SportScoreSport, dateKey: string): Promise<SportScoreMatch[]> {
+  if (!await reserveRequest()) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+  const url = new URL("/api/v1/fixtures/", API_BASE);
+  url.searchParams.set("sport", sport);
+  url.searchParams.set("date", dateKey);
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
+  return normalizeSportScoreMatches(await response.json() as unknown, sport);
+}
+
+function emptyEntry(todayKey: string, tomorrowKey: string, now: number): CacheEntry {
+  return {
+    todayKey,
+    tomorrowKey,
+    todayExpiresAt: 0,
+    tomorrowExpiresAt: 0,
+    cachedAt: new Date(now).toISOString(),
+    todayMatches: [],
+    tomorrowMatches: [],
+  };
+}
+
 export async function getSportScoreMatches(
   sport: SportScoreSport,
   limit = 30,
@@ -182,43 +213,51 @@ export async function getSportScoreMatches(
   includeFinished = false,
 ): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
   const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
-  const existing = cache.get(sport);
-  if (existing && existing.expiresAt > now) {
-    return { matches: filterFixtures(existing.matches, now, includeFinished).slice(0, safeLimit), cachedAt: existing.cachedAt, cacheHit: true };
-  }
-
+  const today = new Date(now);
+  const tomorrow = new Date(now + 24 * 60 * 60_000);
+  const todayKey = today.toISOString().slice(0, 10);
+  const tomorrowKey = tomorrow.toISOString().slice(0, 10);
   const pending = inFlight.get(sport);
   if (pending) {
     const entry = await pending;
-    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: true };
+    return {
+      matches: filterFixtures([...entry.todayMatches, ...entry.tomorrowMatches], now, includeFinished).slice(0, safeLimit),
+      cachedAt: entry.cachedAt,
+      cacheHit: true,
+    };
   }
 
   const request = (async (): Promise<CacheEntry> => {
-    // The widget endpoint returns live + recent matches only. The dated fixtures
-    // endpoint includes played, live and upcoming matches for a selected day.
-    const dates = [new Date(now), new Date(now + 24 * 60 * 60 * 1000)];
-    const payloads = await Promise.all(dates.map(async date => {
-      const url = new URL("/api/v1/fixtures/", API_BASE);
-      url.searchParams.set("sport", sport);
-      url.searchParams.set("date", date.toISOString().slice(0, 10));
-      const response = await fetch(url, {
-        method: "GET",
-        headers: { accept: "application/json", "user-agent": "BetPro/1.0 (+https://sportscore.com/developers/)" },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if (!response.ok) throw new Error(`SPORTSCORE_HTTP_${response.status}`);
-      return response.json() as Promise<unknown>;
-    }));
-    const byId = new Map<string, SportScoreMatch>();
-    for (const payload of payloads) {
-      for (const match of normalizeSportScoreMatches(payload, sport)) byId.set(match.externalId, match);
+    const previous = cache.get(sport);
+    const entry = previous?.todayKey === todayKey && previous.tomorrowKey === tomorrowKey
+      ? previous
+      : emptyEntry(todayKey, tomorrowKey, now);
+    let refreshed = false;
+
+    if (entry.todayExpiresAt <= now) {
+      try {
+        entry.todayMatches = await fetchDate(sport, todayKey);
+        entry.todayExpiresAt = now + LIVE_CACHE_TTL_MS;
+        refreshed = true;
+      } catch (error) {
+        if (entry.todayMatches.length === 0) throw error;
+        // Serve stale data rather than spending extra calls or failing the public feed.
+        entry.todayExpiresAt = now + LIVE_CACHE_TTL_MS;
+      }
     }
-    const matches = filterFixtures([...byId.values()], now, true);
-    const entry: CacheEntry = {
-      expiresAt: now + CACHE_TTL_MS,
-      cachedAt: new Date(now).toISOString(),
-      matches,
-    };
+
+    if (entry.tomorrowExpiresAt <= now) {
+      try {
+        entry.tomorrowMatches = await fetchDate(sport, tomorrowKey);
+        entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
+        refreshed = true;
+      } catch (error) {
+        if (entry.tomorrowMatches.length === 0 && entry.todayMatches.length === 0) throw error;
+        entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
+      }
+    }
+
+    if (refreshed) entry.cachedAt = new Date(now).toISOString();
     cache.set(sport, entry);
     return entry;
   })();
@@ -226,14 +265,29 @@ export async function getSportScoreMatches(
   inFlight.set(sport, request);
   try {
     const entry = await request;
-    return { matches: filterFixtures(entry.matches, now, includeFinished).slice(0, safeLimit), cachedAt: entry.cachedAt, cacheHit: false };
+    return {
+      matches: filterFixtures([...entry.todayMatches, ...entry.tomorrowMatches], now, includeFinished).slice(0, safeLimit),
+      cachedAt: entry.cachedAt,
+      cacheHit: entry.todayExpiresAt > now && entry.tomorrowExpiresAt > now,
+    };
   } finally {
     if (inFlight.get(sport) === request) inFlight.delete(sport);
   }
 }
 
-/** Test helper: clears only this process-local cache. */
+/** Test helpers: clear process cache and inject an isolated request-budget reservation. */
 export function clearSportScoreCache(): void {
   cache.clear();
   inFlight.clear();
+}
+
+export function setSportScoreRequestBudgetForTests(reserver?: () => Promise<boolean>): void {
+  reserveRequest = reserver ?? (async () => {
+    const result = await dailyRequestLimiter.hit(
+      "provider:sportscore:daily-requests",
+      SPORT_SCORE_DAILY_REQUEST_BUDGET,
+      DAILY_WINDOW_MS,
+    );
+    return !result.limited;
+  });
 }
