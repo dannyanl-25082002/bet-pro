@@ -1,4 +1,6 @@
 import type { SportCode } from "./sports-provider";
+import { db } from "@workspace/db";
+import { sql } from "drizzle-orm";
 
 export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
 
@@ -217,7 +219,7 @@ function emptyEntry(todayKey: string, tomorrowKey: string, now: number): CacheEn
   };
 }
 
-export async function getSportScoreMatches(
+async function getSportScoreMatchesInMemory(
   sport: SportScoreSport,
   limit = 30,
   now = Date.now(),
@@ -292,6 +294,105 @@ export async function getSportScoreMatches(
   } finally {
     if (inFlight.get(sport) === request) inFlight.delete(sport);
   }
+}
+
+
+/**
+ * Production cache shared by all API instances. The row lock serializes refreshes:
+ * only the instance holding the PostgreSQL lock can spend provider requests, and
+ * waiters reuse the committed payload. Tests can inject a budget reserver and use
+ * the in-memory implementation without requiring a database.
+ */
+export async function getSportScoreMatches(
+  sport: SportScoreSport,
+  limit = 30,
+  now = Date.now(),
+  includeFinished = false,
+): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
+  if (reserveRequest !== reserveFromSharedBudget) {
+    return getSportScoreMatchesInMemory(sport, limit, now, includeFinished);
+  }
+  const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const todayKey = new Date(now).toISOString().slice(0, 10);
+  const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
+
+  return db.transaction(async tx => {
+    await tx.execute(sql`
+      INSERT INTO sportscore_fixture_cache
+        (sport, today_key, tomorrow_key, today_expires_at, tomorrow_expires_at, cached_at)
+      VALUES (${sport}, ${todayKey}, ${tomorrowKey}, to_timestamp(0), to_timestamp(0), now())
+      ON CONFLICT (sport) DO NOTHING
+    `);
+    const result = await tx.execute(sql`
+      SELECT today_key, tomorrow_key, today_expires_at, tomorrow_expires_at,
+             cached_at, today_matches, tomorrow_matches
+      FROM sportscore_fixture_cache
+      WHERE sport = ${sport}
+      FOR UPDATE
+    `);
+    const row = result.rows[0] as {
+      today_key: string;
+      tomorrow_key: string;
+      today_expires_at: Date | string;
+      tomorrow_expires_at: Date | string;
+      cached_at: Date | string;
+      today_matches: SportScoreMatch[];
+      tomorrow_matches: SportScoreMatch[];
+    } | undefined;
+    if (!row) throw new Error("SPORTSCORE_SHARED_CACHE_UNAVAILABLE");
+
+    const sameDates = row.today_key === todayKey && row.tomorrow_key === tomorrowKey;
+    const todayMatches = sameDates && Array.isArray(row.today_matches) ? row.today_matches : [];
+    const tomorrowMatches = sameDates && Array.isArray(row.tomorrow_matches) ? row.tomorrow_matches : [];
+    let todayExpiry = sameDates ? new Date(row.today_expires_at).getTime() : 0;
+    let tomorrowExpiry = sameDates ? new Date(row.tomorrow_expires_at).getTime() : 0;
+    let cachedAt = sameDates ? new Date(row.cached_at).toISOString() : new Date(now).toISOString();
+    const cacheHit = todayExpiry > now && tomorrowExpiry > now;
+    let changed = !sameDates;
+    let today = todayMatches;
+    let tomorrow = tomorrowMatches;
+
+    if (todayExpiry <= now) {
+      try {
+        today = await fetchDate(sport, todayKey);
+        todayExpiry = now + LIVE_CACHE_TTL_MS;
+        changed = true;
+      } catch (error) {
+        if (today.length === 0) throw error;
+        todayExpiry = now + LIVE_CACHE_TTL_MS;
+      }
+    }
+    if (tomorrowExpiry <= now) {
+      try {
+        tomorrow = await fetchDate(sport, tomorrowKey);
+        tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
+        changed = true;
+      } catch (error) {
+        if (tomorrow.length === 0 && today.length === 0) throw error;
+        tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
+      }
+    }
+    if (changed) {
+      cachedAt = new Date(now).toISOString();
+      await tx.execute(sql`
+        UPDATE sportscore_fixture_cache
+        SET today_key = ${todayKey},
+            tomorrow_key = ${tomorrowKey},
+            today_expires_at = to_timestamp(${todayExpiry} / 1000.0),
+            tomorrow_expires_at = to_timestamp(${tomorrowExpiry} / 1000.0),
+            cached_at = ${cachedAt}::timestamptz,
+            today_matches = ${JSON.stringify(today)}::jsonb,
+            tomorrow_matches = ${JSON.stringify(tomorrow)}::jsonb,
+            updated_at = now()
+        WHERE sport = ${sport}
+      `);
+    }
+    return {
+      matches: filterFixtures([...today, ...tomorrow], now, includeFinished).slice(0, safeLimit),
+      cachedAt,
+      cacheHit,
+    };
+  });
 }
 
 /** Test helpers: clear process cache and inject an isolated request-budget reservation. */
