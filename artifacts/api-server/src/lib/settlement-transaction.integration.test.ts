@@ -162,3 +162,85 @@ test("two automatic settlement workers settle one real PostgreSQL event only onc
     if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
   }
 });
+
+
+test("a provider score correction committed before the settlement lock cannot settle the old score", { skip: !process.env.DATABASE_URL }, async () => {
+  const { db, pool, sportsTable, leaguesTable, teamsTable, eventsTable } = await import("@workspace/db");
+  const { sql } = await import("drizzle-orm");
+  const { settleFinishedProviderEvent } = await import("./automatic-settlement");
+  const suffix = randomUUID();
+  const providerExternalId = "correction-" + suffix;
+  let sportId: number | undefined;
+  let leagueId: number | undefined;
+  let homeTeamId: number | undefined;
+  let awayTeamId: number | undefined;
+  let eventId: number | undefined;
+  const client = await pool.connect();
+  try {
+    const [sport] = await db.insert(sportsTable).values({
+      name: "Correction integration " + suffix, slug: "correction-integration-" + suffix, icon: "test",
+    }).returning({ id: sportsTable.id });
+    sportId = sport.id;
+    const [league] = await db.insert(leaguesTable).values({
+      name: "Correction integration " + suffix, sportId, country: "Test",
+    }).returning({ id: leaguesTable.id });
+    leagueId = league.id;
+    const [home] = await db.insert(teamsTable).values({
+      name: "Correction home " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    homeTeamId = home.id;
+    const [away] = await db.insert(teamsTable).values({
+      name: "Correction away " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    awayTeamId = away.id;
+
+    const now = Date.now();
+    const finality = {
+      provider: "SportScore", externalId: providerExternalId, homeScore: 2, awayScore: 1,
+      firstSeenAt: new Date(now - 6 * 60_000).toISOString(),
+      lastSeenAt: new Date(now).toISOString(), statusText: "Finished", revision: 1,
+    };
+    const [event] = await db.insert(eventsTable).values({
+      sportId, leagueId, homeTeamId, awayTeamId,
+      startTime: new Date(now - 90 * 60_000), status: "suspended",
+      homeScore: 2, awayScore: 1, sportDetails: JSON.stringify({ providerFinality: finality }),
+    }).returning({ id: eventsTable.id });
+    eventId = event.id;
+
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM events WHERE id = $1 FOR UPDATE", [eventId]);
+    const settlement = settleFinishedProviderEvent(eventId, 2, 1, providerExternalId);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const corrected = {
+      ...finality,
+      homeScore: 3,
+      awayScore: 1,
+      firstSeenAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+      revision: 2,
+    };
+    await client.query(
+      "UPDATE events SET home_score = 3, away_score = 1, sport_details = $2 WHERE id = $1",
+      [eventId, JSON.stringify({ providerFinality: corrected })],
+    );
+    await client.query("COMMIT");
+
+    assert.equal(await settlement, "score_conflict");
+    const [stored] = await db.select().from(eventsTable)
+      .where(sql`${eventsTable.id} = ${eventId}`).limit(1);
+    assert.equal(stored.status, "suspended");
+    assert.equal(stored.homeScore, 3);
+    assert.equal(stored.awayScore, 1);
+  } finally {
+    try { await client.query("ROLLBACK"); } catch {}
+    if (eventId !== undefined) {
+      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
+      await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
+    }
+    if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
+    if (awayTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${awayTeamId}`);
+    if (leagueId !== undefined) await db.delete(leaguesTable).where(sql`${leaguesTable.id} = ${leagueId}`);
+    if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
+    client.release();
+  }
+});
