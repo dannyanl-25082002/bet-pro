@@ -244,3 +244,143 @@ test("a provider score correction committed before the settlement lock cannot se
     client.release();
   }
 });
+
+
+test("automatic settlement interruption rolls back real selection, bet and wallet changes", { skip: !process.env.DATABASE_URL }, async () => {
+  const {
+    db, sportsTable, leaguesTable, teamsTable, eventsTable, marketsTable, oddsTable,
+    usersTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable,
+  } = await import("@workspace/db");
+  const { sql } = await import("drizzle-orm");
+  const { settleFinishedProviderEvent } = await import("./automatic-settlement");
+  const suffix = randomUUID().replaceAll("-", "");
+  const providerExternalId = "atomic-" + suffix;
+  const triggerName = "settlement_abort_" + suffix;
+  const functionName = "settlement_abort_fn_" + suffix;
+  let sportId: number | undefined;
+  let leagueId: number | undefined;
+  let homeTeamId: number | undefined;
+  let awayTeamId: number | undefined;
+  let eventId: number | undefined;
+  let marketId: number | undefined;
+  let oddsId: number | undefined;
+  let userId: number | undefined;
+  let betId: number | undefined;
+  try {
+    const [sport] = await db.insert(sportsTable).values({
+      name: "Atomic integration " + suffix, slug: "atomic-integration-" + suffix, icon: "test",
+    }).returning({ id: sportsTable.id });
+    sportId = sport.id;
+    const [league] = await db.insert(leaguesTable).values({
+      name: "Atomic integration " + suffix, sportId, country: "Test",
+    }).returning({ id: leaguesTable.id });
+    leagueId = league.id;
+    const [home] = await db.insert(teamsTable).values({
+      name: "Atomic home " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    homeTeamId = home.id;
+    const [away] = await db.insert(teamsTable).values({
+      name: "Atomic away " + suffix, sportId, leagueId, country: "Test",
+    }).returning({ id: teamsTable.id });
+    awayTeamId = away.id;
+
+    const [user] = await db.insert(usersTable).values({
+      name: "Atomic test",
+      username: "atomic_" + suffix,
+      email: "atomic_" + suffix + "@example.test",
+      phone: "00000000",
+      passwordHash: "not-a-real-password-hash",
+      balance: "90.00",
+      retainedBalance: "10.00",
+    }).returning({ id: usersTable.id });
+    userId = user.id;
+
+    const [event] = await db.insert(eventsTable).values({
+      sportId, leagueId, homeTeamId, awayTeamId,
+      startTime: new Date(Date.now() - 90 * 60_000), status: "suspended",
+      homeScore: 2, awayScore: 1,
+      sportDetails: JSON.stringify({ providerFinality: {
+        provider: "SportScore", externalId: providerExternalId, homeScore: 2, awayScore: 1,
+        firstSeenAt: new Date(Date.now() - 6 * 60_000).toISOString(),
+        lastSeenAt: new Date().toISOString(), statusText: "Finished", revision: 1,
+      } }),
+    }).returning({ id: eventsTable.id });
+    eventId = event.id;
+
+    const [market] = await db.insert(marketsTable).values({
+      eventId, type: "winner", name: "Winner",
+    }).returning({ id: marketsTable.id });
+    marketId = market.id;
+    const [odds] = await db.insert(oddsTable).values({
+      marketId, label: "Local", value: "2.00",
+    }).returning({ id: oddsTable.id });
+    oddsId = odds.id;
+
+    const [bet] = await db.insert(betsTable).values({
+      userId, type: "single", amount: "10.00", totalOdds: "2.00", potentialWin: "20.00",
+    }).returning({ id: betsTable.id });
+    betId = bet.id;
+    await db.insert(betSelectionsTable).values({
+      betId, eventId, marketId, oddsId, oddsValue: "2.00", oddsLabel: "Local",
+      marketName: "Winner", eventName: "Atomic integration",
+    });
+    await db.insert(userPaymentBalancesTable).values({
+      userId, method: "transfermovil", availableBalance: "90.00", retainedBalance: "10.00",
+    });
+    await db.insert(betFundingAllocationsTable).values({
+      betId, userId, method: "transfermovil", amount: "10.00",
+    });
+
+    await db.execute(sql.raw(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        IF NEW.event_id = ${eventId} AND NEW.action = 'event_settled' THEN
+          RAISE EXCEPTION 'intentional settlement integration rollback';
+        END IF;
+        RETURN NEW;
+      END
+      $body$`));
+    await db.execute(sql.raw(`CREATE TRIGGER ${triggerName} BEFORE INSERT ON bet_settlement_audit
+      FOR EACH ROW EXECUTE FUNCTION ${functionName}()`));
+
+    await assert.rejects(settleFinishedProviderEvent(eventId, 2, 1, providerExternalId));
+    const [storedEvent] = await db.select({ status: eventsTable.status }).from(eventsTable)
+      .where(sql`${eventsTable.id} = ${eventId}`).limit(1);
+    const [storedBet] = await db.select({ status: betsTable.status }).from(betsTable)
+      .where(sql`${betsTable.id} = ${betId}`).limit(1);
+    const [storedSelection] = await db.select({ status: betSelectionsTable.status }).from(betSelectionsTable)
+      .where(sql`${betSelectionsTable.betId} = ${betId}`).limit(1);
+    const [storedUser] = await db.select({ balance: usersTable.balance, retainedBalance: usersTable.retainedBalance })
+      .from(usersTable).where(sql`${usersTable.id} = ${userId}`).limit(1);
+    assert.equal(storedEvent.status, "suspended");
+    assert.equal(storedBet.status, "pending");
+    assert.equal(storedSelection.status, "pending");
+    assert.equal(Number(storedUser.balance), 90);
+    assert.equal(Number(storedUser.retainedBalance), 10);
+    const operations = await db.execute(sql`SELECT id FROM financial_operations
+      WHERE reference_type = 'bet' AND reference_id = ${betId}`);
+    assert.equal(operations.rows.length, 0);
+  } finally {
+    if (eventId !== undefined) {
+      await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${triggerName} ON bet_settlement_audit`));
+      await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${functionName}()`));
+      await db.execute(sql`DELETE FROM bet_settlement_audit WHERE event_id = ${eventId}`);
+      await db.delete(betSelectionsTable).where(sql`${betSelectionsTable.eventId} = ${eventId}`);
+      await db.delete(eventsTable).where(sql`${eventsTable.id} = ${eventId}`);
+    }
+    if (betId !== undefined) {
+      await db.execute(sql`DELETE FROM financial_operations WHERE reference_type = 'bet' AND reference_id = ${betId}`);
+      await db.delete(betFundingAllocationsTable).where(sql`${betFundingAllocationsTable.betId} = ${betId}`);
+      await db.delete(betsTable).where(sql`${betsTable.id} = ${betId}`);
+    }
+    if (userId !== undefined) {
+      await db.delete(userPaymentBalancesTable).where(sql`${userPaymentBalancesTable.userId} = ${userId}`);
+      await db.delete(usersTable).where(sql`${usersTable.id} = ${userId}`);
+    }
+    if (oddsId !== undefined) await db.delete(oddsTable).where(sql`${oddsTable.id} = ${oddsId}`);
+    if (marketId !== undefined) await db.delete(marketsTable).where(sql`${marketsTable.id} = ${marketId}`);
+    if (homeTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${homeTeamId}`);
+    if (awayTeamId !== undefined) await db.delete(teamsTable).where(sql`${teamsTable.id} = ${awayTeamId}`);
+    if (leagueId !== undefined) await db.delete(leaguesTable).where(sql`${leaguesTable.id} = ${leagueId}`);
+    if (sportId !== undefined) await db.delete(sportsTable).where(sql`${sportsTable.id} = ${sportId}`);
+  }
+});
