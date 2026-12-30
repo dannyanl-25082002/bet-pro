@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   clearSportScoreCache,
+  SPORT_SCORE_DAILY_REQUEST_BUDGET,
   getSportScoreMatches,
   normalizeSportScoreMatches,
   setSportScoreRequestBudgetForTests,
@@ -184,6 +185,31 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     assert.equal(calls, 3, "today refreshes after 60 seconds while tomorrow remains cached");
     await getSportScoreMatches("tennis", 10, now + 30 * 60_000 + 1);
     assert.equal(calls, 5, "both dates refresh after the 30-minute upcoming cache expires");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
+
+
+test("enforces the shared daily budget before contacting SportScore", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => false);
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    assert.equal(SPORT_SCORE_DAILY_REQUEST_BUDGET, 8_000);
+    await assert.rejects(
+      getSportScoreMatches("football", 10, Date.parse("2026-12-30T12:00:00Z")),
+      /SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED/,
+    );
+    assert.equal(calls, 0, "provider is not contacted after the shared budget is exhausted");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
