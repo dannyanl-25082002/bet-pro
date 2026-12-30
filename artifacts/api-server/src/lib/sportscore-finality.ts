@@ -44,6 +44,11 @@ export function isProviderFinalityMature(finality: ProviderFinality, now = Date.
   return Number.isFinite(firstSeen) && now - firstSeen >= SPORT_SCORE_FINALITY_GRACE_MS;
 }
 
+/** A claimed final result remains eligible for retry after a process interruption. */
+export function isProviderSettlementResumable(finality: ProviderFinality, now = Date.now()): boolean {
+  return Boolean(finality.settlementStartedAt) && isProviderFinalityMature(finality, now);
+}
+
 export function updateProviderFinality(
   metadata: Record<string, unknown>,
   incoming: { externalId: string; homeScore: number; awayScore: number; statusText: string },
