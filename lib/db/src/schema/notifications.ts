@@ -21,7 +21,7 @@ export type Notification = typeof notificationsTable.$inferSelect;
 /** Durable delivery queue; inbox insertion and acknowledgement are committed together. */
 export const notificationOutboxTable = pgTable("notification_outbox", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
-  dedupeKey: text("dedupe_key").notNull().unique(),
+  dedupeKey: text("dedupe_key").notNull().unique("notification_outbox_dedupe_key_unique"),
   userId: integer("user_id").notNull().references(() => usersTable.id),
   type: notificationTypeEnum("type").notNull(),
   title: text("title").notNull(),
