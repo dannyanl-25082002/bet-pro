@@ -2,21 +2,14 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable,
 } from "@workspace/db";
-import { createNotification } from "./notifications";
+import { enqueueNotification } from "./notifications";
 import { getPaymentBalances, settleBetFunding } from "./funds";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { applyOddsBoost, combineOdds, payoutFor } from "./money";
 import { resolveSelectionWithStatistics } from "./settlement-context";
 import { isProviderFinalityMature, isProviderResultReviewRequired, readProviderFinality, readProviderMetadata } from "./sportscore-finality";
 
-type SettlementNotice = {
-  userId: number;
-  type: "bet";
-  title: string;
-  message: string;
-};
-
-async function resolveBetIfComplete(tx: any, betId: number, notices: SettlementNotice[]): Promise<void> {
+async function resolveBetIfComplete(tx: any, betId: number): Promise<void> {
   const [bet] = await tx.select().from(betsTable).where(eq(betsTable.id, betId)).for("update").limit(1);
   if (!bet || bet.status !== "pending") return;
 
@@ -26,14 +19,14 @@ async function resolveBetIfComplete(tx: any, betId: number, notices: SettlementN
   const stake = Number(bet.amount);
   if (selections.some((selection: any) => selection.status === "lost")) {
     const result = await settleBetFunding(betId, bet.userId, stake, "lost", 0, undefined, undefined, tx);
-    if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta perdida", message: `Tu apuesta #${betId} no fue acertada.` });
+    if (result !== "already") await enqueueNotification(tx, { userId: bet.userId, type: "bet", title: "Apuesta perdida", message: `Tu apuesta #${betId} no fue acertada.` }, `bet-settlement:${betId}`);
     return;
   }
 
   const won = selections.filter((selection: any) => selection.status === "won");
   if (won.length === 0) {
     const result = await settleBetFunding(betId, bet.userId, stake, "cancelled", 0, "Todas las selecciones fueron anuladas", undefined, tx);
-    if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta reembolsada", message: `Tu apuesta #${betId} fue anulada y el importe fue reembolsado.` });
+    if (result !== "already") await enqueueNotification(tx, { userId: bet.userId, type: "bet", title: "Apuesta reembolsada", message: `Tu apuesta #${betId} fue anulada y el importe fue reembolsado.` }, `bet-settlement:${betId}`);
     return;
   }
 
@@ -47,7 +40,7 @@ async function resolveBetIfComplete(tx: any, betId: number, notices: SettlementN
     : 0;
   const payout = applyOddsBoost(basePayout, boost);
   const result = await settleBetFunding(betId, bet.userId, stake, "won", payout, undefined, undefined, tx);
-  if (result !== "already") notices.push({ userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste $${payout.toFixed(2)} en tu apuesta #${betId}.` });
+  if (result !== "already") await enqueueNotification(tx, { userId: bet.userId, type: "bet", title: "Apuesta ganada", message: `Ganaste ${payout.toFixed(2)} en tu apuesta #${betId}.` }, `bet-settlement:${betId}`);
 }
 
 /**
@@ -82,7 +75,6 @@ export async function settleFinishedProviderEvent(
     return "not_ready";
   }
 
-  const notices: SettlementNotice[] = [];
   const result = await db.transaction(async (tx) => {
     const [event] = await tx.select().from(eventsTable)
       .where(eq(eventsTable.id, eventId)).for("update").limit(1);
@@ -142,7 +134,7 @@ export async function settleFinishedProviderEvent(
     }
 
     for (const betId of new Set(selections.map(selection => selection.betId))) {
-      await resolveBetIfComplete(tx, betId, notices);
+      await resolveBetIfComplete(tx, betId);
     }
 
     const [finished] = await tx.update(eventsTable).set({ status: "finished", updatedAt: new Date() })
@@ -169,8 +161,5 @@ export async function settleFinishedProviderEvent(
     return "settled" as const;
   });
 
-  if (result === "settled") {
-    for (const notice of notices) await createNotification(notice);
-  }
   return result;
 }
