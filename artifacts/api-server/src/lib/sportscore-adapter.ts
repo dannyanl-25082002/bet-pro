@@ -77,7 +77,7 @@ function firstNumber(source: Record<string, unknown>, keys: string[]): number | 
   for (const key of keys) {
     const value = source[key];
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
-    if (typeof value === "string" && /^\\d+$/.test(value.trim())) {
+    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
       const parsed = Number(value);
       if (Number.isSafeInteger(parsed)) return parsed;
     }
@@ -111,9 +111,9 @@ function idFromUrl(value: string | null): string | null {
 }
 
 function statusCode(statusText: string): string {
-  const value = statusText.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
-  if (/live|in.?play|\\b1h\\b|\\b2h\\b|\\bht\\b|half.?time|quarter|\\bq[1-4]\\b|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo|en curso/.test(value)) return "live";
-  if (/finished|full.?time|\\bft\\b|\\baet\\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
+  const value = statusText.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/live|in.?play|\b1h\b|\b2h\b|\bht\b|half.?time|quarter|\bq[1-4]\b|set [1-5]|period|en juego|en directo|en vivo|primer tiempo|segundo tiempo|en curso/.test(value)) return "live";
+  if (/finished|full.?time|\bft\b|\baet\b|ended|final|terminad|finalizad|completad/.test(value)) return "finished";
   if (/postponed|suspend|aplazad|suspendid/.test(value)) return "suspended";
   if (/cancel|abandon|cancelad|anulad/.test(value)) return "cancelled";
   return "upcoming";
