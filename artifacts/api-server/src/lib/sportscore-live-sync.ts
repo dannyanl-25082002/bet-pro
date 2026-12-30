@@ -32,11 +32,12 @@ function externalEventKey(value: string): number {
 }
 
 function appendRecent(items: unknown, item: Record<string, unknown>): Record<string, unknown>[] {
+  const identity = (value: Record<string, unknown>) => [value.provider, value.externalId, value.reason, value.reportedHomeScore, value.reportedAwayScore].map(part => String(part ?? "")).join("|");
   const previous = Array.isArray(items) ? items.filter(
     (value): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value),
   ) : [];
   const key = JSON.stringify(item);
-  return [...previous.filter(value => JSON.stringify(value) !== key), item].slice(-10);
+  return [...previous.filter(value => identity(value) !== identity(item) && JSON.stringify(value) !== key), item].slice(-10);
 }
 
 async function saveProviderIncident(
@@ -97,15 +98,14 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
 
         if (match.status === "finished") {
           const metadata = readProviderMetadata(event.sportDetails);
-          const hasCompleteScore = Number.isSafeInteger(match.homeScore) && match.homeScore !== null
-            && match.homeScore >= 0 && Number.isSafeInteger(match.awayScore)
-            && match.awayScore !== null && match.awayScore >= 0;
+          const hasCompleteScore = match.homeScore !== null && Number.isSafeInteger(match.homeScore)
+            && match.homeScore >= 0 && match.awayScore !== null && Number.isSafeInteger(match.awayScore)
+            && match.awayScore >= 0;
 
           if (event.status === "finished") {
             const finality = readProviderFinality(metadata);
             const differs = !hasCompleteScore || !participantsMatch
-              || event.homeScore !== match.homeScore || event.awayScore !== match.awayScore
-              || finality?.externalId !== match.externalId;
+              || event.homeScore !== match.homeScore || event.awayScore !== match.awayScore;
             if (differs) {
               await saveProviderIncident(event.id, "finished", metadata, "providerResultReviews", {
                 provider: "SportScore",
