@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable,
 } from "@workspace/db";
@@ -92,7 +92,7 @@ export async function settleFinishedProviderEvent(
         eq(eventsTable.status, "suspended"),
         eq(eventsTable.homeScore, homeScore),
         eq(eventsTable.awayScore, awayScore),
-        eq(eventsTable.sportDetails, event.sportDetails),
+        event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
       )).returning({ id: eventsTable.id });
       if (!claimed) return "not_ready" as const;
     }
