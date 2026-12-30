@@ -330,7 +330,8 @@ export async function getSportScoreMatches(
   const todayKey = new Date(now).toISOString().slice(0, 10);
   const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
 
-  return db.transaction(async tx => {
+  let fatalError: unknown = null;
+  const cached = await db.transaction(async tx => {
     await tx.execute(sql`
       INSERT INTO sportscore_fixture_cache
         (sport, today_key, tomorrow_key, today_expires_at, tomorrow_expires_at, cached_at)
@@ -373,7 +374,7 @@ export async function getSportScoreMatches(
         todayExpiry = now + LIVE_CACHE_TTL_MS;
         changed = true;
       } catch (error) {
-        if (today.length === 0) throw error;
+        if (today.length === 0) fatalError = error;
         todayExpiry = now + LIVE_CACHE_TTL_MS;
       }
     }
@@ -384,7 +385,7 @@ export async function getSportScoreMatches(
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
         changed = true;
       } catch (error) {
-        if (tomorrow.length === 0 && today.length === 0) throw error;
+        if (tomorrow.length === 0 && today.length === 0) fatalError = fatalError ?? error;
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
       }
     }
@@ -409,6 +410,8 @@ export async function getSportScoreMatches(
       cacheHit,
     };
   });
+  if (fatalError) throw fatalError;
+  return cached;
 }
 
 /** Test helpers: clear process cache and inject an isolated request-budget reservation. */
