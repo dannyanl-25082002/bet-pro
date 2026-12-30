@@ -242,7 +242,7 @@ test("a provider score correction committed before the settlement lock cannot se
 test("automatic settlement interruption rolls back real selection, bet and wallet changes", { skip: !process.env.DATABASE_URL || process.env.CI !== "true" }, async () => {
   const {
     db, sportsTable, leaguesTable, teamsTable, eventsTable, marketsTable, oddsTable,
-    usersTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable, notificationsTable,
+    usersTable, depositsTable, betsTable, betSelectionsTable, userPaymentBalancesTable, betFundingAllocationsTable, notificationsTable,
   } = await import("@workspace/db");
   const { sql } = await import("drizzle-orm");
   const { settleFinishedProviderEvent } = await import("./automatic-settlement");
@@ -287,6 +287,11 @@ test("automatic settlement interruption rolls back real selection, bet and walle
       retainedBalance: "10.00",
     }).returning({ id: usersTable.id });
     userId = user.id;
+    // Legacy user with approved deposit history but no payment-balance or
+    // funding-allocation rows: settlement must seed these inside its transaction.
+    await db.insert(depositsTable).values({
+      userId, amount: "100.00", netAmount: "100.00", method: "transfermovil", status: "approved",
+    });
 
     const [event] = await db.insert(eventsTable).values({
       sportId, leagueId, homeTeamId, awayTeamId,
@@ -317,13 +322,6 @@ test("automatic settlement interruption rolls back real selection, bet and walle
       betId, eventId, marketId, oddsId, oddsValue: "2.00", oddsLabel: "Local",
       marketName: "Winner", eventName: "Atomic integration",
     });
-    await db.insert(userPaymentBalancesTable).values({
-      userId, method: "transfermovil", availableBalance: "90.00", retainedBalance: "10.00",
-    });
-    await db.insert(betFundingAllocationsTable).values({
-      betId, userId, method: "transfermovil", amount: "10.00",
-    });
-
     await db.execute(sql.raw(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $body$
       BEGIN
         IF NEW.event_id = ${eventId} AND NEW.action = 'event_settled' THEN
@@ -355,6 +353,12 @@ test("automatic settlement interruption rolls back real selection, bet and walle
     assert.equal(storedSelection.status, "pending");
     assert.equal(Number(storedUser.balance), 90);
     assert.equal(Number(storedUser.retainedBalance), 10);
+    const balancesAfterRollback = await db.select().from(userPaymentBalancesTable)
+      .where(sql`${userPaymentBalancesTable.userId} = ${userId}`);
+    assert.equal(balancesAfterRollback.length, 0, "legacy payment balances seeded during settlement must roll back");
+    const allocationsAfterRollback = await db.select().from(betFundingAllocationsTable)
+      .where(sql`${betFundingAllocationsTable.betId} = ${betId}`);
+    assert.equal(allocationsAfterRollback.length, 0, "legacy bet allocations and retained amounts must roll back");
     const operations = await db.execute(sql`SELECT id FROM financial_operations
       WHERE reference_type = 'bet' AND reference_id = ${betId}`);
     assert.equal(operations.rows.length, 0);
@@ -375,6 +379,7 @@ test("automatic settlement interruption rolls back real selection, bet and walle
       await db.delete(betsTable).where(sql`${betsTable.id} = ${betId}`);
     }
     if (userId !== undefined) {
+      await db.delete(depositsTable).where(sql`${depositsTable.userId} = ${userId}`);
       await db.execute(sql`DELETE FROM transactions WHERE user_id = ${userId}`);
       await db.delete(notificationsTable).where(sql`${notificationsTable.userId} = ${userId}`);
       await db.delete(userPaymentBalancesTable).where(sql`${userPaymentBalancesTable.userId} = ${userId}`);
