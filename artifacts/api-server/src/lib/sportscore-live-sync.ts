@@ -214,8 +214,8 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
 
           const updated = updateProviderFinality(metadata, {
             externalId: match.externalId,
-            homeScore: match.homeScore,
-            awayScore: match.awayScore,
+            homeScore: match.homeScore!,
+            awayScore: match.awayScore!,
             statusText: match.statusText,
           });
           const corrections = updated.corrected
@@ -243,7 +243,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
 
           if (!saved) continue;
           if (isProviderFinalityMature(updated.finality)) {
-            const result = await settleFinishedProviderEvent(event.id, match.homeScore, match.awayScore, match.externalId);
+            const result = await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             if (result === "score_conflict") {
               await saveProviderIncident(event.id, "suspended", updated.metadata, "providerResultIssues", {
                 provider: "SportScore",
