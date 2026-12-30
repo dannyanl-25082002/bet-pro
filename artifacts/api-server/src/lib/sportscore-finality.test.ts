@@ -47,4 +47,11 @@ test("score correction resets the grace window and increments the revision", () 
 
 test("malformed provider finality metadata is rejected", () => {
   assert.equal(readProviderFinality({ providerFinality: { provider: "other" } }), null);
+  const valid = updateProviderFinality({}, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Finished",
+  }).metadata.providerFinality as Record<string, unknown>;
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 0 } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 1.5 } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: Number.NaN } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementStartedAt: "invalid" } }), null);
 });
