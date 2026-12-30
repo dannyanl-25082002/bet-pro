@@ -52,7 +52,7 @@ router.get("/sportscore/matches", async (req, res) => {
       dailyRequestBudget: SPORT_SCORE_DAILY_REQUEST_BUDGET,
       usage: "display_only",
       attribution: { text: "Powered by SportScore", url: "https://sportscore.com/" },
-      warning: "Datos informativos. No utilizar para crear cuotas, aceptar apuestas ni liquidar resultados.",
+      warning: "Este endpoint es solo de visualización. El proceso interno aplica validación, correspondencia del evento y una espera de cinco minutos antes de liquidar resultados.",
     });
   } catch (error) {
     req.log.warn({ err: error, sport }, "SportScore feed request failed");
@@ -221,7 +221,7 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
       .where(and(eq(leaguesTable.sportId, sportRow.id), eq(leaguesTable.sportScoreSelected, true)));
     const selectedLeagueIds = new Set(selectedLeagues.map(league => league.id));
     if (selectedLeagueIds.size === 0) return res.status(409).json({ error: "NO_SELECTED_LEAGUES", message: "Selecciona al menos una liga antes de actualizar sus partidos." });
-    // Include completed fixtures here so imported events can be suspended for manual review.
+    // Include completed fixtures so the scheduled finality verifier can start or resume its five-minute grace window.
     const feed = await getSportScoreMatches(sport as SportScoreSport, 50, Date.now(), true);
     const importedEvents = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sportRow.id));
     const eventByExternalKey = new Map<number, typeof eventsTable.$inferSelect>(importedEvents.filter(event => event.externalId !== null).map(event => [event.externalId!, event] as const));
@@ -291,7 +291,7 @@ router.post("/sportscore/admin/sync", requirePermission("events.manage"), async 
     });
     return res.json({
       sport, updated, scoreUpdates, awaitingManualSettlement,
-      message: "Marcadores y estados actualizados. Los partidos finalizados o cancelados quedan suspendidos para revisión; no se liquida ninguna apuesta automáticamente.",
+      message: "Marcadores y estados actualizados. Los resultados finales quedan suspendidos durante cinco minutos de verificación; los mercados resolubles se liquidan automáticamente y los demás pasan a revisión administrativa.",
     });
   } catch (error) {
     req.log.error({ err: error, sport }, "SportScore event refresh failed");
