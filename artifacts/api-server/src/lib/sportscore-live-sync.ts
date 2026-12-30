@@ -103,7 +103,6 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
             && match.awayScore >= 0;
 
           if (event.status === "finished") {
-            const finality = readProviderFinality(metadata);
             const differs = !hasCompleteScore || !participantsMatch
               || event.homeScore !== match.homeScore || event.awayScore !== match.awayScore;
             if (differs) {
