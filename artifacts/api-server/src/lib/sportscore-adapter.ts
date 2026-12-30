@@ -217,6 +217,14 @@ export async function getSportScoreMatches(
   const tomorrow = new Date(now + 24 * 60 * 60_000);
   const todayKey = today.toISOString().slice(0, 10);
   const tomorrowKey = tomorrow.toISOString().slice(0, 10);
+  const existing = cache.get(sport);
+  const cacheHitAtStart = Boolean(
+    existing
+    && existing.todayKey === todayKey
+    && existing.tomorrowKey === tomorrowKey
+    && existing.todayExpiresAt > now
+    && existing.tomorrowExpiresAt > now
+  );
   const pending = inFlight.get(sport);
   if (pending) {
     const entry = await pending;
@@ -268,7 +276,7 @@ export async function getSportScoreMatches(
     return {
       matches: filterFixtures([...entry.todayMatches, ...entry.tomorrowMatches], now, includeFinished).slice(0, safeLimit),
       cachedAt: entry.cachedAt,
-      cacheHit: entry.todayExpiresAt > now && entry.tomorrowExpiresAt > now,
+      cacheHit: cacheHitAtStart,
     };
   } finally {
     if (inFlight.get(sport) === request) inFlight.delete(sport);
