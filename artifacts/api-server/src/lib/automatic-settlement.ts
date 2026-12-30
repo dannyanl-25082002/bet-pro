@@ -77,25 +77,33 @@ export async function settleFinishedProviderEvent(
       || finality.homeScore !== homeScore || finality.awayScore !== awayScore
       || !isProviderFinalityMature(finality)) return "not_ready" as const;
 
-    // Claim this exact result before touching selections or wallets. Provider syncs
-    // compare sportDetails as well as status, so a correction cannot race this claim.
-    if (!finality.settlementStartedAt) {
-      const claimedMetadata = {
-        ...metadata,
-        providerFinality: { ...finality, settlementStartedAt: new Date().toISOString() },
-      };
-      const [claimed] = await tx.update(eventsTable).set({
-        sportDetails: JSON.stringify(claimedMetadata),
-        updatedAt: new Date(),
-      }).where(and(
-        eq(eventsTable.id, eventId),
-        eq(eventsTable.status, "suspended"),
-        eq(eventsTable.homeScore, homeScore),
-        eq(eventsTable.awayScore, awayScore),
-        event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-      )).returning({ id: eventsTable.id });
-      if (!claimed) return "not_ready" as const;
+    // Claim this exact result with a bounded lease. The row lock serializes
+    // competing workers; only one may proceed while the lease is active. If a
+    // process dies, a later sync can recover after the lease expires.
+    const now = Date.now();
+    if (finality.settlementLeaseUntil && Date.parse(finality.settlementLeaseUntil) > now) {
+      return "not_ready" as const;
     }
+    const claimedAt = new Date(now);
+    const claimedMetadata = {
+      ...metadata,
+      providerFinality: {
+        ...finality,
+        settlementStartedAt: finality.settlementStartedAt ?? claimedAt.toISOString(),
+        settlementLeaseUntil: new Date(now + 5 * 60_000).toISOString(),
+      },
+    };
+    const [claimed] = await tx.update(eventsTable).set({
+      sportDetails: JSON.stringify(claimedMetadata),
+      updatedAt: claimedAt,
+    }).where(and(
+      eq(eventsTable.id, eventId),
+      eq(eventsTable.status, "suspended"),
+      eq(eventsTable.homeScore, homeScore),
+      eq(eventsTable.awayScore, awayScore),
+      event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+    )).returning({ id: eventsTable.id });
+    if (!claimed) return "not_ready" as const;
     return "ready" as const;
   });
   if (gate !== "ready") return gate;
