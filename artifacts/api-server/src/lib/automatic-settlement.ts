@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
-  db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable,
+  db, betsTable, betSelectionsTable, eventsTable, marketsTable, usersTable, adminUserRolesTable, adminRolesTable,
 } from "@workspace/db";
 import { createNotification } from "./notifications";
 import { settleBetFunding } from "./funds";
@@ -101,8 +101,16 @@ export async function settleFinishedProviderEvent(
   if (gate !== "ready") return gate;
 
   // Audit records require a real, active privileged actor. Include superadmin installations.
+  // Attribute automated financial decisions to the configured super-admin, not
+  // an arbitrary staff account. The audit metadata still marks the action as automatic.
   const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active")))
+    .innerJoin(adminUserRolesTable, eq(adminUserRolesTable.userId, usersTable.id))
+    .innerJoin(adminRolesTable, eq(adminRolesTable.id, adminUserRolesTable.roleId))
+    .where(and(
+      eq(adminRolesTable.key, "super_admin"),
+      eq(usersTable.role, "admin"),
+      eq(usersTable.status, "active"),
+    ))
     .orderBy(usersTable.id).limit(1);
   if (!actor) return "no_admin";
 
