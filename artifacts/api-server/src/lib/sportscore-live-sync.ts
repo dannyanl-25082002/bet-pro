@@ -260,7 +260,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
             // the correction as an audited post-settlement incident.
             const [latest] = await db.select().from(eventsTable)
               .where(eq(eventsTable.id, event.id)).limit(1);
-            if (latest?.status === "finished") {
+            if (latest?.status === "finished" && (!participantsMatch || latest.homeScore !== match.homeScore || latest.awayScore !== match.awayScore)) {
               await saveProviderIncident(latest.id, "finished", readProviderMetadata(latest.sportDetails),
                 "providerResultReviews", {
                   provider: "SportScore",
