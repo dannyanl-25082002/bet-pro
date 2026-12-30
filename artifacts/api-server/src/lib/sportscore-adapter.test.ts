@@ -179,6 +179,11 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     assert.equal(second.matches.length, 1);
     assert.equal(withFinished.matches.length, 4);
     assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 2);
+
+    await getSportScoreMatches("tennis", 10, now + 60_001);
+    assert.equal(calls, 3, "today refreshes after 60 seconds while tomorrow remains cached");
+    await getSportScoreMatches("tennis", 10, now + 30 * 60_000 + 1);
+    assert.equal(calls, 5, "both dates refresh after the 30-minute upcoming cache expires");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
