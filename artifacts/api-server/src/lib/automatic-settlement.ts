@@ -82,17 +82,6 @@ export async function settleFinishedProviderEvent(
     return "not_ready";
   }
 
-  // Seed legacy funding allocations before opening the settlement transaction.
-  // The transaction below then performs every actual settlement mutation atomically.
-  const initialSelections = await db.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
-  const initialBetIds = [...new Set(initialSelections.map(selection => selection.betId))];
-  if (initialBetIds.length) {
-    const initialBets = await db.select().from(betsTable).where(
-      and(eq(betsTable.status, "pending"), inArray(betsTable.id, initialBetIds)),
-    );
-    for (const userId of [...new Set(initialBets.map(bet => bet.userId))]) await getPaymentBalances(userId);
-  }
-
   const notices: SettlementNotice[] = [];
   const result = await db.transaction(async (tx) => {
     const [event] = await tx.select().from(eventsTable)
@@ -120,6 +109,18 @@ export async function settleFinishedProviderEvent(
     const markets = await tx.select().from(marketsTable).where(eq(marketsTable.eventId, eventId));
     const marketById = new Map(markets.map((market: any) => [market.id, market]));
     const selections = await tx.select().from(betSelectionsTable).where(eq(betSelectionsTable.eventId, eventId));
+    const betIds = [...new Set(selections.map(selection => selection.betId))];
+    if (betIds.length > 0) {
+      const pendingBets = await tx.select().from(betsTable).where(
+        and(eq(betsTable.status, "pending"), inArray(betsTable.id, betIds)),
+      );
+      // Rebuild legacy funding allocations using this transaction executor. If
+      // finality validation, selection resolution, audit or payout fails, the
+      // allocation rows and retained balances roll back with the settlement.
+      for (const userId of [...new Set(pendingBets.map(bet => bet.userId))]) {
+        await getPaymentBalances(userId, tx);
+      }
+    }
     let pendingManualSelections = 0;
 
     for (const selection of selections) {
