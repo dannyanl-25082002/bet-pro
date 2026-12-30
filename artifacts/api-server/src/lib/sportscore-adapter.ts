@@ -1,5 +1,4 @@
 import type { SportCode } from "./sports-provider";
-import { createRateLimiter } from "./rate-limit";
 
 export type SportScoreSport = Extract<SportCode, "football" | "basketball" | "tennis">;
 
@@ -37,17 +36,27 @@ const REQUEST_TIMEOUT_MS = 10_000;
 // The shared PostgreSQL limiter makes this ceiling apply across API instances.
 export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 4_480;
 const DAILY_WINDOW_MS = 24 * 60 * 60_000;
-const dailyRequestLimiter = createRateLimiter();
 const cache = new Map<SportScoreSport, CacheEntry>();
 const inFlight = new Map<SportScoreSport, Promise<CacheEntry>>();
-let reserveRequest: () => Promise<boolean> = async () => {
+let dailyRequestLimiter: {
+  hit(key: string, max: number, windowMs: number): Promise<{ limited: boolean; retryAfterSec: number }>;
+} | null = null;
+
+async function reserveFromSharedBudget(): Promise<boolean> {
+  // Load the database-backed limiter lazily so pure adapter tests need no database.
+  if (!dailyRequestLimiter) {
+    const { createRateLimiter } = await import("./rate-limit");
+    dailyRequestLimiter = createRateLimiter();
+  }
   const result = await dailyRequestLimiter.hit(
     "provider:sportscore:daily-requests",
     SPORT_SCORE_DAILY_REQUEST_BUDGET,
     DAILY_WINDOW_MS,
   );
   return !result.limited;
-};
+}
+
+let reserveRequest: () => Promise<boolean> = reserveFromSharedBudget;
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -290,12 +299,5 @@ export function clearSportScoreCache(): void {
 }
 
 export function setSportScoreRequestBudgetForTests(reserver?: () => Promise<boolean>): void {
-  reserveRequest = reserver ?? (async () => {
-    const result = await dailyRequestLimiter.hit(
-      "provider:sportscore:daily-requests",
-      SPORT_SCORE_DAILY_REQUEST_BUDGET,
-      DAILY_WINDOW_MS,
-    );
-    return !result.limited;
-  });
+  reserveRequest = reserver ?? reserveFromSharedBudget;
 }
