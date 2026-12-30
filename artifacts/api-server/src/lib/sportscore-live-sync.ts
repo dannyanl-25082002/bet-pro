@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable, teamsTable, usersTable } from "@workspace/db";
+import { db, eventsTable, leaguesTable, sportsTable, teamsTable, usersTable, adminUserRolesTable, adminRolesTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
@@ -59,8 +59,17 @@ async function saveProviderIncident(
   )).returning({ id: eventsTable.id });
   if (!saved) return;
 
+  // Keep provider-result incidents attributable to the configured super-admin
+  // identity instead of whichever staff account happens to have the lowest ID.
   const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))).orderBy(usersTable.id).limit(1);
+    .innerJoin(adminUserRolesTable, eq(adminUserRolesTable.userId, usersTable.id))
+    .innerJoin(adminRolesTable, eq(adminRolesTable.id, adminUserRolesTable.roleId))
+    .where(and(
+      eq(adminRolesTable.key, "super_admin"),
+      eq(usersTable.role, "admin"),
+      eq(usersTable.status, "active"),
+    ))
+    .orderBy(usersTable.id).limit(1);
   if (!actor) return;
   const idempotencyKey = `sportscore-result-review:${eventId}:${String(incident.externalId ?? "unknown")}:${String(incident.reason ?? "unknown")}:${String(incident.reportedHomeScore ?? incident.newHomeScore ?? "")}:${String(incident.reportedAwayScore ?? incident.newAwayScore ?? "")}`;
   await db.transaction(async tx => {
