@@ -69,7 +69,6 @@ function runOutbox(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  await recordHeartbeat("lifecycle", "starting");
   logger.info({
     role: "background-worker",
     syncIntervalMs,
@@ -113,6 +112,7 @@ async function main(): Promise<void> {
   process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
   process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
+  await recordHeartbeat("lifecycle", "starting");
   // Start work without delaying signal registration or timer installation.
   void runSync();
   void runOutbox();
