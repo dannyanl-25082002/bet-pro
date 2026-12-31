@@ -92,7 +92,6 @@ router.get("/finances", requirePermission("reports.view"), async (req, res) => {
       db.execute(sql`SELECT ${bucket("created_at")} AS label, COALESCE(SUM(amount), 0) AS total FROM withdrawals
         WHERE status = 'completed' AND created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("created_at")} AS label,
-          COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total,
           COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total
         FROM bets WHERE created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("settled_at")} AS label,
