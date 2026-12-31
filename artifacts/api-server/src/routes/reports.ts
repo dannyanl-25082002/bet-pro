@@ -25,8 +25,8 @@ router.get("/summary", requirePermission("reports.view"), async (req, res) => {
       (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_withdrawals,
       (SELECT count(*)::int FROM bets WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bets,
       (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status <> 'cancelled' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bet_amount,
-      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_won_paid,
-      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'cashed_out' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_cashout_amount,
+      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won' AND settled_at >= ${ts(start)} AND settled_at < ${ts(end)}) AS total_won_paid,
+      (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'cashed_out' AND settled_at >= ${ts(start)} AND settled_at < ${ts(end)}) AS total_cashout_amount,
       (SELECT count(*)::int FROM users WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS new_users`);
     const row = result.rows[0] as Record<string, unknown>;
     const totalBetAmount = money(row.total_bet_amount);
@@ -86,26 +86,30 @@ router.get("/finances", requirePermission("reports.view"), async (req, res) => {
     const { unit, format, from, labels } = financeBuckets(effective, new Date());
     const bucket = (column: string) => sql`to_char(date_trunc(${sql.raw(`'${unit}'`)}, ${sql.raw(column)}), ${format})`;
 
-    const [deposits, withdrawals, bets] = await Promise.all([
+    const [deposits, withdrawals, bets, payouts] = await Promise.all([
       db.execute(sql`SELECT ${bucket("created_at")} AS label, COALESCE(SUM(amount), 0) AS total FROM deposits
         WHERE status = 'approved' AND created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("created_at")} AS label, COALESCE(SUM(amount), 0) AS total FROM withdrawals
         WHERE status = 'completed' AND created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("created_at")} AS label,
           COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total,
+          COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total
+        FROM bets WHERE created_at >= ${ts(from)} GROUP BY 1`),
+      db.execute(sql`SELECT ${bucket("settled_at")} AS label,
           COALESCE(SUM(actual_win) FILTER (WHERE status = 'won'), 0) AS won_total,
           COALESCE(SUM(actual_win) FILTER (WHERE status = 'cashed_out'), 0) AS cashout_total
-        FROM bets WHERE created_at >= ${ts(from)} GROUP BY 1`),
+        FROM bets WHERE settled_at IS NOT NULL AND settled_at >= ${ts(from)} GROUP BY 1`),
     ]);
     const index = (rows: unknown[]) => new Map((rows as Array<Record<string, unknown>>).map(row => [String(row.label), row]));
     const depositsByLabel = index(deposits.rows);
     const withdrawalsByLabel = index(withdrawals.rows);
     const betsByLabel = index(bets.rows);
+    const payoutsByLabel = index(payouts.rows);
 
     return res.json(labels.map(label => {
       const betTotal = num(betsByLabel.get(label)?.bet_total);
-      const wonTotal = num(betsByLabel.get(label)?.won_total);
-      const cashoutTotal = num(betsByLabel.get(label)?.cashout_total);
+      const wonTotal = num(payoutsByLabel.get(label)?.won_total);
+      const cashoutTotal = num(payoutsByLabel.get(label)?.cashout_total);
       return {
         label,
         deposits: money(depositsByLabel.get(label)?.total),
