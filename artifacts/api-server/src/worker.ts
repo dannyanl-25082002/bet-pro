@@ -15,6 +15,7 @@ function readInterval(name: string, fallback: number): number {
 
 const syncIntervalMs = readInterval("SPORTS_SYNC_INTERVAL_MS", DEFAULT_SYNC_INTERVAL_MS);
 const outboxIntervalMs = readInterval("NOTIFICATION_OUTBOX_INTERVAL_MS", DEFAULT_OUTBOX_INTERVAL_MS);
+const shutdownTimeoutMs = readInterval("WORKER_SHUTDOWN_TIMEOUT_MS", 30_000);
 
 let stopping = false;
 let syncPromise: Promise<void> | null = null;
@@ -65,16 +66,20 @@ async function main(): Promise<void> {
     clearInterval(outboxTimer);
     shutdownPromise = (async () => {
       logger.info({ signal, role: "background-worker" }, "Background worker shutdown started");
-      // Wait for active work before closing the pool; no new ticks can start.
-      await Promise.allSettled([syncPromise, outboxPromise].filter(
-        (task): task is Promise<void> => task !== null,
-      ));
+      // Bound shutdown so a stuck provider request cannot leave the service indefinitely alive.
+      const forceExit = setTimeout(() => {
+        logger.error({ signal, shutdownTimeoutMs, role: "background-worker" }, "Background worker shutdown timed out");
+        process.exit(1);
+      }, shutdownTimeoutMs);
       try {
+        await Promise.allSettled([syncPromise, outboxPromise].filter((task): task is Promise<void> => task !== null));
         await pool.end();
         logger.info({ signal, role: "background-worker" }, "Background worker shutdown completed");
       } catch (err) {
         logger.error({ err, signal, role: "background-worker" }, "Background worker database shutdown failed");
         process.exitCode = 1;
+      } finally {
+        clearTimeout(forceExit);
       }
     })();
     return shutdownPromise;
