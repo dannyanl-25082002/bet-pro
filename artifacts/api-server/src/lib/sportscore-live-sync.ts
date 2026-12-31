@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
+import { db, eventsTable, leaguesTable, pool, sportsTable, teamsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
@@ -101,7 +101,7 @@ export async function saveProviderIncident(
  * five-minute grace window; a changed result restarts the window. Settled results
  * are immutable: a later provider correction creates an admin-review incident.
  */
-export async function refreshSelectedLiveEvents(): Promise<void> {
+async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
   for (const configured of SPORTS) {
     const now = Date.now();
     if (now - (lastSync.get(configured.code) ?? 0) < SYNC_INTERVAL_MS) continue;
@@ -329,6 +329,34 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
       }
     } catch {
       lastSync.set(configured.code, Date.now() - SYNC_INTERVAL_MS + 10_000);
+    }
+  }
+}
+
+
+/** PostgreSQL advisory lock coordinates API and worker polling across instances. */
+const SPORT_SCORE_SYNC_LOCK_KEY = 7318204611;
+
+export async function refreshSelectedLiveEvents(): Promise<void> {
+  const client = await pool.connect();
+  let acquired = false;
+  try {
+    const result = await client.query<{ acquired: boolean }>(
+      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
+      [SPORT_SCORE_SYNC_LOCK_KEY],
+    );
+    acquired = result.rows[0]?.acquired === true;
+    if (!acquired) return;
+    await refreshSelectedLiveEventsUnlocked();
+  } finally {
+    if (acquired) {
+      try {
+        await client.query("SELECT pg_advisory_unlock($1::bigint)", [SPORT_SCORE_SYNC_LOCK_KEY]);
+      } finally {
+        client.release();
+      }
+    } else {
+      client.release();
     }
   }
 }
