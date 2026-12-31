@@ -84,6 +84,19 @@ jobs:
           grep -qi "^content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" api-headers.txt
       - name: Pruebas de caché compartida y cuota concurrente de SportScore
         run: pnpm --filter @workspace/api-server run test
+      - name: Ciclo de vida del worker y apagado SIGTERM
+        run: |
+          node artifacts/api-server/dist/worker.mjs > worker.log 2>&1 &
+          worker_pid=$!
+          for i in $(seq 1 30); do
+            grep -q "BetPro background worker starting" worker.log && break
+            sleep 1
+          done
+          grep -q "BetPro background worker starting" worker.log
+          kill -TERM "$worker_pid"
+          wait "$worker_pid"
+          grep -q "Background worker shutdown started" worker.log
+          grep -q "Background worker shutdown completed" worker.log
       - name: Datos de ejemplo y administrador
         run: pnpm --filter @workspace/scripts run seed
         env:
