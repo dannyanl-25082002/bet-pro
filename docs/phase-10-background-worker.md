@@ -33,11 +33,13 @@ Hasta completar esos pasos, la API conserva el comportamiento actual: ejecuta lo
 - Outbox: `NOTIFICATION_OUTBOX_INTERVAL_MS`, por defecto 15 000 ms.
 - Valores aceptados: enteros entre 5 000 y 3 600 000 ms. Un valor inválido vuelve al valor predeterminado.
 - Las ejecuciones de cada tarea no se solapan dentro de la misma instancia.
+- SportScore usa un advisory lock de sesión en PostgreSQL para impedir sincronizaciones simultáneas entre API y workers de distintas instancias. El lock se libera incluso si la sincronización falla.
+- El outbox conserva `FOR UPDATE SKIP LOCKED` y leases en PostgreSQL para repartir filas entre procesos sin duplicar la creación de notificaciones.
 - El outbox mantiene sus locks, deduplicación, reintentos y transacciones existentes; ejecutar dos workers no debe duplicar entregas.
 
 ## Operación y recuperación
 
-- Supervisar los logs estructurados con `role=background-worker`, los errores de sincronización y los lotes entregados.
+- Supervisar los logs estructurados con `role=background-worker`, `task`, `completedAt`, los errores de sincronización y los lotes entregados. Los ticks completados actúan como heartbeat observable; una ausencia prolongada de heartbeats debe generar una alerta externa.
 - Reiniciar el proceso tras fallo mediante la política de reinicio del proveedor.
 - No ejecutar múltiples instancias de API con jobs habilitados junto a un worker dedicado: al activar el worker, deshabilitar los timers de la API.
 - Los intervalos son frecuencia de sondeo, no una garantía de latencia máxima. En particular, un servicio suspendido no puede procesar tareas hasta volver a estar activo.
@@ -46,6 +48,7 @@ Hasta completar esos pasos, la API conserva el comportamiento actual: ejecuta lo
 ## Verificación antes de activar en producción
 
 - CI compila los dos entrypoints y comprueba que `dist/index.mjs` y `dist/worker.mjs` existen.
+- CI arranca el worker contra PostgreSQL de integración, envía `SIGTERM` y verifica los logs de inicio y apagado completo.
 - Ejecutar el worker contra PostgreSQL de pruebas y verificar inicio, sincronización, entrega de outbox y apagado SIGTERM.
 - Confirmar que una única instancia posee los timers programados.
 - Verificar recuperación tras reinicio y ausencia de notificaciones duplicadas.
