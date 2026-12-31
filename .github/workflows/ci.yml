@@ -86,13 +86,19 @@ jobs:
         run: pnpm --filter @workspace/api-server run test
       - name: Ciclo de vida del worker y apagado SIGTERM
         run: |
-          node artifacts/api-server/dist/worker.mjs > worker.log 2>&1 &
+          DB_POOL_MAX=1 node artifacts/api-server/dist/worker.mjs > worker.log 2>&1 &
           worker_pid=$!
           for i in $(seq 1 30); do
             grep -q "BetPro background worker starting" worker.log && break
             sleep 1
           done
           grep -q "BetPro background worker starting" worker.log
+          for i in $(seq 1 30); do
+            grep -q "Worker sync tick completed" worker.log && grep -q "Worker outbox tick completed" worker.log && break
+            sleep 1
+          done
+          grep -q "Worker sync tick completed" worker.log
+          grep -q "Worker outbox tick completed" worker.log
           kill -TERM "$worker_pid"
           wait "$worker_pid"
           grep -q "Background worker shutdown started" worker.log
