@@ -34,13 +34,13 @@ Hasta completar esos pasos, la API conserva el comportamiento actual: ejecuta lo
 - Apagado: `WORKER_SHUTDOWN_TIMEOUT_MS`, por defecto 30 000 ms; si una tarea no termina, el proceso sale con error para que el supervisor lo reinicie.
 - Valores aceptados: enteros entre 5 000 y 3 600 000 ms. Un valor inválido vuelve al valor predeterminado.
 - Las ejecuciones de cada tarea no se solapan dentro de la misma instancia.
-- SportScore usa un advisory lock de sesión en PostgreSQL para impedir sincronizaciones simultáneas entre API y workers de distintas instancias. El lock se libera incluso si la sincronización falla.
+- La caché `sportscore_fixture_cache` usa `SELECT ... FOR UPDATE` en PostgreSQL para serializar la actualización por deporte entre API y workers. El primer proceso actualiza; los procesos que reciben un `cacheHit` omiten el reprocesamiento de ese mismo ciclo. No se mantiene una conexión adicional ni un advisory lock de sesión, por lo que `DB_POOL_MAX=1` sigue siendo válido.
 - El outbox conserva `FOR UPDATE SKIP LOCKED` y leases en PostgreSQL para repartir filas entre procesos sin duplicar la creación de notificaciones.
 - El outbox mantiene sus locks, deduplicación, reintentos y transacciones existentes; ejecutar dos workers no debe duplicar entregas.
 
 ## Operación y recuperación
 
-- Supervisar los logs estructurados con `role=background-worker`, `task`, `completedAt`, los errores de sincronización y los lotes entregados. Los ticks completados actúan como heartbeat observable; una ausencia prolongada de heartbeats debe generar una alerta externa.
+- Cada tarea actualiza `background_worker_heartbeats` en PostgreSQL con worker, tarea, estado, hora y último error. Supervisar `last_seen_at` por tarea y alertar si supera dos intervalos configurados más un margen; los logs estructurados siguen disponibles para diagnóstico.
 - Reiniciar el proceso tras fallo mediante la política de reinicio del proveedor.
 - No ejecutar múltiples instancias de API con jobs habilitados junto a un worker dedicado: al activar el worker, deshabilitar los timers de la API.
 - Los intervalos son frecuencia de sondeo, no una garantía de latencia máxima. En particular, un servicio suspendido no puede procesar tareas hasta volver a estar activo.
@@ -49,8 +49,8 @@ Hasta completar esos pasos, la API conserva el comportamiento actual: ejecuta lo
 ## Verificación antes de activar en producción
 
 - CI compila los dos entrypoints y comprueba que `dist/index.mjs` y `dist/worker.mjs` existen.
-- CI arranca el worker contra PostgreSQL de integración, envía `SIGTERM` y verifica los logs de inicio y apagado completo.
-- Ejecutar el worker contra PostgreSQL de pruebas y verificar inicio, sincronización, entrega de outbox y apagado SIGTERM.
+- CI arranca el worker contra PostgreSQL de integración con `DB_POOL_MAX=1`, comprueba que sincronización y outbox completan al menos un tick, envía `SIGTERM` y verifica el apagado completo.
+- CI comprueba los ticks de sincronización y outbox; en el entorno de pruebas confirmar además que `background_worker_heartbeats` registra actividad reciente por tarea.
 - Confirmar que una única instancia posee los timers programados.
 - Verificar recuperación tras reinicio y ausencia de notificaciones duplicadas.
 - No cambiar la configuración de Render ni activar `BACKGROUND_JOBS_ENABLED=false` hasta completar las verificaciones y obtener autorización de despliegue.
