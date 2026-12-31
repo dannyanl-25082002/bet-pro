@@ -78,6 +78,7 @@ jobs:
       - name: Arrancar la API (aplica las migraciones sobre una base vacía)
         run: |
           node artifacts/api-server/dist/index.mjs > api.log 2>&1 &
+          echo "$!" > api.pid
           for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/readyz && break; sleep 1; done
           curl -fsS http://localhost:3000/api/readyz
           curl -fsS -D api-headers.txt -o /dev/null http://localhost:3000/api/readyz
@@ -120,6 +121,20 @@ jobs:
           ADMIN_PASSWORD: ${{ env.CI_ADMIN_PASSWORD }}
       - name: Prueba de recuperación MFA break-glass con PostgreSQL
         run: pnpm --filter @workspace/scripts run mfa-recovery-smoke
+      - name: Apagado ordenado de la API
+        run: |
+          api_pid=$(cat api.pid)
+          kill -TERM "$api_pid"
+          for i in $(seq 1 30); do
+            if ! kill -0 "$api_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if kill -0 "$api_pid" 2>/dev/null; then
+            echo "La API no terminó dentro del plazo de CI"
+            exit 1
+          fi
+          grep -q "Graceful shutdown started" api.log
+          grep -q "Graceful shutdown completed" api.log
       - name: Log de la API
         if: always()
         run: cat api.log
