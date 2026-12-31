@@ -100,6 +100,7 @@ export async function saveProviderIncident(
  * are immutable: a later provider correction creates an admin-review incident.
  */
 async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
+  const failures: unknown[] = [];
   for (const configured of SPORTS) {
     try {
       const allSports = await db.select().from(sportsTable);
@@ -324,9 +325,13 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
           and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
         );
       }
-    } catch {
+    } catch (error) {
+      failures.push(error);
       // The next cache expiry makes the provider data eligible for another attempt.
     }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, "SportScore sync failed for one or more sports");
   }
 }
 
