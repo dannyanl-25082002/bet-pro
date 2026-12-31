@@ -46,3 +46,10 @@ Aplicar las migraciones 0012_cashout_promotions.sql y 0013_cashout_idempotency_t
 ## Límites operativos
 
 La fase no habilita apuestas con dinero real. No se realizó despliegue ni se aplicó la migración a una base de producción. La operación comercial requiere revisión independiente de las reglas de Cash Out, las promociones, el cumplimiento regulatorio y los controles financieros.
+
+## Ajustes de revisión de la fase
+
+- El resumen administrativo expone por separado los pagos de apuestas ganadas y los importes abonados mediante Cash Out, manteniendo el total pagado agregado para conciliación.
+- Los informes por periodo atribuyen los premios y Cash Out a la fecha de liquidación (`settled_at`), no a la fecha original de creación de la apuesta. El volumen apostado continúa agrupándose por fecha de creación.
+- El panel administrativo consume la estructura real de `/api/reports/summary` y `/api/reports/finances`; muestra depósitos, retiros, apuestas, premios y Cash Out en tarjetas y gráfico.
+- El panel «Mis Apuestas» presenta también apuestas pendientes, Cash Out realizados, volumen apostado e importe total cobrado por Cash Out. El win rate mantiene la definición documentada: solo ganadas frente a perdidas.
