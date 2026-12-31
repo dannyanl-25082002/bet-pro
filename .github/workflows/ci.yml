@@ -103,6 +103,10 @@ jobs:
           wait "$worker_pid"
           grep -q "Background worker shutdown started" worker.log
           grep -q "Background worker shutdown completed" worker.log
+          healthy_tasks=$(psql "$DATABASE_URL" -Atc "SELECT count(DISTINCT task) FROM background_worker_heartbeats WHERE split_part(worker_id, ':', 2) = '${worker_pid}' AND status = 'healthy' AND task IN ('sportscore-sync', 'notification-outbox')")
+          test "$healthy_tasks" -eq 2
+          stopped_lifecycle=$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM background_worker_heartbeats WHERE split_part(worker_id, ':', 2) = '${worker_pid}' AND task = 'lifecycle' AND status = 'stopped'")
+          test "$stopped_lifecycle" -eq 1
       - name: Datos de ejemplo y administrador
         run: pnpm --filter @workspace/scripts run seed
         env:
