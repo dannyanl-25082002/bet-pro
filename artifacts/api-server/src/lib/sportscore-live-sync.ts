@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, pool, sportsTable, teamsTable } from "@workspace/db";
+import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
@@ -17,8 +17,6 @@ const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "basketball", slugs: ["baloncesto", "basketball"] },
   { code: "tennis", slugs: ["tenis", "tennis"] },
 ];
-const SYNC_INTERVAL_MS = 60_000;
-const lastSync = new Map<SportScoreSport, number>();
 
 function normalize(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -103,10 +101,6 @@ export async function saveProviderIncident(
  */
 async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
   for (const configured of SPORTS) {
-    const now = Date.now();
-    if (now - (lastSync.get(configured.code) ?? 0) < SYNC_INTERVAL_MS) continue;
-    lastSync.set(configured.code, now);
-
     try {
       const allSports = await db.select().from(sportsTable);
       const sport = allSports.find(row => configured.slugs.includes(row.slug.toLowerCase()));
@@ -118,6 +112,9 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
       if (selectedLeagues.length === 0) continue;
 
       const feed = await getSportScoreMatches(configured.code, 50, Date.now(), true);
+      // The PostgreSQL-backed fixture cache serializes refreshes across processes.
+      // A cache hit means another process already refreshed and owns this cycle.
+      if (feed.cacheHit) continue;
       const leagueByName = new Map(selectedLeagues.map(league => [normalize(league.name), league.id]));
       const eventRows = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sport.id));
       const eventByExternalId = new Map(
@@ -328,35 +325,8 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
         );
       }
     } catch {
-      lastSync.set(configured.code, Date.now() - SYNC_INTERVAL_MS + 10_000);
+      // The next cache expiry makes the provider data eligible for another attempt.
     }
   }
 }
 
-
-/** PostgreSQL advisory lock coordinates API and worker polling across instances. */
-const SPORT_SCORE_SYNC_LOCK_KEY = 7318204611;
-
-export async function refreshSelectedLiveEvents(): Promise<void> {
-  const client = await pool.connect();
-  let acquired = false;
-  try {
-    const result = await client.query<{ acquired: boolean }>(
-      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
-      [SPORT_SCORE_SYNC_LOCK_KEY],
-    );
-    acquired = result.rows[0]?.acquired === true;
-    if (!acquired) return;
-    await refreshSelectedLiveEventsUnlocked();
-  } finally {
-    if (acquired) {
-      try {
-        await client.query("SELECT pg_advisory_unlock($1::bigint)", [SPORT_SCORE_SYNC_LOCK_KEY]);
-      } finally {
-        client.release();
-      }
-    } else {
-      client.release();
-    }
-  }
-}
