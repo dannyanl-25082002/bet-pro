@@ -66,13 +66,17 @@ export default function BetsPage() {
         {betStats && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: "Total", value: betStats.totalBets, color: "text-foreground" },
-              { label: "Ganadas", value: betStats.totalWon, color: "text-primary" },
-              { label: "Perdidas", value: betStats.totalLost, color: "text-destructive" },
+              { label: "Apuestas", value: betStats.totalBets ?? 0, color: "text-foreground" },
+              { label: "Pendientes", value: betStats.totalPending ?? 0, color: "text-yellow-400" },
+              { label: "Ganadas", value: betStats.totalWon ?? 0, color: "text-primary" },
+              { label: "Perdidas", value: betStats.totalLost ?? 0, color: "text-destructive" },
+              { label: "Cash Out", value: betStats.totalCashedOut ?? 0, color: "text-blue-400" },
               { label: "Win rate", value: `${Number(betStats.winRate ?? 0).toFixed(1)}%`, color: "text-primary" },
+              { label: "Total apostado", value: `${Number(betStats.totalAmountBet ?? 0).toFixed(2)}`, color: "text-foreground" },
+              { label: "Cobrado por Cash Out", value: `${Number(betStats.totalCashoutAmount ?? 0).toFixed(2)}`, color: "text-blue-400" },
             ].map(stat => (
               <div key={stat.label} className="bg-card border border-border rounded-lg p-3 text-center">
-                <p className={cn("text-2xl font-black", stat.color)}>{stat.value}</p>
+                <p className={cn("text-xl sm:text-2xl font-black", stat.color)}>{stat.value}</p>
                 <p className="text-xs text-muted-foreground mt-0.5">{stat.label}</p>
               </div>
             ))}
