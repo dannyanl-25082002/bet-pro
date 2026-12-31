@@ -335,3 +335,7 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
   }
 }
 
+/** Public entrypoint shared by API routes, socket refreshes and the worker. */
+export async function refreshSelectedLiveEvents(): Promise<void> {
+  await refreshSelectedLiveEventsUnlocked();
+}
