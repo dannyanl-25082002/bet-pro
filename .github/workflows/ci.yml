@@ -28,8 +28,11 @@ jobs:
         run: pnpm run typecheck
       - name: Tests unitarios de la API
         run: pnpm --filter @workspace/api-server run test
-      - name: Compilar API
-        run: pnpm --filter @workspace/api-server run build
+      - name: Compilar API y worker
+        run: |
+          pnpm --filter @workspace/api-server run build
+          test -s artifacts/api-server/dist/index.mjs
+          test -s artifacts/api-server/dist/worker.mjs
       - name: Compilar frontend
         run: pnpm --filter @workspace/betpro run build
         env:
@@ -70,7 +73,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Compilar API
+      - name: Compilar API y worker
         run: pnpm --filter @workspace/api-server run build
       - name: Arrancar la API (aplica las migraciones sobre una base vacía)
         run: |
@@ -81,6 +84,29 @@ jobs:
           grep -qi "^content-security-policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" api-headers.txt
       - name: Pruebas de caché compartida y cuota concurrente de SportScore
         run: pnpm --filter @workspace/api-server run test
+      - name: Ciclo de vida del worker y apagado SIGTERM
+        run: |
+          DB_POOL_MAX=1 node artifacts/api-server/dist/worker.mjs > worker.log 2>&1 &
+          worker_pid=$!
+          for i in $(seq 1 30); do
+            grep -q "BetPro background worker starting" worker.log && break
+            sleep 1
+          done
+          grep -q "BetPro background worker starting" worker.log
+          for i in $(seq 1 30); do
+            grep -q "Worker sync tick completed" worker.log && grep -q "Worker outbox tick completed" worker.log && break
+            sleep 1
+          done
+          grep -q "Worker sync tick completed" worker.log
+          grep -q "Worker outbox tick completed" worker.log
+          kill -TERM "$worker_pid"
+          wait "$worker_pid"
+          grep -q "Background worker shutdown started" worker.log
+          grep -q "Background worker shutdown completed" worker.log
+          healthy_tasks=$(psql "$DATABASE_URL" -Atc "SELECT count(DISTINCT task) FROM background_worker_heartbeats WHERE split_part(worker_id, ':', 2) = '${worker_pid}' AND status = 'healthy' AND task IN ('sportscore-sync', 'notification-outbox')")
+          test "$healthy_tasks" -eq 2
+          stopped_lifecycle=$(psql "$DATABASE_URL" -Atc "SELECT count(*) FROM background_worker_heartbeats WHERE split_part(worker_id, ':', 2) = '${worker_pid}' AND task = 'lifecycle' AND status = 'stopped'")
+          test "$stopped_lifecycle" -eq 1
       - name: Datos de ejemplo y administrador
         run: pnpm --filter @workspace/scripts run seed
         env:

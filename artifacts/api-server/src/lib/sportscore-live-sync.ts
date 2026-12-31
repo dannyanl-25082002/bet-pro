@@ -17,8 +17,6 @@ const SPORTS: Array<{ code: SportScoreSport; slugs: string[] }> = [
   { code: "basketball", slugs: ["baloncesto", "basketball"] },
   { code: "tennis", slugs: ["tenis", "tennis"] },
 ];
-const SYNC_INTERVAL_MS = 60_000;
-const lastSync = new Map<SportScoreSport, number>();
 
 function normalize(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -101,12 +99,9 @@ export async function saveProviderIncident(
  * five-minute grace window; a changed result restarts the window. Settled results
  * are immutable: a later provider correction creates an admin-review incident.
  */
-export async function refreshSelectedLiveEvents(): Promise<void> {
+async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
+  const failures: unknown[] = [];
   for (const configured of SPORTS) {
-    const now = Date.now();
-    if (now - (lastSync.get(configured.code) ?? 0) < SYNC_INTERVAL_MS) continue;
-    lastSync.set(configured.code, now);
-
     try {
       const allSports = await db.select().from(sportsTable);
       const sport = allSports.find(row => configured.slugs.includes(row.slug.toLowerCase()));
@@ -118,6 +113,9 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
       if (selectedLeagues.length === 0) continue;
 
       const feed = await getSportScoreMatches(configured.code, 50, Date.now(), true);
+      // The PostgreSQL-backed fixture cache serializes refreshes across processes.
+      // A cache hit means another process already refreshed and owns this cycle.
+      if (feed.cacheHit) continue;
       const leagueByName = new Map(selectedLeagues.map(league => [normalize(league.name), league.id]));
       const eventRows = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sport.id));
       const eventByExternalId = new Map(
@@ -327,8 +325,17 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
           and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
         );
       }
-    } catch {
-      lastSync.set(configured.code, Date.now() - SYNC_INTERVAL_MS + 10_000);
+    } catch (error) {
+      failures.push(error);
+      // The next cache expiry makes the provider data eligible for another attempt.
     }
   }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, "SportScore sync failed for one or more sports");
+  }
+}
+
+/** Public entrypoint shared by API routes, socket refreshes and the worker. */
+export async function refreshSelectedLiveEvents(): Promise<void> {
+  await refreshSelectedLiveEventsUnlocked();
 }

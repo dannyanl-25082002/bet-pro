@@ -37,20 +37,27 @@ async function main() {
 
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
-    // Sync selected SportScore fixtures in the background; the process-local cooldown
-    // prevents overlapping provider calls and keeps the free-tier request cadence bounded.
-    void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Initial SportScore sync failed"));
-    void processNotificationOutbox().catch(err => logger.error({ err }, "Initial notification outbox delivery failed"));
+    // A separate background worker can own scheduled jobs. Keep the legacy
+    // in-process mode as the default until the worker is actually provisioned.
+    if (process.env.BACKGROUND_JOBS_ENABLED !== "false") {
+      void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Initial SportScore sync failed"));
+      void processNotificationOutbox().catch(err => logger.error({ err }, "Initial notification outbox delivery failed"));
+    }
   });
-  const providerSyncTimer = setInterval(() => {
-    void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Scheduled SportScore sync failed"));
-  }, 60_000);
-  providerSyncTimer.unref();
+  const backgroundJobsEnabled = process.env.BACKGROUND_JOBS_ENABLED !== "false";
+  const providerSyncTimer = backgroundJobsEnabled
+    ? setInterval(() => {
+        void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Scheduled SportScore sync failed"));
+      }, 60_000)
+    : undefined;
+  providerSyncTimer?.unref();
 
-  const notificationOutboxTimer = setInterval(() => {
-    void processNotificationOutbox().catch(err => logger.error({ err }, "Scheduled notification outbox delivery failed"));
-  }, 15_000);
-  notificationOutboxTimer.unref();
+  const notificationOutboxTimer = backgroundJobsEnabled
+    ? setInterval(() => {
+        void processNotificationOutbox().catch(err => logger.error({ err }, "Scheduled notification outbox delivery failed"));
+      }, 15_000)
+    : undefined;
+  notificationOutboxTimer?.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
