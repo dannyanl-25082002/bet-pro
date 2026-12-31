@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   SPORT_SCORE_FINALITY_GRACE_MS,
   isProviderFinalityMature,
+  isProviderResultReviewRequired,
+  isProviderSettlementResumable,
   readProviderFinality,
   updateProviderFinality,
 } from "./sportscore-finality";
@@ -47,4 +49,33 @@ test("score correction resets the grace window and increments the revision", () 
 
 test("malformed provider finality metadata is rejected", () => {
   assert.equal(readProviderFinality({ providerFinality: { provider: "other" } }), null);
+  const valid = updateProviderFinality({}, {
+    externalId: "fixture-1", homeScore: 2, awayScore: 1, statusText: "Finished",
+  }).metadata.providerFinality as Record<string, unknown>;
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 0 } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: 1.5 } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, revision: Number.NaN } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementStartedAt: "invalid" } }), null);
+  assert.equal(readProviderFinality({ providerFinality: { ...valid, settlementLeaseUntil: "invalid" } }), null);
+});
+
+
+test("a claimed mature settlement remains eligible for recovery after interruption", () => {
+  const startedAt = new Date("2026-12-30T12:04:00.000Z");
+  const { finality } = updateProviderFinality({}, {
+    externalId: "fixture-recovery", homeScore: 3, awayScore: 0, statusText: "Finished",
+  }, new Date("2026-12-30T12:00:00.000Z"));
+  const claimed = { ...finality, settlementStartedAt: startedAt.toISOString() };
+  assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:04:59.999Z")), false);
+  assert.equal(isProviderSettlementResumable(claimed, Date.parse("2026-12-30T12:05:00.000Z")), true);
+  const leased = { ...claimed, settlementLeaseUntil: "2026-12-30T12:07:00.000Z" };
+  assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:06:59.999Z")), false);
+  assert.equal(isProviderSettlementResumable(leased, Date.parse("2026-12-30T12:07:00.000Z")), true);
+});
+
+
+test("provider correction review hold blocks automatic settlement until reviewed", () => {
+  assert.equal(isProviderResultReviewRequired({}), false);
+  assert.equal(isProviderResultReviewRequired({ providerResultReviewRequired: false }), false);
+  assert.equal(isProviderResultReviewRequired({ providerResultReviewRequired: true }), true);
 });

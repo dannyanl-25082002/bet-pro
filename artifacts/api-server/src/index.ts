@@ -6,6 +6,7 @@ import { pool } from "@workspace/db";
 import { initializeSuperAdminFromEnvironment } from "./routes/admin-bootstrap";
 import { attachLiveSocket } from "./lib/live-socket";
 import { refreshSelectedLiveEvents } from "./lib/sportscore-live-sync";
+import { processNotificationOutbox } from "./lib/notifications";
 
 const rawPort = process.env["PORT"];
 if (!rawPort) throw new Error("PORT environment variable is required but was not provided.");
@@ -39,11 +40,17 @@ async function main() {
     // Sync selected SportScore fixtures in the background; the process-local cooldown
     // prevents overlapping provider calls and keeps the free-tier request cadence bounded.
     void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Initial SportScore sync failed"));
+    void processNotificationOutbox().catch(err => logger.error({ err }, "Initial notification outbox delivery failed"));
   });
   const providerSyncTimer = setInterval(() => {
     void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Scheduled SportScore sync failed"));
   }, 60_000);
   providerSyncTimer.unref();
+
+  const notificationOutboxTimer = setInterval(() => {
+    void processNotificationOutbox().catch(err => logger.error({ err }, "Scheduled notification outbox delivery failed"));
+  }, 15_000);
+  notificationOutboxTimer.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -51,6 +58,7 @@ async function main() {
     shuttingDown = true;
     beginDraining();
     clearInterval(providerSyncTimer);
+    clearInterval(notificationOutboxTimer);
     logger.info({ signal, timeoutMs: shutdownTimeoutMs }, "Graceful shutdown started");
 
     const forceExit = setTimeout(() => {

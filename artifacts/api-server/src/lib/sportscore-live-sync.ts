@@ -1,10 +1,12 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable, teamsTable, usersTable } from "@workspace/db";
+import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
+import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
 import {
   isProviderFinalityMature,
+  isProviderSettlementResumable,
   readProviderFinality,
   readProviderMetadata,
   updateProviderFinality,
@@ -41,7 +43,7 @@ function appendRecent(items: unknown, item: Record<string, unknown>): Record<str
   return [...previous.filter(value => identity(value) !== identity(item) && JSON.stringify(value) !== key), item].slice(-10);
 }
 
-async function saveProviderIncident(
+export async function saveProviderIncident(
   eventId: number,
   status: typeof eventsTable.$inferSelect.status,
   metadata: Record<string, unknown>,
@@ -49,31 +51,47 @@ async function saveProviderIncident(
   incident: Record<string, unknown>,
   expectedSportDetails: string | null,
 ): Promise<void> {
-  const [saved] = await db.update(eventsTable).set({
-    sportDetails: JSON.stringify({ ...metadata, [key]: appendRecent(metadata[key], incident) }),
-    updatedAt: new Date(),
-  }).where(and(
-    eq(eventsTable.id, eventId),
-    eq(eventsTable.status, status),
-    expectedSportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, expectedSportDetails),
-  )).returning({ id: eventsTable.id });
-  if (!saved) return;
-
-  const [actor] = await db.select({ id: usersTable.id }).from(usersTable)
-    .where(and(eq(usersTable.role, "admin"), eq(usersTable.status, "active"))).orderBy(usersTable.id).limit(1);
-  if (!actor) return;
   const idempotencyKey = `sportscore-result-review:${eventId}:${String(incident.externalId ?? "unknown")}:${String(incident.reason ?? "unknown")}:${String(incident.reportedHomeScore ?? incident.newHomeScore ?? "")}:${String(incident.reportedAwayScore ?? incident.newAwayScore ?? "")}`;
   await db.transaction(async tx => {
+    // Serialize incident recording with settlement. If settlement won the race,
+    // record the correction against the now-finished event instead of silently
+    // dropping it because the caller's earlier snapshot is stale.
+    const [current] = await tx.select().from(eventsTable)
+      .where(eq(eventsTable.id, eventId)).for("update").limit(1);
+    if (!current) return;
+    const afterSettlement = status === "suspended" && current.status === "finished";
+    if (current.status !== status && !afterSettlement) return;
+    const currentMetadata = readProviderMetadata(current.sportDetails);
+    const targetKey = afterSettlement ? "providerResultReviews" : key;
+    const reviewRequired = (current.status === "finished" && targetKey === "providerResultReviews")
+      || afterSettlement
+      || incident.reason === "provider_result_changed_during_settlement"
+      || incident.reason === "result_changed_after_settlement";
+    const nextMetadata = {
+      ...currentMetadata,
+      ...(reviewRequired ? { providerResultReviewRequired: true } : {}),
+      [targetKey]: appendRecent(currentMetadata[targetKey], {
+        ...incident,
+        ...(afterSettlement ? { reason: "result_changed_after_settlement", settlementUnaffected: true } : {}),
+      }),
+    };
+    await tx.update(eventsTable).set({
+      sportDetails: JSON.stringify(nextMetadata),
+      updatedAt: new Date(),
+    }).where(and(eq(eventsTable.id, eventId), eq(eventsTable.status, current.status)));
     await recordBetSettlementAudit(tx, {
       idempotencyKey,
       action: "provider_result_review",
       entityType: "event",
       entityId: eventId,
       eventId,
-      performedBy: actor.id,
+      performedBy: null,
       outcome: "review_required",
       notes: String(incident.reason ?? "Provider result requires review"),
-      metadata: { provider: "SportScore", ...incident },
+      metadata: buildSystemProviderIncidentMetadata({
+        ...incident,
+        ...(afterSettlement ? { reason: "result_changed_after_settlement", settlementUnaffected: true } : {}),
+      }),
     });
   });
 }
@@ -184,7 +202,7 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
                 detectedAt: new Date().toISOString(),
                 settlementClaimPreserved: true,
               }, event.sportDetails);
-            } else if (isProviderFinalityMature(existingFinality)) {
+            } else if (isProviderSettlementResumable(existingFinality)) {
               await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             }
             continue;
@@ -201,14 +219,26 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
               reason: !participantsMatch ? "participant_mismatch" : "incomplete_score",
               detectedAt: new Date().toISOString(),
             };
-            await db.update(eventsTable).set({
+            const [savedIssue] = await db.update(eventsTable).set({
               status: "suspended",
               sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
               updatedAt: new Date(),
             }).where(and(
               eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
               event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-            ));
+            )).returning({ id: eventsTable.id });
+            if (!savedIssue) {
+              const [latest] = await db.select().from(eventsTable)
+                .where(eq(eventsTable.id, event.id)).limit(1);
+              if (latest?.status === "finished") {
+                await saveProviderIncident(latest.id, "finished", readProviderMetadata(latest.sportDetails),
+                  "providerResultReviews", {
+                    ...issue,
+                    reason: "result_changed_after_settlement",
+                    settlementUnaffected: true,
+                  }, latest.sportDetails);
+              }
+            }
             continue;
           }
 
@@ -241,7 +271,30 @@ export async function refreshSelectedLiveEvents(): Promise<void> {
             event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
           )).returning({ id: eventsTable.id });
 
-          if (!saved) continue;
+          if (!saved) {
+            // The settlement transaction may have completed while this provider
+            // snapshot was being processed. Re-read after the CAS miss and retain
+            // the correction as an audited post-settlement incident.
+            const [latest] = await db.select().from(eventsTable)
+              .where(eq(eventsTable.id, event.id)).limit(1);
+            if (latest?.status === "finished" && (!participantsMatch || latest.homeScore !== match.homeScore || latest.awayScore !== match.awayScore)) {
+              await saveProviderIncident(latest.id, "finished", readProviderMetadata(latest.sportDetails),
+                "providerResultReviews", {
+                  provider: "SportScore",
+                  externalId: match.externalId,
+                  reportedHome: match.home,
+                  reportedAway: match.away,
+                  reportedHomeScore: match.homeScore,
+                  reportedAwayScore: match.awayScore,
+                  storedHomeScore: latest.homeScore,
+                  storedAwayScore: latest.awayScore,
+                  reason: "result_changed_after_settlement",
+                  detectedAt: new Date().toISOString(),
+                  settlementUnaffected: true,
+                }, latest.sportDetails);
+            }
+            continue;
+          }
           if (isProviderFinalityMature(updated.finality)) {
             const result = await settleFinishedProviderEvent(event.id, match.homeScore!, match.awayScore!, match.externalId);
             if (result === "score_conflict") {

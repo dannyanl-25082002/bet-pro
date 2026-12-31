@@ -19,7 +19,7 @@ export async function recordBetSettlementAudit(
     betId?: number;
     selectionId?: number;
     userId?: number;
-    performedBy: number;
+    performedBy: number | null;
     outcome?: string;
     homeScore?: number;
     awayScore?: number;
@@ -32,7 +32,7 @@ export async function recordBetSettlementAudit(
      user_id, performed_by, outcome, home_score, away_score, notes, metadata)
     VALUES (${input.idempotencyKey}, ${input.action}, ${input.entityType}, ${input.entityId},
       ${input.eventId ?? null}, ${input.betId ?? null}, ${input.selectionId ?? null},
-      ${input.userId ?? null}, ${input.performedBy}, ${input.outcome ?? null},
+      ${input.userId ?? null}, ${input.performedBy ?? null}, ${input.outcome ?? null},
       ${input.homeScore ?? null}, ${input.awayScore ?? null},
       ${(input.notes ?? "").slice(0, 2000)}, ${JSON.stringify(input.metadata ?? {})}::jsonb)
     ON CONFLICT (idempotency_key) DO NOTHING`);

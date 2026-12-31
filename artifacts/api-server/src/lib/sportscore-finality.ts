@@ -10,6 +10,7 @@ export type ProviderFinality = {
   statusText: string;
   revision: number;
   settlementStartedAt?: string;
+  settlementLeaseUntil?: string;
 };
 
 export function readProviderMetadata(value: string | null): Record<string, unknown> {
@@ -33,14 +34,27 @@ export function readProviderFinality(metadata: Record<string, unknown>): Provide
     || !Number.isSafeInteger(row.awayScore) || Number(row.awayScore) < 0
     || typeof row.firstSeenAt !== "string" || !Number.isFinite(Date.parse(row.firstSeenAt))
     || typeof row.lastSeenAt !== "string" || !Number.isFinite(Date.parse(row.lastSeenAt))
-    || typeof row.statusText !== "string" || typeof row.revision !== "number") return null;
+    || typeof row.statusText !== "string"
+    || !Number.isSafeInteger(row.revision) || Number(row.revision) < 1) return null;
   if (row.settlementStartedAt !== undefined && (typeof row.settlementStartedAt !== "string" || !Number.isFinite(Date.parse(row.settlementStartedAt)))) return null;
+  if (row.settlementLeaseUntil !== undefined && (typeof row.settlementLeaseUntil !== "string" || !Number.isFinite(Date.parse(row.settlementLeaseUntil)))) return null;
   return row as ProviderFinality;
+}
+
+export function isProviderResultReviewRequired(metadata: Record<string, unknown>): boolean {
+  return metadata.providerResultReviewRequired === true;
 }
 
 export function isProviderFinalityMature(finality: ProviderFinality, now = Date.now()): boolean {
   const firstSeen = Date.parse(finality.firstSeenAt);
   return Number.isFinite(firstSeen) && now - firstSeen >= SPORT_SCORE_FINALITY_GRACE_MS;
+}
+
+/** A claimed final result remains eligible for retry after a process interruption. */
+export function isProviderSettlementResumable(finality: ProviderFinality, now = Date.now()): boolean {
+  return Boolean(finality.settlementStartedAt)
+    && isProviderFinalityMature(finality, now)
+    && (!finality.settlementLeaseUntil || Date.parse(finality.settlementLeaseUntil) <= now);
 }
 
 export function updateProviderFinality(

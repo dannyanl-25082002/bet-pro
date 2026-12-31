@@ -15,22 +15,29 @@ type FundingAllocation = { method: PaymentMethod; amount: number };
 // ya crean sus propias filas. Sin esta marca se repetía en cada lectura de la cartera y en cada liquidación.
 const seededUsers = new Set<number>();
 
-async function seedExistingBalances(userId: number) {
-  if (seededUsers.has(userId)) {
-    return db.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+async function seedExistingBalances(userId: number, executor?: any): Promise<Array<typeof userPaymentBalancesTable.$inferSelect>> {
+  const query = executor ?? db;
+  if (!executor && seededUsers.has(userId)) {
+    return query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
   }
-  const current = await db.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+  const current: Array<typeof userPaymentBalancesTable.$inferSelect> = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  const [user] = await query.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
   if (!user) return current;
 
-  const approvedDeposits = await db.select().from(depositsTable).where(and(eq(depositsTable.userId, userId), eq(depositsTable.status, "approved")));
-  const completedWithdrawals = await db.select().from(withdrawalsTable).where(and(eq(withdrawalsTable.userId, userId), eq(withdrawalsTable.status, "completed")));
+  const approvedDeposits = await query.select().from(depositsTable).where(and(eq(depositsTable.userId, userId), eq(depositsTable.status, "approved")));
+  const completedWithdrawals = await query.select().from(withdrawalsTable).where(and(eq(withdrawalsTable.userId, userId), eq(withdrawalsTable.status, "completed")));
   const netByMethod = new Map<PaymentMethod, number>();
   for (const method of PAYMENT_METHODS) netByMethod.set(method, 0);
   for (const deposit of approvedDeposits) netByMethod.set(deposit.method, (netByMethod.get(deposit.method) || 0) + Number(deposit.amount));
   for (const withdrawal of completedWithdrawals) netByMethod.set(withdrawal.method, (netByMethod.get(withdrawal.method) || 0) - Number(withdrawal.amount));
 
-  const positiveNet = [...netByMethod.entries()].filter(([, amount]) => amount > 0);
+  const positiveNet = [...netByMethod.entries()].reduce<Array<[PaymentMethod, number]>>(
+    (result, [method, amount]) => {
+      if (amount > 0) result.push([method, amount]);
+      return result;
+    },
+    [],
+  );
   const totalNet = positiveNet.reduce((sum, [, amount]) => sum + amount, 0);
   if (current.length === 0 && Number(user.balance) > 0 && totalNet > 0) {
     let distributed = 0;
@@ -40,7 +47,7 @@ async function seedExistingBalances(userId: number) {
         ? Number((Number(user.balance) - distributed).toFixed(2))
         : Math.floor((Number(user.balance) * amount / totalNet) * 100) / 100;
       distributed += proportionalAmount;
-      await db.insert(userPaymentBalancesTable).values({
+      await query.insert(userPaymentBalancesTable).values({
         userId,
         method,
         availableBalance: String(proportionalAmount),
@@ -48,17 +55,24 @@ async function seedExistingBalances(userId: number) {
     }
   }
 
-  const balances = await db.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
-  const weights = totalNet > 0
-    ? positiveNet
-    : balances.map(balance => [balance.method, Number(balance.availableBalance) + Number(balance.retainedBalance)] as const)
-        .filter(([, amount]) => amount > 0);
+  const balances: Array<typeof userPaymentBalancesTable.$inferSelect> = await query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  const weights: Array<[PaymentMethod, number]> =
+    totalNet > 0
+      ? positiveNet
+      : balances.reduce<Array<[PaymentMethod, number]>>(
+          (result, balance) => {
+            const amount = Number(balance.availableBalance) + Number(balance.retainedBalance);
+            if (amount > 0) result.push([balance.method as PaymentMethod, amount]);
+            return result;
+          },
+          [],
+        );
   const weightTotal = weights.reduce((sum, [, amount]) => sum + amount, 0);
   if (weightTotal > 0) {
-    const pendingBets = await db.select().from(betsTable)
+    const pendingBets = await query.select().from(betsTable)
       .where(and(eq(betsTable.userId, userId), eq(betsTable.status, "pending")));
     for (const bet of pendingBets) {
-      await db.transaction(async (tx) => {
+      const allocatePendingBet = async (tx: any) => {
         const locked = await tx.execute(sql`SELECT id FROM bets
           WHERE id = ${bet.id} AND user_id = ${userId} AND status = 'pending'
           FOR UPDATE`);
@@ -68,7 +82,7 @@ async function seedExistingBalances(userId: number) {
         if (existing.length > 0) return;
 
         let allocated = 0;
-        const allocations = [];
+        const allocations: FundingAllocation[] = [];
         for (let index = 0; index < weights.length; index++) {
           const [method, weight] = weights[index];
           const amount = index === weights.length - 1
@@ -90,16 +104,21 @@ async function seedExistingBalances(userId: number) {
             SET retained_balance = retained_balance + ${allocation.amount.toFixed(2)}, updated_at = NOW()
             WHERE user_id = ${userId} AND method = ${allocation.method}`);
         }
-      });
+      };
+      if (executor) await allocatePendingBet(executor);
+      else await db.transaction(allocatePendingBet);
     }
   }
-  if (seededUsers.size > 50_000) seededUsers.clear();
-  seededUsers.add(userId);
-  return db.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
+  // Solo cachear después de una reconstrucción autónoma confirmada; una transacción externa aún puede revertirse.
+  if (!executor) {
+    if (seededUsers.size > 50_000) seededUsers.clear();
+    seededUsers.add(userId);
+  }
+  return query.select().from(userPaymentBalancesTable).where(eq(userPaymentBalancesTable.userId, userId));
 }
 
-export async function getPaymentBalances(userId: number) {
-  return seedExistingBalances(userId);
+export async function getPaymentBalances(userId: number, executor?: any): Promise<Array<typeof userPaymentBalancesTable.$inferSelect>> {
+  return seedExistingBalances(userId, executor);
 }
 
 export async function settleBetFunding(
@@ -110,9 +129,10 @@ export async function settleBetFunding(
   payout = 0,
   notes?: string,
   options?: { resolvePendingSelections?: boolean; performedBy?: number; source?: string; auditAction?: string; auditDetails?: string },
+  executor?: any,
 ): Promise<"funded" | "legacy" | "already"> {
-  await seedExistingBalances(userId);
-  return db.transaction(async (tx) => {
+  if (!executor) await seedExistingBalances(userId);
+  const settle = async (tx: any) => {
     const set: Partial<typeof betsTable.$inferInsert> = {
       status,
       settledAt: new Date(),
@@ -187,7 +207,8 @@ export async function settleBetFunding(
       await tx.insert(transactionsTable).values({ userId, type: "win", amount: payout.toFixed(2), description: `Ganancia apuesta #${betId}` });
     }
     return allocations.length > 0 ? "funded" : "legacy";
-  });
+  };
+  return executor ? settle(executor) : db.transaction(settle);
 }
 /** Totales del historial de movimientos de un usuario, calculados en la base de datos. */
 export async function getTransactionTotals(userId: number) {
