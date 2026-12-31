@@ -57,8 +57,8 @@ async function main(): Promise<void> {
   await Promise.all([runSync(), runOutbox()]);
   const syncTimer = setInterval(() => void runSync(), syncIntervalMs);
   const outboxTimer = setInterval(() => void runOutbox(), outboxIntervalMs);
-  syncTimer.unref();
-  outboxTimer.unref();
+  // Keep both timers referenced: unlike the API, this process has no HTTP
+  // server handle to keep Node alive while it waits for the next job tick.
 
   const shutdown = async (signal: string) => {
     if (stopping) return;
