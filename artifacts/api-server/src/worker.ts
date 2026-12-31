@@ -16,33 +16,33 @@ function readInterval(name: string, fallback: number): number {
 const syncIntervalMs = readInterval("SPORTS_SYNC_INTERVAL_MS", DEFAULT_SYNC_INTERVAL_MS);
 const outboxIntervalMs = readInterval("NOTIFICATION_OUTBOX_INTERVAL_MS", DEFAULT_OUTBOX_INTERVAL_MS);
 
-let syncRunning = false;
-let outboxRunning = false;
 let stopping = false;
+let syncPromise: Promise<void> | null = null;
+let outboxPromise: Promise<void> | null = null;
 
-async function runSync(): Promise<void> {
-  if (syncRunning || stopping) return;
-  syncRunning = true;
-  try {
-    await refreshSelectedLiveEvents();
-  } catch (err) {
-    logger.error({ err }, "Worker SportScore sync failed");
-  } finally {
-    syncRunning = false;
-  }
+function runSync(): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (syncPromise) return syncPromise;
+  syncPromise = refreshSelectedLiveEvents()
+    .then(() => logger.info({ role: "background-worker", task: "sportscore-sync", completedAt: new Date().toISOString() }, "Worker sync tick completed"))
+    .catch(err => logger.error({ err, role: "background-worker", task: "sportscore-sync" }, "Worker SportScore sync failed"))
+    .finally(() => { syncPromise = null; });
+  return syncPromise;
 }
 
-async function runOutbox(): Promise<void> {
-  if (outboxRunning || stopping) return;
-  outboxRunning = true;
-  try {
-    const delivered = await processNotificationOutbox();
-    if (delivered > 0) logger.info({ delivered }, "Notification outbox batch delivered");
-  } catch (err) {
-    logger.error({ err }, "Worker notification outbox failed");
-  } finally {
-    outboxRunning = false;
-  }
+function runOutbox(): Promise<void> {
+  if (stopping) return Promise.resolve();
+  if (outboxPromise) return outboxPromise;
+  outboxPromise = processNotificationOutbox()
+    .then(delivered => logger.info({
+      role: "background-worker",
+      task: "notification-outbox",
+      delivered,
+      completedAt: new Date().toISOString(),
+    }, "Worker outbox tick completed"))
+    .catch(err => logger.error({ err, role: "background-worker", task: "notification-outbox" }, "Worker notification outbox failed"))
+    .finally(() => { outboxPromise = null; });
+  return outboxPromise;
 }
 
 async function main(): Promise<void> {
@@ -51,46 +51,52 @@ async function main(): Promise<void> {
     syncIntervalMs,
     outboxIntervalMs,
     nodeEnv: process.env.NODE_ENV ?? "development",
+    pid: process.pid,
   }, "BetPro background worker starting");
 
-  // Run immediately after startup; interval callbacks are guarded against overlap.
-  await Promise.all([runSync(), runOutbox()]);
-  const syncTimer = setInterval(() => void runSync(), syncIntervalMs);
-  const outboxTimer = setInterval(() => void runOutbox(), outboxIntervalMs);
-  // Keep both timers referenced: unlike the API, this process has no HTTP
-  // server handle to keep Node alive while it waits for the next job tick.
+  const syncTimer = setInterval(() => { void runSync(); }, syncIntervalMs);
+  const outboxTimer = setInterval(() => { void runOutbox(); }, outboxIntervalMs);
 
-  const shutdown = async (signal: string) => {
-    if (stopping) return;
+  let shutdownPromise: Promise<void> | null = null;
+  const shutdown = (signal: string): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
     stopping = true;
     clearInterval(syncTimer);
     clearInterval(outboxTimer);
-    logger.info({ signal }, "Background worker shutdown started");
-    // Let already claimed batches finish before closing PostgreSQL connections.
-    while (syncRunning || outboxRunning) {
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    try {
-      await pool.end();
-      logger.info({ signal }, "Background worker shutdown completed");
-    } catch (err) {
-      logger.error({ err, signal }, "Background worker database shutdown failed");
-      process.exitCode = 1;
-    }
+    shutdownPromise = (async () => {
+      logger.info({ signal, role: "background-worker" }, "Background worker shutdown started");
+      // Wait for active work before closing the pool; no new ticks can start.
+      await Promise.allSettled([syncPromise, outboxPromise].filter(
+        (task): task is Promise<void> => task !== null,
+      ));
+      try {
+        await pool.end();
+        logger.info({ signal, role: "background-worker" }, "Background worker shutdown completed");
+      } catch (err) {
+        logger.error({ err, signal, role: "background-worker" }, "Background worker database shutdown failed");
+        process.exitCode = 1;
+      }
+    })();
+    return shutdownPromise;
   };
 
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
+  // Install signal handlers before the first network/database operation.
+  process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+  process.once("SIGINT", () => { void shutdown("SIGINT"); });
+
+  // Start work without delaying signal registration or timer installation.
+  void runSync();
+  void runOutbox();
 }
 
 process.on("unhandledRejection", reason => {
-  logger.error({ err: reason }, "Background worker unhandled rejection");
+  logger.error({ err: reason, role: "background-worker" }, "Background worker unhandled rejection");
 });
 
 main().catch(async err => {
-  logger.error({ err }, "Background worker failed to start");
+  logger.error({ err, role: "background-worker" }, "Background worker failed to start");
   try { await pool.end(); } catch (closeError) {
-    logger.error({ err: closeError }, "Background worker database pool close failed");
+    logger.error({ err: closeError, role: "background-worker" }, "Background worker database pool close failed");
   }
   process.exit(1);
 });
