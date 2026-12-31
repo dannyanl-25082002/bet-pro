@@ -31,6 +31,7 @@ Hasta completar esos pasos, la API conserva el comportamiento actual: ejecuta lo
 
 - SportScore: `SPORTS_SYNC_INTERVAL_MS`, por defecto 60 000 ms.
 - Outbox: `NOTIFICATION_OUTBOX_INTERVAL_MS`, por defecto 15 000 ms.
+- Apagado: `WORKER_SHUTDOWN_TIMEOUT_MS`, por defecto 30 000 ms; si una tarea no termina, el proceso sale con error para que el supervisor lo reinicie.
 - Valores aceptados: enteros entre 5 000 y 3 600 000 ms. Un valor inválido vuelve al valor predeterminado.
 - Las ejecuciones de cada tarea no se solapan dentro de la misma instancia.
 - SportScore usa un advisory lock de sesión en PostgreSQL para impedir sincronizaciones simultáneas entre API y workers de distintas instancias. El lock se libera incluso si la sincronización falla.
