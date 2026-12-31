@@ -35,26 +35,47 @@ async function main() {
     logger.info("Bootstrap omitido: ya existe un superadministrador");
   }
 
+  // Conserva una sola ejecución por tarea y permite esperar su finalización al apagar.
+  let providerSyncPromise: Promise<void> | null = null;
+  let notificationOutboxPromise: Promise<void> | null = null;
+
+  const runProviderSync = (label: string): Promise<void> => {
+    if (providerSyncPromise) return providerSyncPromise;
+    providerSyncPromise = refreshSelectedLiveEvents()
+      .catch(err => logger.error({ err }, label))
+      .finally(() => { providerSyncPromise = null; });
+    return providerSyncPromise;
+  };
+
+  const runNotificationOutbox = (label: string): Promise<void> => {
+    if (notificationOutboxPromise) return notificationOutboxPromise;
+    notificationOutboxPromise = processNotificationOutbox()
+      .then(() => undefined)
+      .catch(err => logger.error({ err }, label))
+      .finally(() => { notificationOutboxPromise = null; });
+    return notificationOutboxPromise;
+  };
+
   const server = app.listen(port, () => {
     logger.info({ port, nodeEnv: process.env.NODE_ENV ?? "development" }, "Server listening");
     // A separate background worker can own scheduled jobs. Keep the legacy
     // in-process mode as the default until the worker is actually provisioned.
     if (process.env.BACKGROUND_JOBS_ENABLED !== "false") {
-      void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Initial SportScore sync failed"));
-      void processNotificationOutbox().catch(err => logger.error({ err }, "Initial notification outbox delivery failed"));
+      void runProviderSync("Initial SportScore sync failed");
+      void runNotificationOutbox("Initial notification outbox delivery failed");
     }
   });
   const backgroundJobsEnabled = process.env.BACKGROUND_JOBS_ENABLED !== "false";
   const providerSyncTimer = backgroundJobsEnabled
     ? setInterval(() => {
-        void refreshSelectedLiveEvents().catch(err => logger.error({ err }, "Scheduled SportScore sync failed"));
+        void runProviderSync("Scheduled SportScore sync failed");
       }, 60_000)
     : undefined;
   providerSyncTimer?.unref();
 
   const notificationOutboxTimer = backgroundJobsEnabled
     ? setInterval(() => {
-        void processNotificationOutbox().catch(err => logger.error({ err }, "Scheduled notification outbox delivery failed"));
+        void runNotificationOutbox("Scheduled notification outbox delivery failed");
       }, 15_000)
     : undefined;
   notificationOutboxTimer?.unref();
@@ -79,7 +100,14 @@ async function main() {
         logger.error({ err: error }, "HTTP server close failed");
         process.exitCode = 1;
       }
-      pool.end()
+      void (async () => {
+        // Do not close PostgreSQL while an in-flight sync or outbox batch is still using it.
+        await Promise.allSettled(
+          [providerSyncPromise, notificationOutboxPromise]
+            .filter((task): task is Promise<void> => task !== null),
+        );
+        await pool.end();
+      })()
         .catch((err) => {
           logger.error({ err }, "Database pool close failed");
           process.exitCode = 1;
