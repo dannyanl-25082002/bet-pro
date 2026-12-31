@@ -28,8 +28,11 @@ jobs:
         run: pnpm run typecheck
       - name: Tests unitarios de la API
         run: pnpm --filter @workspace/api-server run test
-      - name: Compilar API
-        run: pnpm --filter @workspace/api-server run build
+      - name: Compilar API y worker
+        run: |
+          pnpm --filter @workspace/api-server run build
+          test -s artifacts/api-server/dist/index.mjs
+          test -s artifacts/api-server/dist/worker.mjs
       - name: Compilar frontend
         run: pnpm --filter @workspace/betpro run build
         env:
@@ -70,7 +73,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Compilar API
+      - name: Compilar API y worker
         run: pnpm --filter @workspace/api-server run build
       - name: Arrancar la API (aplica las migraciones sobre una base vacía)
         run: |
