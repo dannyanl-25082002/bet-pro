@@ -25,11 +25,13 @@ router.get("/summary", requirePermission("reports.view"), async (req, res) => {
       (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'completed' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_withdrawals,
       (SELECT count(*)::int FROM bets WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bets,
       (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status <> 'cancelled' AND created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS total_bet_amount,
+      (SELECT COALESCE(SUM(amount), 0) FROM bets WHERE status IN ('won', 'lost', 'cashed_out') AND settled_at >= ${ts(start)} AND settled_at < ${ts(end)}) AS total_settled_stake,
       (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'won' AND settled_at >= ${ts(start)} AND settled_at < ${ts(end)}) AS total_won_paid,
       (SELECT COALESCE(SUM(actual_win), 0) FROM bets WHERE status = 'cashed_out' AND settled_at >= ${ts(start)} AND settled_at < ${ts(end)}) AS total_cashout_amount,
       (SELECT count(*)::int FROM users WHERE created_at >= ${ts(start)} AND created_at < ${ts(end)}) AS new_users`);
     const row = result.rows[0] as Record<string, unknown>;
     const totalBetAmount = money(row.total_bet_amount);
+    const totalSettledStake = money(row.total_settled_stake);
     const totalWonPaid = money(row.total_won_paid);
     const totalCashoutAmount = money(row.total_cashout_amount);
     const totalWinPaid = money(totalWonPaid + totalCashoutAmount);
@@ -38,8 +40,9 @@ router.get("/summary", requirePermission("reports.view"), async (req, res) => {
       period, date: label,
       totalDeposits: money(row.total_deposits), totalWithdrawals: money(row.total_withdrawals),
       totalBets: num(row.total_bets), totalBetAmount,
-      totalWonPaid, totalCashoutAmount, totalWinPaid,
-      platformProfit: money(totalBetAmount - totalWinPaid),
+      totalSettledStake, totalWonPaid, totalCashoutAmount, totalWinPaid,
+      // El resultado se calcula con apuestas resueltas dentro del periodo, no con apuestas creadas en él.
+      platformProfit: money(totalSettledStake - totalWinPaid),
       newUsers: num(row.new_users),
     });
   } catch (err) {
@@ -78,7 +81,7 @@ router.get("/users", requirePermission("reports.view"), async (req, res) => {
   }
 });
 
-// GET /api/reports/finances: agregaciones por periodo, separando Cash Out de premios ordinarios.
+// GET /api/reports/finances: el volumen se agrupa por creación y el resultado por liquidación.
 router.get("/finances", requirePermission("reports.view"), async (req, res) => {
   try {
     const { period = "monthly" } = req.query;
@@ -95,6 +98,7 @@ router.get("/finances", requirePermission("reports.view"), async (req, res) => {
           COALESCE(SUM(amount) FILTER (WHERE status <> 'cancelled'), 0) AS bet_total
         FROM bets WHERE created_at >= ${ts(from)} GROUP BY 1`),
       db.execute(sql`SELECT ${bucket("settled_at")} AS label,
+          COALESCE(SUM(amount) FILTER (WHERE status IN ('won', 'lost', 'cashed_out')), 0) AS settled_stake,
           COALESCE(SUM(actual_win) FILTER (WHERE status = 'won'), 0) AS won_total,
           COALESCE(SUM(actual_win) FILTER (WHERE status = 'cashed_out'), 0) AS cashout_total
         FROM bets WHERE settled_at IS NOT NULL AND settled_at >= ${ts(from)} GROUP BY 1`),
@@ -107,6 +111,7 @@ router.get("/finances", requirePermission("reports.view"), async (req, res) => {
 
     return res.json(labels.map(label => {
       const betTotal = num(betsByLabel.get(label)?.bet_total);
+      const settledStake = num(payoutsByLabel.get(label)?.settled_stake);
       const wonTotal = num(payoutsByLabel.get(label)?.won_total);
       const cashoutTotal = num(payoutsByLabel.get(label)?.cashout_total);
       return {
@@ -114,9 +119,10 @@ router.get("/finances", requirePermission("reports.view"), async (req, res) => {
         deposits: money(depositsByLabel.get(label)?.total),
         withdrawals: money(withdrawalsByLabel.get(label)?.total),
         bets: money(betTotal),
+        settledBets: money(settledStake),
         wonPayouts: money(wonTotal),
         cashouts: money(cashoutTotal),
-        profit: money(betTotal - wonTotal - cashoutTotal),
+        profit: money(settledStake - wonTotal - cashoutTotal),
       };
     }));
   } catch (err) {
