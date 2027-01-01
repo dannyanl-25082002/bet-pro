@@ -1,5 +1,5 @@
-import { and, eq, isNull } from "drizzle-orm";
-import { db, eventsTable, leaguesTable, sportsTable, teamsTable } from "@workspace/db";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { db, eventsTable, leaguesTable, marketsTable, oddsTable, sportsTable, teamsTable } from "@workspace/db";
 import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter";
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
@@ -116,7 +116,7 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
       );
       if (selectedLeagues.length === 0) continue;
 
-      const feed = await getSportScoreMatches(configured.code, 50, Date.now(), true);
+      const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), true);
       // The PostgreSQL-backed fixture cache serializes refreshes across processes.
       // A cache hit means another process already refreshed and owns this cycle.
       if (feed.cacheHit) continue;
@@ -346,23 +346,37 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
         const issue = {
           provider: "SportScore",
           externalId: event.externalId,
-          reason: "provider_fixture_stale",
+          reason: event.status === "live" ? "provider_live_status_stale_without_final_result" : "provider_fixture_stale",
           detectedAt: new Date(checkedAt).toISOString(),
           previousStatus: event.status,
           startTime: event.startTime.toISOString(),
         };
-        await db.update(eventsTable).set({
-          status: "suspended",
-          sportDetails: JSON.stringify({
-            ...metadata,
-            providerResultIssues: appendRecent(metadata.providerResultIssues, issue),
-          }),
-          updatedAt: new Date(checkedAt),
-        }).where(and(
-          eq(eventsTable.id, event.id),
-          eq(eventsTable.status, "upcoming"),
-          event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-        ));
+        await db.transaction(async tx => {
+          const [suspended] = await tx.update(eventsTable).set({
+            status: "suspended",
+            sportDetails: JSON.stringify({
+              ...metadata,
+              providerResultIssues: appendRecent(metadata.providerResultIssues, issue),
+            }),
+            updatedAt: new Date(checkedAt),
+          }).where(and(
+            eq(eventsTable.id, event.id),
+            eq(eventsTable.status, event.status),
+            event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+          )).returning({ id: eventsTable.id });
+          if (!suspended) return;
+
+          // A stale fixture without a trustworthy final score must be hidden and
+          // made unbettable, but never settled or deleted. Preserve all bet history.
+          const markets = await tx.select({ id: marketsTable.id }).from(marketsTable)
+            .where(eq(marketsTable.eventId, event.id));
+          const marketIds = markets.map(market => market.id);
+          if (marketIds.length === 0) return;
+          await tx.update(oddsTable).set({ isActive: false, updatedAt: new Date(checkedAt) })
+            .where(inArray(oddsTable.marketId, marketIds));
+          await tx.update(marketsTable).set({ isActive: false, isLocked: true })
+            .where(and(eq(marketsTable.eventId, event.id), inArray(marketsTable.id, marketIds)));
+        });
       }
     } catch (error) {
       failures.push(error);
