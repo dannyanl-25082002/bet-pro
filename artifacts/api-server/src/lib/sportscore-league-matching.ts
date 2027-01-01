@@ -14,7 +14,7 @@ export interface SportScoreImportCandidate {
 
 /** Normalize names consistently across accents, punctuation and whitespace. */
 export function normalizeSportScoreCompetitionName(value: string): string {
-  return value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "")
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
