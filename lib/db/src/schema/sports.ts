@@ -16,6 +16,7 @@ export const leaguesTable = pgTable("leagues", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   externalId: integer("external_id").unique(),
+  sportScoreSlug: text("sportscore_slug"),
   sportId: integer("sport_id").notNull().references(() => sportsTable.id),
   country: text("country").notNull(),
   logoUrl: text("logo_url"),
