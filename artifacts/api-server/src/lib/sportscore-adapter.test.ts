@@ -362,3 +362,28 @@ test("keeps finished results ahead of upcoming fixtures when the sync feed is bo
     setSportScoreRequestBudgetForTests();
   }
 });
+
+test("recovers final results from two calendar days earlier after restart or midnight rollover", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  const requestedDates: string[] = [];
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    requestedDates.push(date);
+    return new Response(JSON.stringify({ fixtures: [{
+      id: date + "-final", home: "Home FC", away: "Away FC",
+      home_score: 2, away_score: 1, status: "FT", time: date + "T20:00:00Z",
+    }] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const result = await getSportScoreMatches("football", 20, Date.parse("2027-01-01T00:10:00Z"), true);
+    assert.ok(requestedDates.includes("2026-12-30"), "the two-days-prior date is fetched explicitly");
+    assert.ok(result.matches.some(match => match.externalId === "2026-12-30-final" && match.status === "finished"),
+      "the Dec 30 final result remains available on Jan 1");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
