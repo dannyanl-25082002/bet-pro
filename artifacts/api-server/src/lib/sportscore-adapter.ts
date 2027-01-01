@@ -36,7 +36,7 @@ const LIVE_CACHE_TTL_MS = 60_000;
 const UPCOMING_CACHE_TTL_MS = 30 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 // Keep a 20% reserve below the provider's reported (not contractually verified here) 10,000 requests/24 h.
-// The expected baseline is about 4,464 calls/day for three sports; the remaining headroom
+// The expected baseline is about 4,608 calls/day for three sports with prior-day finality refresh; the remaining headroom
 // covers admin discovery, retries and per-instance cache misses without approaching the reported ceiling.
 // PostgreSQL applies this hard ceiling across API instances, although cached payloads remain process-local.
 export const SPORT_SCORE_DAILY_REQUEST_BUDGET = 8_000;
@@ -439,6 +439,9 @@ export async function getSportScoreMatches(
         const yesterday = await fetchDate(sport, yesterdayKey, false);
         const currentDay = today.filter(match => match.startsAt && Date.parse(match.startsAt) >= todayStart);
         today = mergeFixtures(yesterday, currentDay);
+        if (!await reserveSharedBudgetInTransaction(tx)) {
+          throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        }
         tomorrow = await fetchDate(sport, tomorrowKey, false);
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
         dataRefreshed = true;
