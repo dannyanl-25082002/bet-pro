@@ -33,7 +33,9 @@ export function findSelectedSportScoreLeague<T extends SelectedSportScoreLeague>
 }
 
 /** Reject malformed fixtures before any team/event rows are written. */
-export function isEligibleSportScoreImportMatch(match: SportScoreImportCandidate): boolean {
+export function isEligibleSportScoreImportMatch(
+  match: SportScoreImportCandidate,
+): match is SportScoreImportCandidate & { startsAt: string } {
   if (!match.competition?.trim() || !match.startsAt || !["upcoming", "live"].includes(match.status)) return false;
   if (!Number.isFinite(Date.parse(match.startsAt))) return false;
   if (!match.home.trim() || !match.away.trim()) return false;
