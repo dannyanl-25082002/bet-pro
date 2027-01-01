@@ -176,16 +176,16 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     const withFinished = await getSportScoreMatches("tennis", 10, now, true);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
-    assert.equal(calls, 3, "today, yesterday and tomorrow are cached on the first refresh");
+    assert.equal(calls, 4, "today, the prior two days and tomorrow are cached on the first refresh");
     assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
     assert.equal(withFinished.matches.length, 5, "includes yesterday's retained finished fixture");
-    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 3, "includes the prior-day finished fixture");
+    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 4, "includes both prior-day finished fixtures and today/tomorrow final statuses");
 
     await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 4, "today refreshes after 60 seconds while prior-day and tomorrow caches remain cached");
+    assert.equal(calls, 5, "today refreshes after 60 seconds while prior-day and tomorrow caches remain cached");
     await getSportScoreMatches("tennis", 10, now + 30 * 60_000 + 1);
-    assert.equal(calls, 7, "today, yesterday and tomorrow refresh after the 30-minute cache expires");
+    assert.equal(calls, 9, "today, both prior days and tomorrow refresh after the 30-minute cache expires");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
@@ -242,15 +242,15 @@ test("backs off after a failed refresh and serves the last successful fixtures",
     const now = Date.parse("2026-12-28T12:00:00Z");
     const initial = await getSportScoreMatches("tennis", 10, now);
     assert.equal(initial.matches.length, 2);
-    assert.equal(calls, 3, "initial cache also stores yesterday for finality recovery");
+    assert.equal(calls, 4, "initial cache also stores the previous two days for finality recovery");
 
     failToday = true;
     const stale = await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 4, "one failed refresh is attempted after today's TTL expires");
+    assert.equal(calls, 5, "one failed refresh is attempted after today TTL expires");
     assert.equal(stale.matches.length, 2, "last successful fixtures remain available");
 
     const retryWindow = await getSportScoreMatches("tennis", 10, now + 90_000);
-    assert.equal(calls, 4, "failed refresh is not retried during the one-minute backoff");
+    assert.equal(calls, 5, "failed refresh is not retried during the one-minute backoff");
     assert.equal(retryWindow.matches.length, 2);
     assert.equal(retryWindow.cachedAt, initial.cachedAt, "stale payload is not presented as freshly updated");
   } finally {
