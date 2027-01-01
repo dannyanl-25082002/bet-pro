@@ -191,7 +191,7 @@ export default function AdminImportEvents() {
             </select>
           </label>
           <label className="space-y-1.5 text-sm"><span className="text-xs font-medium text-muted-foreground">COMPETICIÓN ACTIVA</span>
-            <select className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm" value={leagueId} onChange={event => { setLeagueId(event.target.value); setSelectedIds([]); }} disabled={discovery.isLoading || selectedLeagues.length === 0}>
+            <select className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm" value={leagueId} onChange={event => { setLeagueId(event.target.value); setSlugDraft(selectedLeagues.find(item => String(item.id) === event.target.value)?.sportScoreSlug ?? ""); setSelectedIds([]); }} disabled={discovery.isLoading || selectedLeagues.length === 0}>
               <option value="all">Todas las competiciones activas</option>
               {selectedLeagues.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -200,7 +200,7 @@ export default function AdminImportEvents() {
         {activeLeague && <div className="mt-4 rounded-xl border border-border bg-background p-3">
           <label className="block text-xs font-semibold text-muted-foreground" htmlFor="sportscore-league-slug">SLUG OFICIAL DE SPORTSCORE</label>
           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <input id="sportscore-league-slug" value={slugDraft || currentSlug} onChange={event => setSlugDraft(event.target.value)} placeholder="ej. australian-open-men-singles" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" />
+            <input id="sportscore-league-slug" value={slugDraft} onChange={event => setSlugDraft(event.target.value)} placeholder="ej. australian-open-men-singles" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" />
             <Button size="sm" disabled={saveLeagueSlug.isPending || (slugDraft.trim() === currentSlug)} onClick={() => saveLeagueSlug.mutate({ id: activeLeague.id, sportScoreSlug: slugDraft.trim() || null })}>{saveLeagueSlug.isPending ? "Guardando..." : "Guardar slug"}</Button>
           </div>
           <p className="mt-1 text-[11px] text-muted-foreground">Usa el identificador exacto del torneo en SportScore. Déjalo vacío para usar coincidencia por nombre.</p>
