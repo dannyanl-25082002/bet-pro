@@ -329,3 +329,36 @@ test("returns more than 50 fixtures when the caller requests a larger bounded pa
     setSportScoreRequestBudgetForTests();
   }
 });
+
+test("keeps finished results ahead of upcoming fixtures when the sync feed is bounded", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    const fixtures = [
+      ...Array.from({ length: 8 }, (_, index) => ({
+        id: `${date}-finished-${index}`, home: `Final Home ${index}`, away: `Final Away ${index}`,
+        status: "FT", home_score: 1, away_score: 0, time: `${date}T08:00:00Z`,
+      })),
+      ...Array.from({ length: 80 }, (_, index) => ({
+        id: `${date}-upcoming-${index}`, home: `Next Home ${index}`, away: `Next Away ${index}`,
+        status: "NS", time: `${date}T18:00:00Z`,
+      })),
+    ];
+    return new Response(JSON.stringify({ fixtures }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await getSportScoreMatches("football", 10, Date.parse("2026-12-28T12:00:00Z"), true);
+    assert.equal(result.matches.length, 10);
+    assert.ok(result.matches.every(match => match.status === "finished"),
+      "finished results are not crowded out by a large upcoming schedule");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
