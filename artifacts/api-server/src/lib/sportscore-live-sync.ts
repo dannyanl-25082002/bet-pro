@@ -420,10 +420,6 @@ export async function importSelectedSportScoreEvents(performedBy: number): Promi
 
     // A bounded provider response (max 50) is shared with the live-refresh path.
     // Read the complete bounded cache payload; 50 silently dropped fixtures on busy sports.\n    const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
-    const leagueBySlug = new Map(selectedLeagues.filter(league => league.sportScoreSlug)
-      .map(league => [league.sportScoreSlug!, league]));
-    const leagueByName = new Map(selectedLeagues
-      .map(league => [normalize(league.name), league]));
 
     for (const match of feed.matches) {
       if (!match.competition || !match.startsAt || !["upcoming", "live"].includes(match.status)) {
