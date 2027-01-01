@@ -67,6 +67,7 @@ test("normalizes the Spanish SportScore partidos envelope and localized field na
     statusText: "Partido finalizado",
     startsAt: "2026-12-28T18:30:00.000Z",
     competition: "Liga de prueba",
+    competitionSlug: null,
     homeLogo: "https://example.com/home.png",
     awayLogo: "https://example.com/away.png",
   });
