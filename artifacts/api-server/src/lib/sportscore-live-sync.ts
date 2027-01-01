@@ -116,7 +116,10 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
       // The PostgreSQL-backed fixture cache serializes refreshes across processes.
       // A cache hit means another process already refreshed and owns this cycle.
       if (feed.cacheHit) continue;
-      const leagueByName = new Map(selectedLeagues.map(league => [normalize(league.name), league.id]));
+      const leagueBySlug = new Map(selectedLeagues.filter(league => league.sportScoreSlug)
+        .map(league => [league.sportScoreSlug!, league.id]));
+      const leagueByName = new Map(selectedLeagues.filter(league => !league.sportScoreSlug)
+        .map(league => [normalize(league.name), league.id]));
       const eventRows = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sport.id));
       const eventByExternalId = new Map(
         eventRows.filter(event => event.externalId !== null).map(event => [event.externalId!, event]),
@@ -126,7 +129,9 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
 
       for (const match of feed.matches) {
         if (!match.competition) continue;
-        const leagueId = leagueByName.get(normalize(match.competition));
+        const leagueId = match.competitionSlug
+          ? leagueBySlug.get(match.competitionSlug) ?? leagueByName.get(normalize(match.competition))
+          : leagueByName.get(normalize(match.competition));
         if (!leagueId) continue;
         const event = eventByExternalId.get(externalEventKey(configured.code + ":" + match.externalId));
         if (!event || event.leagueId !== leagueId) continue;
