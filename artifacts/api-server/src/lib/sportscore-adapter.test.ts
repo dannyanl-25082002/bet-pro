@@ -179,7 +179,7 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     assert.equal(calls, 3, "today, yesterday and tomorrow are cached on the first refresh");
     assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
-    assert.equal(withFinished.matches.length, 4);
+    assert.equal(withFinished.matches.length, 5, "includes yesterday's retained finished fixture");
     assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 2);
 
     await getSportScoreMatches("tennis", 10, now + 60_001);
