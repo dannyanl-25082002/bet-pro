@@ -176,16 +176,16 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     const withFinished = await getSportScoreMatches("tennis", 10, now, true);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
-    assert.equal(calls, 3, "today, yesterday and tomorrow are cached on the first refresh");
+    assert.equal(calls, 4, "today, the prior two days and tomorrow are cached on the first refresh");
     assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
-    assert.equal(withFinished.matches.length, 5, "includes yesterday's retained finished fixture");
-    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 3, "includes the prior-day finished fixture");
+    assert.equal(withFinished.matches.length, 6, "includes the previous two days plus today and tomorrow final fixtures");
+    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 4, "includes both prior-day finished fixtures and today/tomorrow final statuses");
 
     await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 4, "today refreshes after 60 seconds while prior-day and tomorrow caches remain cached");
+    assert.equal(calls, 5, "today refreshes after 60 seconds while prior-day and tomorrow caches remain cached");
     await getSportScoreMatches("tennis", 10, now + 30 * 60_000 + 1);
-    assert.equal(calls, 7, "today, yesterday and tomorrow refresh after the 30-minute cache expires");
+    assert.equal(calls, 9, "today, both prior days and tomorrow refresh after the 30-minute cache expires");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
@@ -242,15 +242,15 @@ test("backs off after a failed refresh and serves the last successful fixtures",
     const now = Date.parse("2026-12-28T12:00:00Z");
     const initial = await getSportScoreMatches("tennis", 10, now);
     assert.equal(initial.matches.length, 2);
-    assert.equal(calls, 3, "initial cache also stores yesterday for finality recovery");
+    assert.equal(calls, 4, "initial cache also stores the previous two days for finality recovery");
 
     failToday = true;
     const stale = await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 4, "one failed refresh is attempted after today's TTL expires");
+    assert.equal(calls, 5, "one failed refresh is attempted after today TTL expires");
     assert.equal(stale.matches.length, 2, "last successful fixtures remain available");
 
     const retryWindow = await getSportScoreMatches("tennis", 10, now + 90_000);
-    assert.equal(calls, 4, "failed refresh is not retried during the one-minute backoff");
+    assert.equal(calls, 5, "failed refresh is not retried during the one-minute backoff");
     assert.equal(retryWindow.matches.length, 2);
     assert.equal(retryWindow.cachedAt, initial.cachedAt, "stale payload is not presented as freshly updated");
   } finally {
@@ -323,6 +323,64 @@ test("returns more than 50 fixtures when the caller requests a larger bounded pa
     const now = Date.parse("2026-12-28T12:00:00Z");
     const result = await getSportScoreMatches("football", 100, now);
     assert.equal(result.matches.length, 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
+
+test("keeps finished results ahead of upcoming fixtures when the sync feed is bounded", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    const fixtures = [
+      ...Array.from({ length: 8 }, (_, index) => ({
+        id: `${date}-finished-${index}`, home: `Final Home ${index}`, away: `Final Away ${index}`,
+        status: "FT", home_score: 1, away_score: 0, time: `${date}T08:00:00Z`,
+      })),
+      ...Array.from({ length: 80 }, (_, index) => ({
+        id: `${date}-upcoming-${index}`, home: `Next Home ${index}`, away: `Next Away ${index}`,
+        status: "NS", time: `${date}T18:00:00Z`,
+      })),
+    ];
+    return new Response(JSON.stringify({ fixtures }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await getSportScoreMatches("football", 10, Date.parse("2026-12-28T12:00:00Z"), true);
+    assert.equal(result.matches.length, 10);
+    assert.ok(result.matches.every(match => match.status === "finished"),
+      "finished results are not crowded out by a large upcoming schedule");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
+
+test("recovers final results from two calendar days earlier after restart or midnight rollover", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  const requestedDates: string[] = [];
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    requestedDates.push(date);
+    return new Response(JSON.stringify({ fixtures: [{
+      id: date + "-final", home: "Home FC", away: "Away FC",
+      home_score: 2, away_score: 1, status: "FT", time: date + "T20:00:00Z",
+    }] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const result = await getSportScoreMatches("football", 20, Date.parse("2027-01-01T00:10:00Z"), true);
+    assert.ok(requestedDates.includes("2026-12-30"), "the two-days-prior date is fetched explicitly");
+    assert.ok(result.matches.some(match => match.externalId === "2026-12-30-final" && match.status === "finished"),
+      "the Dec 30 final result remains available on Jan 1");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();

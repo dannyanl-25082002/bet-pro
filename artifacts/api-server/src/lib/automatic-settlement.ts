@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
-  db, betsTable, betSelectionsTable, eventsTable, marketsTable,
+  db, betsTable, betSelectionsTable, eventsTable, marketsTable, oddsTable,
 } from "@workspace/db";
 import { enqueueNotification } from "./notifications";
 import { getPaymentBalances, settleBetFunding } from "./funds";
@@ -135,6 +135,16 @@ export async function settleFinishedProviderEvent(
 
     for (const betId of new Set(selections.map(selection => selection.betId))) {
       await resolveBetIfComplete(tx, betId);
+    }
+
+    // Close every market and odd in the same transaction as event finalization.
+    // Bets and selections remain untouched as historical records.
+    const marketIds = markets.map((market: any) => market.id);
+    if (marketIds.length > 0) {
+      await tx.update(oddsTable).set({ isActive: false, updatedAt: new Date() })
+        .where(inArray(oddsTable.marketId, marketIds));
+      await tx.update(marketsTable).set({ isActive: false, isLocked: true })
+        .where(and(eq(marketsTable.eventId, eventId), inArray(marketsTable.id, marketIds)));
     }
 
     const [finished] = await tx.update(eventsTable).set({ status: "finished", updatedAt: new Date() })
