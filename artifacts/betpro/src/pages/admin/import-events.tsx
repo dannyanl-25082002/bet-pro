@@ -32,6 +32,12 @@ const SPORTS: Array<{ code: SportCode; label: string }> = [
   { code: "football", label: "Fútbol" }, { code: "basketball", label: "Baloncesto" }, { code: "tennis", label: "Tenis" },
 ];
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+const matchesSelectedLeague = (league: League, match: Match) =>
+  Boolean(match.competition && (
+    (Boolean(league.sportScoreSlug) && league.sportScoreSlug === match.competitionSlug)
+    || normalize(league.name) === normalize(match.competition)
+  ));
+
 const errorMessage = (error: any) => error?.data?.error ?? error?.message ?? "No se pudo completar la operación";
 const formatDate = (value: string | null) => value
   ? new Date(value).toLocaleString("es-CU", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
@@ -87,12 +93,8 @@ export default function AdminImportEvents() {
   });
   const currentSlug = activeLeague?.sportScoreSlug ?? "";
   const eligibleMatches = useMemo(() => (discovery.data?.matches ?? []).filter(match => {
-    const leagueAllowed = Boolean(match.competition && selectedLeagues.some(item => item.sportScoreSlug
-      ? item.sportScoreSlug === match.competitionSlug
-      : normalize(item.name) === normalize(match.competition ?? "")));
-    const leagueMatches = leagueId === "all" || Boolean(activeLeague && (activeLeague.sportScoreSlug
-      ? activeLeague.sportScoreSlug === match.competitionSlug
-      : normalize(match.competition ?? "") === normalize(activeLeague.name)));
+    const leagueAllowed = selectedLeagues.some(item => matchesSelectedLeague(item, match));
+    const leagueMatches = leagueId === "all" || Boolean(activeLeague && matchesSelectedLeague(activeLeague, match));
     const validStatus = match.status === "live" || (match.status === "upcoming" && Boolean(match.startsAt && Date.parse(match.startsAt) >= Date.now()));
     return leagueAllowed && leagueMatches && validStatus && Boolean(match.startsAt);
   }).sort((a, b) => {
@@ -115,9 +117,7 @@ export default function AdminImportEvents() {
   const upcomingCount = eligibleMatches.length - liveCount;
   const selectedMatches = eligibleMatches.filter(match => selectedIds.includes(match.externalId));
   const allVisibleSelected = visibleMatches.length > 0 && visibleMatches.every(match => selectedIds.includes(match.externalId));
-  const leagueFor = (match: Match) => selectedLeagues.find(item => item.sportScoreSlug
-    ? item.sportScoreSlug === match.competitionSlug
-    : normalize(item.name) === normalize(match.competition ?? ""));
+  const leagueFor = (match: Match) => selectedLeagues.find(item => matchesSelectedLeague(item, match));
   const toggleSelected = (id: string) => setSelectedIds(prev => prev.includes(id) ? prev.filter(value => value !== id) : [...prev, id]);
   const selectVisible = () => setSelectedIds(prev => allVisibleSelected
     ? prev.filter(id => !visibleMatches.some(match => match.externalId === id))
