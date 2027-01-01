@@ -213,7 +213,9 @@ function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished
     if (match.status === "upcoming") return Date.parse(match.startsAt) >= now;
     return includeFinished && ["finished", "cancelled", "suspended"].includes(match.status);
   }).sort((a, b) => {
-    const priority = (status: string) => status === "live" ? 0 : status === "upcoming" ? 1 : 2;
+    const priority = (status: string) => status === "live" ? 0
+      : includeFinished && status === "finished" ? 1
+        : status === "upcoming" ? 2 : 3;
     const order = priority(a.status) - priority(b.status);
     if (order !== 0) return order;
     const timeOrder = Date.parse(a.startsAt!) - Date.parse(b.startsAt!);
