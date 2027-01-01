@@ -25,6 +25,22 @@ function normalize(value: string): string {
     .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
+
+/** Resolve provider slug exactly first, then normalized competition name.
+ * Keep name fallback available when the provider omits or revises a slug.
+ */
+export function findSelectedSportScoreLeague(
+  match: { competition: string | null; competitionSlug: string | null },
+  selectedLeagues: Array<typeof leaguesTable.$inferSelect>,
+): typeof leaguesTable.$inferSelect | null {
+  if (!match.competition) return null;
+  const exactSlug = match.competitionSlug
+    ? selectedLeagues.find(league => league.sportScoreSlug === match.competitionSlug)
+    : undefined;
+  if (exactSlug) return exactSlug;
+  return selectedLeagues.find(league => normalize(league.name) === normalize(match.competition!)) ?? null;
+}
+
 function externalEventKey(value: string): number {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i++) {
@@ -120,7 +136,7 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
       if (feed.cacheHit) continue;
       const leagueBySlug = new Map(selectedLeagues.filter(league => league.sportScoreSlug)
         .map(league => [league.sportScoreSlug!, league.id]));
-      const leagueByName = new Map(selectedLeagues.filter(league => !league.sportScoreSlug)
+      const leagueByName = new Map(selectedLeagues
         .map(league => [normalize(league.name), league.id]));
       const eventRows = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sport.id));
       const eventByExternalId = new Map(
@@ -403,10 +419,10 @@ export async function importSelectedSportScoreEvents(performedBy: number): Promi
     summary.leagues += selectedLeagues.length;
 
     // A bounded provider response (max 50) is shared with the live-refresh path.
-    const feed = await getSportScoreMatches(configured.code, 50, Date.now(), false);
+    // Read the complete bounded cache payload; 50 silently dropped fixtures on busy sports.\n    const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
     const leagueBySlug = new Map(selectedLeagues.filter(league => league.sportScoreSlug)
       .map(league => [league.sportScoreSlug!, league]));
-    const leagueByName = new Map(selectedLeagues.filter(league => !league.sportScoreSlug)
+    const leagueByName = new Map(selectedLeagues
       .map(league => [normalize(league.name), league]));
 
     for (const match of feed.matches) {
@@ -414,9 +430,7 @@ export async function importSelectedSportScoreEvents(performedBy: number): Promi
         summary.ignored++;
         continue;
       }
-      const league = match.competitionSlug
-        ? leagueBySlug.get(match.competitionSlug) ?? leagueByName.get(normalize(match.competition))
-        : leagueByName.get(normalize(match.competition));
+      const league = findSelectedSportScoreLeague(match, selectedLeagues);
       if (!league) {
         summary.ignored++;
         continue;
