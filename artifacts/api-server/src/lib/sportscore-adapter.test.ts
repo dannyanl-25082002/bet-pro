@@ -176,16 +176,16 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
     const withFinished = await getSportScoreMatches("tennis", 10, now, true);
     assert.equal(first.cacheHit, false);
     assert.equal(second.cacheHit, true);
-    assert.equal(calls, 2);
+    assert.equal(calls, 3, "today, yesterday and tomorrow are cached on the first refresh");
     assert.equal(first.matches.length, 2);
     assert.equal(second.matches.length, 1);
-    assert.equal(withFinished.matches.length, 4);
-    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 2);
+    assert.equal(withFinished.matches.length, 5, "includes yesterday's retained finished fixture");
+    assert.equal(withFinished.matches.filter(match => match.status === "finished").length, 3, "includes the prior-day finished fixture");
 
     await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 3, "today refreshes after 60 seconds while tomorrow remains cached");
+    assert.equal(calls, 4, "today refreshes after 60 seconds while prior-day and tomorrow caches remain cached");
     await getSportScoreMatches("tennis", 10, now + 30 * 60_000 + 1);
-    assert.equal(calls, 5, "both dates refresh after the 30-minute upcoming cache expires");
+    assert.equal(calls, 7, "today, yesterday and tomorrow refresh after the 30-minute cache expires");
   } finally {
     globalThis.fetch = originalFetch;
     clearSportScoreCache();
@@ -193,6 +193,32 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
   }
 });
 
+
+test("retains and refreshes prior-day finished fixtures after UTC midnight", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  const requestedDates: string[] = [];
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    requestedDates.push(date);
+    return new Response(JSON.stringify({ fixtures: [{
+      id: date + "-match", home: "Home FC", away: "Away FC",
+      home_score: 2, away_score: 1, status: "FT", time: date + "T20:00:00Z",
+    }] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    await getSportScoreMatches("football", 20, Date.parse("2026-12-28T23:50:00Z"), true);
+    const afterMidnight = await getSportScoreMatches("football", 20, Date.parse("2026-12-29T00:10:00Z"), true);
+    assert.ok(requestedDates.includes("2026-12-28"), "the previous calendar day is fetched again");
+    assert.ok(afterMidnight.matches.some(match => match.externalId === "2026-12-28-match" && match.status === "finished"),
+      "the prior-day final result remains available to the live synchronizer");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
 
 test("backs off after a failed refresh and serves the last successful fixtures", async () => {
   clearSportScoreCache();
@@ -216,15 +242,15 @@ test("backs off after a failed refresh and serves the last successful fixtures",
     const now = Date.parse("2026-12-28T12:00:00Z");
     const initial = await getSportScoreMatches("tennis", 10, now);
     assert.equal(initial.matches.length, 2);
-    assert.equal(calls, 2);
+    assert.equal(calls, 3, "initial cache also stores yesterday for finality recovery");
 
     failToday = true;
     const stale = await getSportScoreMatches("tennis", 10, now + 60_001);
-    assert.equal(calls, 3, "one failed refresh is attempted after today's TTL expires");
+    assert.equal(calls, 4, "one failed refresh is attempted after today's TTL expires");
     assert.equal(stale.matches.length, 2, "last successful fixtures remain available");
 
     const retryWindow = await getSportScoreMatches("tennis", 10, now + 90_000);
-    assert.equal(calls, 3, "failed refresh is not retried during the one-minute backoff");
+    assert.equal(calls, 4, "failed refresh is not retried during the one-minute backoff");
     assert.equal(retryWindow.matches.length, 2);
     assert.equal(retryWindow.cachedAt, initial.cachedAt, "stale payload is not presented as freshly updated");
   } finally {
