@@ -27,6 +27,18 @@ function normalize(value: string): string {
 }
 
 
+
+async function deactivateEventMarkets(tx: any, eventId: number, at = new Date()): Promise<void> {
+  const markets = await tx.select({ id: marketsTable.id }).from(marketsTable)
+    .where(eq(marketsTable.eventId, eventId));
+  const marketIds = markets.map((market: { id: number }) => market.id);
+  if (marketIds.length === 0) return;
+  await tx.update(oddsTable).set({ isActive: false, updatedAt: at })
+    .where(inArray(oddsTable.marketId, marketIds));
+  await tx.update(marketsTable).set({ isActive: false, isLocked: true })
+    .where(and(eq(marketsTable.eventId, eventId), inArray(marketsTable.id, marketIds)));
+}
+
 function externalEventKey(value: string): number {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i++) {
@@ -226,14 +238,18 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
               reason: !participantsMatch ? "participant_mismatch" : "incomplete_score",
               detectedAt: new Date().toISOString(),
             };
-            const [savedIssue] = await db.update(eventsTable).set({
-              status: "suspended",
-              sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
-              updatedAt: new Date(),
-            }).where(and(
-              eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
-              event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-            )).returning({ id: eventsTable.id });
+            const savedIssue = await db.transaction(async tx => {
+              const [saved] = await tx.update(eventsTable).set({
+                status: "suspended",
+                sportDetails: JSON.stringify({ ...metadata, providerResultIssues: appendRecent(metadata.providerResultIssues, issue) }),
+                updatedAt: new Date(),
+              }).where(and(
+                eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+                event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+              )).returning({ id: eventsTable.id });
+              if (saved) await deactivateEventMarkets(tx, event.id);
+              return saved;
+            });
             if (!savedIssue) {
               const [latest] = await db.select().from(eventsTable)
                 .where(eq(eventsTable.id, event.id)).limit(1);
@@ -267,16 +283,20 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
               })
             : metadata.providerResultCorrections;
 
-          const [saved] = await db.update(eventsTable).set({
-            status: "suspended",
-            homeScore: match.homeScore,
-            awayScore: match.awayScore,
-            sportDetails: JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }),
-            updatedAt: new Date(),
-          }).where(and(
-            eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
-            event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
-          )).returning({ id: eventsTable.id });
+          const saved = await db.transaction(async tx => {
+            const [updatedEvent] = await tx.update(eventsTable).set({
+              status: "suspended",
+              homeScore: match.homeScore,
+              awayScore: match.awayScore,
+              sportDetails: JSON.stringify({ ...updated.metadata, providerResultCorrections: corrections ?? [] }),
+              updatedAt: new Date(),
+            }).where(and(
+              eq(eventsTable.id, event.id), eq(eventsTable.status, event.status),
+              event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+            )).returning({ id: eventsTable.id });
+            if (updatedEvent) await deactivateEventMarkets(tx, event.id);
+            return updatedEvent;
+          });
 
           if (!saved) {
             // The settlement transaction may have completed while this provider
@@ -368,14 +388,7 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
 
           // A stale fixture without a trustworthy final score must be hidden and
           // made unbettable, but never settled or deleted. Preserve all bet history.
-          const markets = await tx.select({ id: marketsTable.id }).from(marketsTable)
-            .where(eq(marketsTable.eventId, event.id));
-          const marketIds = markets.map(market => market.id);
-          if (marketIds.length === 0) return;
-          await tx.update(oddsTable).set({ isActive: false, updatedAt: new Date(checkedAt) })
-            .where(inArray(oddsTable.marketId, marketIds));
-          await tx.update(marketsTable).set({ isActive: false, isLocked: true })
-            .where(and(eq(marketsTable.eventId, event.id), inArray(marketsTable.id, marketIds)));
+          await deactivateEventMarkets(tx, event.id, new Date(checkedAt));
         });
       }
     } catch (error) {
