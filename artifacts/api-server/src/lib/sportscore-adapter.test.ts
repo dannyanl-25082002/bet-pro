@@ -256,3 +256,18 @@ test("enforces the shared daily budget before contacting SportScore", async () =
     setSportScoreRequestBudgetForTests();
   }
 });
+
+test("normalizes provider tournament slugs for exact selected-competition matching", () => {
+  const matches = normalizeSportScoreMatches({
+    matches: [{
+      id: "tennis-1",
+      home: { name: "Player One" },
+      away: { name: "Player Two" },
+      status_text: "Live",
+      competition: { name: "Australian Open", slug: "australian-open-men-singles" },
+    }],
+  }, "tennis");
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].competition, "Australian Open");
+  assert.equal(matches[0].competitionSlug, "australian-open-men-singles");
+});
