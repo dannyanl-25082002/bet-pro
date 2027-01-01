@@ -71,6 +71,14 @@ export default function AdminImportEvents() {
     mutationFn: () => api.send<any>("/api/providers/sportscore/admin/sync", { sport }),
     onSuccess: () => { refresh(); queryClient.invalidateQueries({ queryKey: ["admin-events"] }); },
   });
+  const importSelectedFixtures = useMutation({
+    mutationFn: () => api.send<any>("/api/events/admin/sportscore/sync", {}),
+    onSuccess: (result) => {
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+      window.alert(`Importación completada: ${result.imported} nuevos, ${result.duplicates} duplicados, ${result.ignored} ignorados. Publicados: ${result.published ?? 0}.`);
+    },
+  });
   const selectedLeagues = discovery.data?.selectedLeagues ?? [];
   const activeLeague = selectedLeagues.find(item => String(item.id) === leagueId);
   const saveLeagueSlug = useMutation({
@@ -173,6 +181,7 @@ export default function AdminImportEvents() {
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => discovery.refetch()} disabled={discovery.isFetching}>{discovery.isFetching ? "Actualizando..." : "Actualizar feed"}</Button>
             <Button size="sm" variant="outline" onClick={() => syncMatches.mutate()} disabled={syncMatches.isPending || selectedLeagues.length === 0}>{syncMatches.isPending ? "Sincronizando..." : "Sincronizar importados"}</Button>
+            <Button size="sm" onClick={() => importSelectedFixtures.mutate()} disabled={importSelectedFixtures.isPending || selectedLeagues.length === 0}>{importSelectedFixtures.isPending ? "Importando..." : "Importar todos los seleccionados"}</Button>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
