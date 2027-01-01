@@ -49,7 +49,7 @@ function TeamMark({ name, logo }: { name: string; logo: string | null }) {
 export default function AdminImportEvents() {
   const [sport, setSport] = useState<SportCode>("football");
   const [leagueId, setLeagueId] = useState("all");
-  const [slugDraft, setSlugDraft] = useState("");
+  const [slugDraft, setSlugDraft] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "live" | "upcoming">("all");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
@@ -200,8 +200,8 @@ export default function AdminImportEvents() {
         {activeLeague && <div className="mt-4 rounded-xl border border-border bg-background p-3">
           <label className="block text-xs font-semibold text-muted-foreground" htmlFor="sportscore-league-slug">SLUG OFICIAL DE SPORTSCORE</label>
           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <input id="sportscore-league-slug" value={slugDraft} onChange={event => setSlugDraft(event.target.value)} placeholder="ej. australian-open-men-singles" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" />
-            <Button size="sm" disabled={saveLeagueSlug.isPending || (slugDraft.trim() === currentSlug)} onClick={() => saveLeagueSlug.mutate({ id: activeLeague.id, sportScoreSlug: slugDraft.trim() || null })}>{saveLeagueSlug.isPending ? "Guardando..." : "Guardar slug"}</Button>
+            <input id="sportscore-league-slug" value={slugDraft ?? currentSlug} onChange={event => setSlugDraft(event.target.value)} placeholder="ej. australian-open-men-singles" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" />
+            <Button size="sm" disabled={saveLeagueSlug.isPending || ((slugDraft ?? currentSlug).trim() === currentSlug)} onClick={() => saveLeagueSlug.mutate({ id: activeLeague.id, sportScoreSlug: (slugDraft ?? currentSlug).trim() || null })}>{saveLeagueSlug.isPending ? "Guardando..." : "Guardar slug"}</Button>
           </div>
           <p className="mt-1 text-[11px] text-muted-foreground">Usa el identificador exacto del torneo en SportScore. Déjalo vacío para usar coincidencia por nombre.</p>
           {saveLeagueSlug.isError && <p className="mt-1 text-xs text-destructive">{errorMessage(saveLeagueSlug.error)}</p>}
