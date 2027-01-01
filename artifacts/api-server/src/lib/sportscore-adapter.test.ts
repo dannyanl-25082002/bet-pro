@@ -272,3 +272,34 @@ test("normalizes provider tournament slugs for exact selected-competition matchi
   assert.equal(matches[0].competition, "Australian Open");
   assert.equal(matches[0].competitionSlug, "australian-open-men-singles");
 });
+
+
+test("returns more than 50 fixtures when the caller requests a larger bounded page", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async input => {
+    const date = new URL(String(input)).searchParams.get("date")!;
+    const fixtures = Array.from({ length: 75 }, (_, index) => ({
+      id: `${date}-fixture-${index}`,
+      home: `Home ${index}`,
+      away: `Away ${index}`,
+      status: "NS",
+      time: `${date}T18:00:00Z`,
+    }));
+    return new Response(JSON.stringify({ fixtures }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const now = Date.parse("2026-12-28T12:00:00Z");
+    const result = await getSportScoreMatches("football", 100, now);
+    assert.equal(result.matches.length, 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
