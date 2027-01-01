@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button";
 import AdminLayout from "./layout";
 
 type SportCode = "football" | "basketball" | "tennis";
-type League = { id: number; name: string; isActive: boolean };
+type League = { id: number; name: string; isActive: boolean; sportScoreSlug: string | null };
 type Match = {
   externalId: string; home: string; away: string; startsAt: string | null;
   status: string; statusText: string; homeScore: number | null; awayScore: number | null;
-  competition: string | null; homeLogo: string | null; awayLogo: string | null;
+  competition: string | null; competitionSlug: string | null; homeLogo: string | null; awayLogo: string | null;
 };
 type Discovery = {
   matches: Match[];
@@ -23,6 +23,9 @@ const api = {
   get: <T,>(path: string) => customFetch<T>(path),
   send: <T,>(path: string, body: unknown) => customFetch<T>(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }),
+  patch: <T,>(path: string, body: unknown) => customFetch<T>(path, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }),
 };
 const SPORTS: Array<{ code: SportCode; label: string }> = [
@@ -46,6 +49,7 @@ function TeamMark({ name, logo }: { name: string; logo: string | null }) {
 export default function AdminImportEvents() {
   const [sport, setSport] = useState<SportCode>("football");
   const [leagueId, setLeagueId] = useState("all");
+  const [slugDraft, setSlugDraft] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "live" | "upcoming">("all");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
@@ -69,9 +73,18 @@ export default function AdminImportEvents() {
   });
   const selectedLeagues = discovery.data?.selectedLeagues ?? [];
   const activeLeague = selectedLeagues.find(item => String(item.id) === leagueId);
+  const saveLeagueSlug = useMutation({
+    mutationFn: (input: { id: number; sportScoreSlug: string | null }) => api.patch<League>(`/api/leagues/${input.id}`, { sportScoreSlug: input.sportScoreSlug }),
+    onSuccess: () => { refresh(); queryClient.invalidateQueries({ queryKey: ["leagues"] }); },
+  });
+  const currentSlug = activeLeague?.sportScoreSlug ?? "";
   const eligibleMatches = useMemo(() => (discovery.data?.matches ?? []).filter(match => {
-    const leagueAllowed = Boolean(match.competition && selectedLeagues.some(item => normalize(item.name) === normalize(match.competition ?? "")));
-    const leagueMatches = leagueId === "all" || Boolean(activeLeague && normalize(match.competition ?? "") === normalize(activeLeague.name));
+    const leagueAllowed = Boolean(match.competition && selectedLeagues.some(item => item.sportScoreSlug
+      ? item.sportScoreSlug === match.competitionSlug
+      : normalize(item.name) === normalize(match.competition ?? "")));
+    const leagueMatches = leagueId === "all" || Boolean(activeLeague && (activeLeague.sportScoreSlug
+      ? activeLeague.sportScoreSlug === match.competitionSlug
+      : normalize(match.competition ?? "") === normalize(activeLeague.name)));
     const validStatus = match.status === "live" || (match.status === "upcoming" && Boolean(match.startsAt && Date.parse(match.startsAt) >= Date.now()));
     return leagueAllowed && leagueMatches && validStatus && Boolean(match.startsAt);
   }).sort((a, b) => {
@@ -94,7 +107,9 @@ export default function AdminImportEvents() {
   const upcomingCount = eligibleMatches.length - liveCount;
   const selectedMatches = eligibleMatches.filter(match => selectedIds.includes(match.externalId));
   const allVisibleSelected = visibleMatches.length > 0 && visibleMatches.every(match => selectedIds.includes(match.externalId));
-  const leagueFor = (match: Match) => selectedLeagues.find(item => normalize(item.name) === normalize(match.competition ?? ""));
+  const leagueFor = (match: Match) => selectedLeagues.find(item => item.sportScoreSlug
+    ? item.sportScoreSlug === match.competitionSlug
+    : normalize(item.name) === normalize(match.competition ?? ""));
   const toggleSelected = (id: string) => setSelectedIds(prev => prev.includes(id) ? prev.filter(value => value !== id) : [...prev, id]);
   const selectVisible = () => setSelectedIds(prev => allVisibleSelected
     ? prev.filter(id => !visibleMatches.some(match => match.externalId === id))
@@ -176,12 +191,21 @@ export default function AdminImportEvents() {
             </select>
           </label>
           <label className="space-y-1.5 text-sm"><span className="text-xs font-medium text-muted-foreground">COMPETICIÓN ACTIVA</span>
-            <select className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm" value={leagueId} onChange={event => { setLeagueId(event.target.value); setSelectedIds([]); }} disabled={discovery.isLoading || selectedLeagues.length === 0}>
+            <select className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm" value={leagueId} onChange={event => { setLeagueId(event.target.value); setSlugDraft(selectedLeagues.find(item => String(item.id) === event.target.value)?.sportScoreSlug ?? ""); setSelectedIds([]); }} disabled={discovery.isLoading || selectedLeagues.length === 0}>
               <option value="all">Todas las competiciones activas</option>
               {selectedLeagues.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
         </div>
+        {activeLeague && <div className="mt-4 rounded-xl border border-border bg-background p-3">
+          <label className="block text-xs font-semibold text-muted-foreground" htmlFor="sportscore-league-slug">SLUG OFICIAL DE SPORTSCORE</label>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            <input id="sportscore-league-slug" value={slugDraft ?? currentSlug} onChange={event => setSlugDraft(event.target.value)} placeholder="ej. australian-open-men-singles" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-sm" />
+            <Button size="sm" disabled={saveLeagueSlug.isPending || ((slugDraft ?? currentSlug).trim() === currentSlug)} onClick={() => saveLeagueSlug.mutate({ id: activeLeague.id, sportScoreSlug: (slugDraft ?? currentSlug).trim() || null })}>{saveLeagueSlug.isPending ? "Guardando..." : "Guardar slug"}</Button>
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">Usa el identificador exacto del torneo en SportScore. Déjalo vacío para usar coincidencia por nombre.</p>
+          {saveLeagueSlug.isError && <p className="mt-1 text-xs text-destructive">{errorMessage(saveLeagueSlug.error)}</p>}
+        </div>}
         {discovery.data?.attribution && <a href={discovery.data.attribution.url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-[11px] text-muted-foreground underline underline-offset-4">{discovery.data.attribution.text}</a>}
         {discovery.isLoading && <p className="mt-4 text-sm text-muted-foreground">Cargando calendario...</p>}
         {discovery.isError && <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-destructive"><span>{errorMessage(discovery.error)}</span><Button size="sm" variant="outline" onClick={() => discovery.refetch()}>Reintentar</Button></div>}

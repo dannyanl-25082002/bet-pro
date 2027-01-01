@@ -4,6 +4,7 @@ import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
+import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
 import {
   isProviderFinalityMature,
   isProviderSettlementResumable,
@@ -329,6 +330,36 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
         await db.update(eventsTable).set(updates).where(
           and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
         );
+      }
+
+      // Imported upcoming fixtures that remain in the past are hidden from the
+      // public catalog without deleting them or touching their betting history.
+      const selectedLeagueIds = new Set(selectedLeagues.map(league => league.id));
+      const checkedAt = Date.now();
+      for (const event of eventRows) {
+        if (!selectedLeagueIds.has(event.leagueId)
+          || !isStaleUpcomingProviderEvent(event.status, event.startTime, checkedAt)) continue;
+        const metadata = readProviderMetadata(event.sportDetails);
+        const issue = {
+          provider: "SportScore",
+          externalId: event.externalId,
+          reason: "provider_fixture_stale",
+          detectedAt: new Date(checkedAt).toISOString(),
+          previousStatus: event.status,
+          startTime: event.startTime.toISOString(),
+        };
+        await db.update(eventsTable).set({
+          status: "suspended",
+          sportDetails: JSON.stringify({
+            ...metadata,
+            providerResultIssues: appendRecent(metadata.providerResultIssues, issue),
+          }),
+          updatedAt: new Date(checkedAt),
+        }).where(and(
+          eq(eventsTable.id, event.id),
+          eq(eventsTable.status, "upcoming"),
+          event.sportDetails === null ? isNull(eventsTable.sportDetails) : eq(eventsTable.sportDetails, event.sportDetails),
+        ));
       }
     } catch (error) {
       failures.push(error);
