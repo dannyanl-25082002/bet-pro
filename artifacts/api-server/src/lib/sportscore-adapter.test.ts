@@ -67,6 +67,7 @@ test("normalizes the Spanish SportScore partidos envelope and localized field na
     statusText: "Partido finalizado",
     startsAt: "2026-12-28T18:30:00.000Z",
     competition: "Liga de prueba",
+    competitionSlug: null,
     homeLogo: "https://example.com/home.png",
     awayLogo: "https://example.com/away.png",
   });
@@ -255,4 +256,19 @@ test("enforces the shared daily budget before contacting SportScore", async () =
     clearSportScoreCache();
     setSportScoreRequestBudgetForTests();
   }
+});
+
+test("normalizes provider tournament slugs for exact selected-competition matching", () => {
+  const matches = normalizeSportScoreMatches({
+    matches: [{
+      id: "tennis-1",
+      home: { name: "Player One" },
+      away: { name: "Player Two" },
+      status_text: "Live",
+      competition: { name: "Australian Open", slug: "australian-open-men-singles" },
+    }],
+  }, "tennis");
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].competition, "Australian Open");
+  assert.equal(matches[0].competitionSlug, "australian-open-men-singles");
 });

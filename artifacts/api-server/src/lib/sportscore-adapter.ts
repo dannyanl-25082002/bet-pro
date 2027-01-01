@@ -16,6 +16,7 @@ export interface SportScoreMatch {
   statusText: string;
   startsAt: string | null;
   competition: string | null;
+  competitionSlug: string | null;
   homeLogo: string | null;
   awayLogo: string | null;
 }
@@ -102,6 +103,16 @@ function nestedName(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+function nestedSlug(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record(source[key]);
+    if (!value) continue;
+    const slug = firstString(value, ["slug", "short_name", "shortName"]);
+    if (slug) return slug;
+  }
+  return null;
+}
+
 function idFromUrl(value: string | null): string | null {
   if (!value) return null;
   try {
@@ -171,6 +182,7 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
       statusText,
       startsAt: normalizedStart,
       competition: nestedName(match, ["competition", "league", "tournament", "competicion", "competición", "liga"]),
+      competitionSlug: firstString(match, ["competition_slug", "tournament_slug", "league_slug"]) ?? nestedSlug(match, ["competition", "league", "tournament"]),
       homeLogo: firstString(match, ["home_logo", "homeLogo", "local_logo", "logo_local", "logotipo local", "logotipo_local"]),
       awayLogo: firstString(match, ["away_logo", "awayLogo", "visitante_logo", "logo_visitante", "logotipo visitante", "logotipo_visitante"]),
     });
