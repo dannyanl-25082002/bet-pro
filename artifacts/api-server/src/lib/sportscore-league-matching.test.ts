@@ -6,7 +6,7 @@ import {
 } from "./sportscore-league-matching";
 
 const leagues = [
-  { id: 1, name: "Roland-Garros - Men Singles", sportScoreSlug: "french-open-men-singles" },
+  { id: 1, name: "Rolánd-Garros – Mén Singles", sportScoreSlug: "french-open-men-singles" },
   { id: 2, name: "United Cup", sportScoreSlug: "united-cup" },
 ];
 
