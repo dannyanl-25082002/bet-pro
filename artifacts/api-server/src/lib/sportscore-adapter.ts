@@ -190,6 +190,22 @@ export function normalizeSportScoreMatches(payload: unknown, sport: SportScoreSp
   return result;
 }
 
+function mergeFixtures(...groups: SportScoreMatch[][]): SportScoreMatch[] {
+  const byId = new Map<string, SportScoreMatch>();
+  for (const group of groups) for (const match of group) byId.set(match.externalId, match);
+  return [...byId.values()];
+}
+
+function dateKeyAt(timestamp: number): string {
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
+
+function isRecentPriorFixture(match: SportScoreMatch, todayStart: number, now: number): boolean {
+  if (!match.startsAt) return false;
+  const startsAt = Date.parse(match.startsAt);
+  return startsAt < todayStart && startsAt >= now - 72 * 60 * 60_000;
+}
+
 function filterFixtures(matches: SportScoreMatch[], now: number, includeFinished: boolean): SportScoreMatch[] {
   return matches.filter(match => {
     if (!match.startsAt) return false;
@@ -241,7 +257,9 @@ async function getSportScoreMatchesInMemory(
   const today = new Date(now);
   const tomorrow = new Date(now + 24 * 60 * 60_000);
   const todayKey = today.toISOString().slice(0, 10);
+  const yesterdayKey = dateKeyAt(now - 24 * 60 * 60_000);
   const tomorrowKey = tomorrow.toISOString().slice(0, 10);
+  const todayStart = Date.parse(`${todayKey}T00:00:00.000Z`);
   const existing = cache.get(sport);
   const cacheHitAtStart = Boolean(
     existing
@@ -262,14 +280,19 @@ async function getSportScoreMatchesInMemory(
 
   const request = (async (): Promise<CacheEntry> => {
     const previous = cache.get(sport);
-    const entry = previous?.todayKey === todayKey && previous.tomorrowKey === tomorrowKey
-      ? previous
-      : emptyEntry(todayKey, tomorrowKey, now);
+    const sameDates = previous?.todayKey === todayKey && previous.tomorrowKey === tomorrowKey;
+    const carried = previous && !sameDates
+      ? mergeFixtures(previous.todayMatches, previous.tomorrowMatches)
+          .filter(match => match.startsAt && Date.parse(match.startsAt) >= now - 72 * 60 * 60_000)
+      : [];
+    const entry = sameDates ? previous! : emptyEntry(todayKey, tomorrowKey, now);
+    if (!sameDates && carried.length) entry.todayMatches = carried;
     let refreshed = false;
 
     if (entry.todayExpiresAt <= now) {
       try {
-        entry.todayMatches = await fetchDate(sport, todayKey);
+        const priorDay = entry.todayMatches.filter(match => isRecentPriorFixture(match, todayStart, now));
+        entry.todayMatches = mergeFixtures(priorDay, await fetchDate(sport, todayKey));
         entry.todayExpiresAt = now + LIVE_CACHE_TTL_MS;
         refreshed = true;
       } catch (error) {
@@ -281,6 +304,11 @@ async function getSportScoreMatchesInMemory(
 
     if (entry.tomorrowExpiresAt <= now) {
       try {
+        // Re-fetch yesterday's fixtures every 30 minutes so final statuses survive midnight.
+        const yesterdayMatches = await fetchDate(sport, yesterdayKey);
+        const currentDayMatches = entry.todayMatches.filter(match => match.startsAt
+          && Date.parse(match.startsAt) >= todayStart);
+        entry.todayMatches = mergeFixtures(yesterdayMatches, currentDayMatches);
         entry.tomorrowMatches = await fetchDate(sport, tomorrowKey);
         entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
         refreshed = true;
@@ -339,7 +367,9 @@ export async function getSportScoreMatches(
   }
   const safeLimit = Math.min(1_000, Math.max(1, Math.trunc(limit)));
   const todayKey = new Date(now).toISOString().slice(0, 10);
+  const yesterdayKey = dateKeyAt(now - 24 * 60 * 60_000);
   const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
+  const todayStart = Date.parse(`${todayKey}T00:00:00.000Z`);
 
   const { db } = await import("@workspace/db");
   let fatalError: unknown = null;
@@ -369,8 +399,12 @@ export async function getSportScoreMatches(
     if (!row) throw new Error("SPORTSCORE_SHARED_CACHE_UNAVAILABLE");
 
     const sameDates = row.today_key === todayKey && row.tomorrow_key === tomorrowKey;
-    const todayMatches = sameDates && Array.isArray(row.today_matches) ? row.today_matches : [];
-    const tomorrowMatches = sameDates && Array.isArray(row.tomorrow_matches) ? row.tomorrow_matches : [];
+    const storedToday = Array.isArray(row.today_matches) ? row.today_matches : [];
+    const storedTomorrow = Array.isArray(row.tomorrow_matches) ? row.tomorrow_matches : [];
+    const carried = sameDates ? storedToday : mergeFixtures(storedToday, storedTomorrow)
+      .filter(match => match.startsAt && Date.parse(match.startsAt) >= now - 72 * 60 * 60_000);
+    const todayMatches = carried;
+    const tomorrowMatches = sameDates ? storedTomorrow : [];
     let todayExpiry = sameDates ? new Date(row.today_expires_at).getTime() : 0;
     let tomorrowExpiry = sameDates ? new Date(row.tomorrow_expires_at).getTime() : 0;
     let cachedAt = sameDates ? new Date(row.cached_at).toISOString() : new Date(now).toISOString();
@@ -387,7 +421,8 @@ export async function getSportScoreMatches(
       changed = true;
       try {
         if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
-        today = await fetchDate(sport, todayKey, false);
+        const priorDay = today.filter(match => isRecentPriorFixture(match, todayStart, now));
+        today = mergeFixtures(priorDay, await fetchDate(sport, todayKey, false));
         todayExpiry = now + LIVE_CACHE_TTL_MS;
         dataRefreshed = true;
       } catch (error) {
@@ -400,6 +435,10 @@ export async function getSportScoreMatches(
       changed = true;
       try {
         if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        // Keep a rolling prior-day result snapshot across UTC midnight.
+        const yesterday = await fetchDate(sport, yesterdayKey, false);
+        const currentDay = today.filter(match => match.startsAt && Date.parse(match.startsAt) >= todayStart);
+        today = mergeFixtures(yesterday, currentDay);
         tomorrow = await fetchDate(sport, tomorrowKey, false);
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
         dataRefreshed = true;
