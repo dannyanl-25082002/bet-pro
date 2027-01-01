@@ -5,6 +5,7 @@ import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
 import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
+import { findSelectedSportScoreLeague, isEligibleSportScoreImportMatch } from "./sportscore-league-matching";
 import { writeAudit } from "./audit";
 import {
   isProviderFinalityMature,
@@ -25,21 +26,6 @@ function normalize(value: string): string {
     .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-
-/** Resolve provider slug exactly first, then normalized competition name.
- * Keep name fallback available when the provider omits or revises a slug.
- */
-export function findSelectedSportScoreLeague(
-  match: { competition: string | null; competitionSlug: string | null },
-  selectedLeagues: Array<typeof leaguesTable.$inferSelect>,
-): typeof leaguesTable.$inferSelect | null {
-  if (!match.competition) return null;
-  const exactSlug = match.competitionSlug
-    ? selectedLeagues.find(league => league.sportScoreSlug === match.competitionSlug)
-    : undefined;
-  if (exactSlug) return exactSlug;
-  return selectedLeagues.find(league => normalize(league.name) === normalize(match.competition!)) ?? null;
-}
 
 function externalEventKey(value: string): number {
   let hash = 2166136261;
@@ -422,7 +408,7 @@ export async function importSelectedSportScoreEvents(performedBy: number): Promi
     const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
 
     for (const match of feed.matches) {
-      if (!match.competition || !match.startsAt || !["upcoming", "live"].includes(match.status)) {
+      if (!isEligibleSportScoreImportMatch(match)) {
         summary.ignored++;
         continue;
       }
