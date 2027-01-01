@@ -364,33 +364,40 @@ export async function getSportScoreMatches(
     let cachedAt = sameDates ? new Date(row.cached_at).toISOString() : new Date(now).toISOString();
     const cacheHit = todayExpiry > now && tomorrowExpiry > now;
     let changed = !sameDates;
+    let dataRefreshed = false;
     let today = todayMatches;
     let tomorrow = tomorrowMatches;
 
     if (todayExpiry <= now) {
+      // Persist the retry expiry even when the provider is unavailable. Otherwise
+      // every worker/API instance sees the same expired row and immediately
+      // retries the failed request instead of respecting the one-minute backoff.
+      changed = true;
       try {
         if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
         today = await fetchDate(sport, todayKey, false);
         todayExpiry = now + LIVE_CACHE_TTL_MS;
-        changed = true;
+        dataRefreshed = true;
       } catch (error) {
         if (today.length === 0) fatalError = error;
         todayExpiry = now + LIVE_CACHE_TTL_MS;
       }
     }
     if (tomorrowExpiry <= now) {
+      // Same rule for the upcoming-fixture cache (30-minute retry window).
+      changed = true;
       try {
         if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
         tomorrow = await fetchDate(sport, tomorrowKey, false);
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
-        changed = true;
+        dataRefreshed = true;
       } catch (error) {
         if (tomorrow.length === 0 && today.length === 0) fatalError = fatalError ?? error;
         tomorrowExpiry = now + UPCOMING_CACHE_TTL_MS;
       }
     }
     if (changed) {
-      cachedAt = new Date(now).toISOString();
+      if (dataRefreshed) cachedAt = new Date(now).toISOString();
       await tx.execute(sql`
         UPDATE sportscore_fixture_cache
         SET today_key = ${todayKey},
