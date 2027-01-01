@@ -260,6 +260,7 @@ async function getSportScoreMatchesInMemory(
   const tomorrow = new Date(now + 24 * 60 * 60_000);
   const todayKey = today.toISOString().slice(0, 10);
   const yesterdayKey = dateKeyAt(now - 24 * 60 * 60_000);
+  const twoDaysAgoKey = dateKeyAt(now - 48 * 60 * 60_000);
   const tomorrowKey = tomorrow.toISOString().slice(0, 10);
   const todayStart = Date.parse(`${todayKey}T00:00:00.000Z`);
   const existing = cache.get(sport);
@@ -307,10 +308,13 @@ async function getSportScoreMatchesInMemory(
     if (entry.tomorrowExpiresAt <= now) {
       try {
         // Re-fetch yesterday's fixtures every 30 minutes so final statuses survive midnight.
-        const yesterdayMatches = await fetchDate(sport, yesterdayKey);
+        const [twoDaysAgoMatches, yesterdayMatches] = await Promise.all([
+          fetchDate(sport, twoDaysAgoKey),
+          fetchDate(sport, yesterdayKey),
+        ]);
         const currentDayMatches = entry.todayMatches.filter(match => match.startsAt
           && Date.parse(match.startsAt) >= todayStart);
-        entry.todayMatches = mergeFixtures(yesterdayMatches, currentDayMatches);
+        entry.todayMatches = mergeFixtures(twoDaysAgoMatches, yesterdayMatches, currentDayMatches);
         entry.tomorrowMatches = await fetchDate(sport, tomorrowKey);
         entry.tomorrowExpiresAt = now + UPCOMING_CACHE_TTL_MS;
         refreshed = true;
@@ -370,6 +374,7 @@ export async function getSportScoreMatches(
   const safeLimit = Math.min(1_000, Math.max(1, Math.trunc(limit)));
   const todayKey = new Date(now).toISOString().slice(0, 10);
   const yesterdayKey = dateKeyAt(now - 24 * 60 * 60_000);
+  const twoDaysAgoKey = dateKeyAt(now - 48 * 60 * 60_000);
   const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
   const todayStart = Date.parse(`${todayKey}T00:00:00.000Z`);
 
@@ -437,10 +442,14 @@ export async function getSportScoreMatches(
       changed = true;
       try {
         if (!await reserveSharedBudgetInTransaction(tx)) throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
-        // Keep a rolling prior-day result snapshot across UTC midnight.
+        // Keep a rolling 48-hour result snapshot across UTC midnight and API restarts.
+        const twoDaysAgo = await fetchDate(sport, twoDaysAgoKey, false);
+        if (!await reserveSharedBudgetInTransaction(tx)) {
+          throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
+        }
         const yesterday = await fetchDate(sport, yesterdayKey, false);
         const currentDay = today.filter(match => match.startsAt && Date.parse(match.startsAt) >= todayStart);
-        today = mergeFixtures(yesterday, currentDay);
+        today = mergeFixtures(twoDaysAgo, yesterday, currentDay);
         if (!await reserveSharedBudgetInTransaction(tx)) {
           throw new Error("SPORTSCORE_DAILY_REQUEST_BUDGET_EXHAUSTED");
         }
