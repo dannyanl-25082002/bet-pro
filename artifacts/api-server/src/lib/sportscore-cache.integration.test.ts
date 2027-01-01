@@ -30,8 +30,8 @@ test("PostgreSQL serializes SportScore cache refreshes across concurrent callers
     }) as typeof fetch;
 
     const results = await Promise.all(Array.from({ length: 8 }, () => getSportScoreMatches("football", 20, now)));
-    assert.equal(calls, 2, "only one caller should fetch today and tomorrow across concurrent DB transactions");
-    assert.equal(results.every(result => result.matches.length === 2), true);
+    assert.equal(calls, 3, "only one caller should fetch yesterday, today and tomorrow across concurrent DB transactions");
+    assert.equal(results.every(result => result.matches.length === 3), true);
     assert.equal(results.filter(result => result.cacheHit).length, 7);
   } finally {
     globalThis.fetch = originalFetch;
@@ -86,13 +86,13 @@ test("PostgreSQL persists retry backoff after a failed SportScore refresh", { sk
     }) as typeof fetch;
 
     const initial = await getSportScoreMatches("tennis", 20, now);
-    assert.equal(initial.matches.length, 2);
-    assert.equal(calls, 2);
+    assert.equal(initial.matches.length, 3);
+    assert.equal(calls, 3);
 
     failToday = true;
     const stale = await getSportScoreMatches("tennis", 20, now + 60_001);
-    assert.equal(calls, 3, "one refresh attempt is made after the one-minute TTL");
-    assert.equal(stale.matches.length, 2, "the last successful fixtures remain available");
+    assert.equal(calls, 4, "one refresh attempt is made after the one-minute TTL");
+    assert.equal(stale.matches.length, 3, "the last successful fixtures remain available");
 
     const persisted = await db.execute(sql`
       SELECT extract(epoch FROM today_expires_at) * 1000 AS expires_ms, cached_at
@@ -104,8 +104,8 @@ test("PostgreSQL persists retry backoff after a failed SportScore refresh", { sk
     assert.equal(new Date(row.cached_at).toISOString(), initial.cachedAt, "failed refresh does not advance cached_at");
 
     const withinBackoff = await getSportScoreMatches("tennis", 20, now + 90_000);
-    assert.equal(calls, 3, "another process/cycle does not immediately retry the failed provider request");
-    assert.equal(withinBackoff.matches.length, 2);
+    assert.equal(calls, 4, "another process/cycle does not immediately retry the failed provider request");
+    assert.equal(withinBackoff.matches.length, 3);
     assert.equal(withinBackoff.cacheHit, true);
   } finally {
     globalThis.fetch = originalFetch;
