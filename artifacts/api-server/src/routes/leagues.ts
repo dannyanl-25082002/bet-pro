@@ -33,7 +33,7 @@ router.get("/", async (req, res) => {
     const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(leaguesTable).where(where);
     let query = db.select({
       id: leaguesTable.id, name: leaguesTable.name, externalId: leaguesTable.externalId,
-      sportId: leaguesTable.sportId, country: leaguesTable.country, logoUrl: leaguesTable.logoUrl,
+      sportScoreSlug: leaguesTable.sportScoreSlug, sportId: leaguesTable.sportId, country: leaguesTable.country, logoUrl: leaguesTable.logoUrl,
       isActive: leaguesTable.isActive, sportScoreSelected: leaguesTable.sportScoreSelected,
       createdAt: leaguesTable.createdAt,
       eventCount: sql<number>`(SELECT count(*)::int FROM events e WHERE e.league_id = ${leaguesTable.id} AND e.status IN ('upcoming','live') AND EXISTS (SELECT 1 FROM markets m JOIN odds o ON o.market_id = m.id WHERE m.event_id = e.id AND m.is_active = true AND m.is_locked = false AND o.is_active = true AND o.value::numeric >= 1.01))`,
@@ -59,10 +59,13 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     const sportId = parseId(req.body?.sportId);
     const country = cleanString(req.body?.country, 1, 60);
     const logoUrl = parseOptionalUrl(req.body?.logoUrl);
+    const sportScoreSlug = req.body?.sportScoreSlug === undefined || req.body?.sportScoreSlug === null || req.body?.sportScoreSlug === ""
+      ? null : cleanString(req.body.sportScoreSlug, 1, 120);
+    if (req.body?.sportScoreSlug && (!sportScoreSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(sportScoreSlug))) return res.status(400).json({ error: "sportScoreSlug no válido" });
     if (!name || !sportId || !country) return res.status(400).json({ error: "name, sportId y country son requeridos" });
     if (logoUrl === null) return res.status(400).json({ error: "La URL del logo no es válida (debe empezar por http:// o https://)" });
     const league = await db.transaction(async (tx) => {
-      const [created] = await tx.insert(leaguesTable).values({ name, sportId, country, logoUrl }).returning();
+      const [created] = await tx.insert(leaguesTable).values({ name, sportId, country, logoUrl, sportScoreSlug }).returning();
       await writeAudit(tx, { action: "create_league", entityType: "league", entityId: created.id, performedBy: req.userId!, details: created.name });
       return created;
     });
@@ -79,7 +82,7 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
 router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
   try {
     const updates: Record<string, unknown> = {};
-    const { name, country, logoUrl, isActive } = req.body ?? {};
+    const { name, country, logoUrl, isActive, sportScoreSlug } = req.body ?? {};
     if (name !== undefined) {
       const clean = cleanString(name, 1, 100);
       if (!clean) return res.status(400).json({ error: "Nombre no válido" });
@@ -94,6 +97,11 @@ router.patch("/:id", requirePermission("events.manage"), async (req, res) => {
       const clean = logoUrl === null || logoUrl === "" ? null : parseOptionalUrl(logoUrl);
       if (clean === null && logoUrl !== null && logoUrl !== "") return res.status(400).json({ error: "La URL del logo no es válida" });
       updates.logoUrl = clean ?? null;
+    }
+    if (sportScoreSlug !== undefined) {
+      const clean = sportScoreSlug === null || sportScoreSlug === "" ? null : cleanString(sportScoreSlug, 1, 120);
+      if (sportScoreSlug !== null && sportScoreSlug !== "" && (!clean || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(clean))) return res.status(400).json({ error: "sportScoreSlug no válido" });
+      updates.sportScoreSlug = clean;
     }
     if (isActive !== undefined) {
       if (typeof isActive !== "boolean") return res.status(400).json({ error: "isActive debe ser verdadero o falso" });
