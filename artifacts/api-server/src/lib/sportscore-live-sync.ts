@@ -4,6 +4,7 @@ import { getSportScoreMatches, type SportScoreSport } from "./sportscore-adapter
 import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
+import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
 import {
   isProviderFinalityMature,
   isProviderSettlementResumable,
@@ -22,8 +23,6 @@ function normalize(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
-
-import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
 
 function externalEventKey(value: string): number {
   let hash = 2166136261;
