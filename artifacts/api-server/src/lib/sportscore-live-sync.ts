@@ -418,8 +418,8 @@ export async function importSelectedSportScoreEvents(performedBy: number): Promi
     if (selectedLeagues.length === 0) continue;
     summary.leagues += selectedLeagues.length;
 
-    // A bounded provider response (max 50) is shared with the live-refresh path.
-    // Read the complete bounded cache payload; 50 silently dropped fixtures on busy sports.\n    const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
+    // Read the complete bounded cache payload; 50 silently dropped fixtures on busy sports.
+    const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
 
     for (const match of feed.matches) {
       if (!match.competition || !match.startsAt || !["upcoming", "live"].includes(match.status)) {
