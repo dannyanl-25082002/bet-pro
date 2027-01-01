@@ -30,7 +30,7 @@ test("PostgreSQL serializes SportScore cache refreshes across concurrent callers
     }) as typeof fetch;
 
     const results = await Promise.all(Array.from({ length: 8 }, () => getSportScoreMatches("football", 20, now)));
-    assert.equal(calls, 3, "only one caller should fetch yesterday, today and tomorrow across concurrent DB transactions");
+    assert.equal(calls, 4, "only one caller should fetch the previous two days, today and tomorrow across concurrent DB transactions");
     assert.equal(results.every(result => result.matches.length === 2), true, "only today and tomorrow upcoming fixtures are returned");
     assert.equal(results.filter(result => result.cacheHit).length, 7);
   } finally {
@@ -87,11 +87,11 @@ test("PostgreSQL persists retry backoff after a failed SportScore refresh", { sk
 
     const initial = await getSportScoreMatches("tennis", 20, now);
     assert.equal(initial.matches.length, 2);
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
 
     failToday = true;
     const stale = await getSportScoreMatches("tennis", 20, now + 60_001);
-    assert.equal(calls, 4, "one refresh attempt is made after the one-minute TTL");
+    assert.equal(calls, 5, "one refresh attempt is made after the one-minute TTL");
     assert.equal(stale.matches.length, 2, "the last successful upcoming fixtures remain available");
 
     const persisted = await db.execute(sql`
@@ -104,7 +104,7 @@ test("PostgreSQL persists retry backoff after a failed SportScore refresh", { sk
     assert.equal(new Date(row.cached_at).toISOString(), initial.cachedAt, "failed refresh does not advance cached_at");
 
     const withinBackoff = await getSportScoreMatches("tennis", 20, now + 90_000);
-    assert.equal(calls, 4, "another process/cycle does not immediately retry the failed provider request");
+    assert.equal(calls, 5, "another process/cycle does not immediately retry the failed provider request");
     assert.equal(withinBackoff.matches.length, 2);
     assert.equal(withinBackoff.cacheHit, true);
   } finally {
