@@ -350,9 +350,18 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
         }
         if (Object.keys(updates).length === 0) continue;
         updates.updatedAt = new Date();
-        await db.update(eventsTable).set(updates).where(
-          and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
-        );
+        if (updates.status === "suspended") {
+          await db.transaction(async tx => {
+            const [updatedEvent] = await tx.update(eventsTable).set(updates).where(
+              and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
+            ).returning({ id: eventsTable.id });
+            if (updatedEvent) await deactivateEventMarkets(tx, event.id);
+          });
+        } else {
+          await db.update(eventsTable).set(updates).where(
+            and(eq(eventsTable.id, event.id), eq(eventsTable.status, event.status)),
+          );
+        }
       }
 
       // Imported upcoming fixtures that remain in the past are hidden from the
