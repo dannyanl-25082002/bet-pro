@@ -193,6 +193,46 @@ test("refreshes today's fixtures each minute and tomorrow's fixtures every 30 mi
 });
 
 
+test("backs off after a failed refresh and serves the last successful fixtures", async () => {
+  clearSportScoreCache();
+  setSportScoreRequestBudgetForTests(async () => true);
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let failToday = false;
+  globalThis.fetch = (async input => {
+    calls += 1;
+    const url = new URL(String(input));
+    const date = url.searchParams.get("date");
+    if (failToday && date === "2026-12-28") {
+      return new Response("provider unavailable", { status: 503 });
+    }
+    return new Response(JSON.stringify({ fixtures: [
+      { id: date + "-next", home: "A", away: "B", status: "NS", time: date + "T18:00:00Z" },
+    ] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const now = Date.parse("2026-12-28T12:00:00Z");
+    const initial = await getSportScoreMatches("tennis", 10, now);
+    assert.equal(initial.matches.length, 2);
+    assert.equal(calls, 2);
+
+    failToday = true;
+    const stale = await getSportScoreMatches("tennis", 10, now + 60_001);
+    assert.equal(calls, 3, "one failed refresh is attempted after today's TTL expires");
+    assert.equal(stale.matches.length, 2, "last successful fixtures remain available");
+
+    const retryWindow = await getSportScoreMatches("tennis", 10, now + 90_000);
+    assert.equal(calls, 3, "failed refresh is not retried during the one-minute backoff");
+    assert.equal(retryWindow.matches.length, 2);
+    assert.equal(retryWindow.cachedAt, initial.cachedAt, "stale payload is not presented as freshly updated");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearSportScoreCache();
+    setSportScoreRequestBudgetForTests();
+  }
+});
+
 test("enforces the shared daily budget before contacting SportScore", async () => {
   clearSportScoreCache();
   setSportScoreRequestBudgetForTests(async () => false);
