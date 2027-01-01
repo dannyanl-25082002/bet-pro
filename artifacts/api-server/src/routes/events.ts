@@ -11,7 +11,7 @@ import { applyOddsBoost, combineOdds, payoutFor } from "../lib/money";
 import { validateIdParam, parseId } from "../lib/input";
 import { describeDbError } from "../lib/db-errors";
 import { recordBetSettlementAudit } from "../lib/bet-settlement-audit";
-import { refreshSelectedLiveEvents } from "../lib/sportscore-live-sync";
+import { refreshSelectedLiveEvents, importSelectedSportScoreEvents } from "../lib/sportscore-live-sync";
 import { isMarketAllowedForSport } from "../lib/market-compatibility";
 import type { Response } from "express";
 
@@ -208,6 +208,24 @@ router.post("/", requirePermission("events.manage"), async (req, res) => {
     if (handleDbError(err, res)) return;
     req.log.error(err);
     return res.status(500).json({ error: "Error interno" });
+  }
+});
+
+
+// POST /api/events/admin/sportscore/sync
+// Imports only upcoming/live fixtures from active leagues explicitly selected by an admin.
+router.post("/admin/sportscore/sync", requirePermission("events.manage"), async (req, res) => {
+  try {
+    const result = await importSelectedSportScoreEvents(req.userId!);
+    return res.json({
+      message: "Sincronización de partidos seleccionados completada",
+      ...result,
+      published: 0,
+      note: "Los eventos importados quedan privados hasta configurar mercados y cuotas válidas y habilitarlos.",
+    });
+  } catch (err) {
+    req.log.error(err);
+    return res.status(502).json({ error: "No se pudo completar la importación de SportScore. Inténtalo de nuevo cuando el proveedor esté disponible." });
   }
 });
 
