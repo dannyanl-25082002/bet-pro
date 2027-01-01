@@ -5,6 +5,7 @@ import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
 import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
+import { writeAudit } from "./audit";
 import {
   isProviderFinalityMature,
   isProviderSettlementResumable,
