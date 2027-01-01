@@ -237,7 +237,7 @@ async function getSportScoreMatchesInMemory(
   now = Date.now(),
   includeFinished = false,
 ): Promise<{ matches: SportScoreMatch[]; cachedAt: string; cacheHit: boolean }> {
-  const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const safeLimit = Math.min(1_000, Math.max(1, Math.trunc(limit)));
   const today = new Date(now);
   const tomorrow = new Date(now + 24 * 60 * 60_000);
   const todayKey = today.toISOString().slice(0, 10);
@@ -337,7 +337,7 @@ export async function getSportScoreMatches(
   if (reserveRequest !== reserveFromSharedBudget) {
     return getSportScoreMatchesInMemory(sport, limit, now, includeFinished);
   }
-  const safeLimit = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const safeLimit = Math.min(1_000, Math.max(1, Math.trunc(limit)));
   const todayKey = new Date(now).toISOString().slice(0, 10);
   const tomorrowKey = new Date(now + 24 * 60 * 60_000).toISOString().slice(0, 10);
 

@@ -5,6 +5,8 @@ import { settleFinishedProviderEvent } from "./automatic-settlement";
 import { recordBetSettlementAudit } from "./bet-settlement-audit";
 import { buildSystemProviderIncidentMetadata } from "./provider-incident-metadata";
 import { isStaleUpcomingProviderEvent } from "./sportscore-event-freshness";
+import { findSelectedSportScoreLeague, isEligibleSportScoreImportMatch } from "./sportscore-league-matching";
+import { writeAudit } from "./audit";
 import {
   isProviderFinalityMature,
   isProviderSettlementResumable,
@@ -23,6 +25,7 @@ function normalize(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase().replace(/[^a-z0-9]+/g, "");
 }
+
 
 function externalEventKey(value: string): number {
   let hash = 2166136261;
@@ -119,7 +122,7 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
       if (feed.cacheHit) continue;
       const leagueBySlug = new Map(selectedLeagues.filter(league => league.sportScoreSlug)
         .map(league => [league.sportScoreSlug!, league.id]));
-      const leagueByName = new Map(selectedLeagues.filter(league => !league.sportScoreSlug)
+      const leagueByName = new Map(selectedLeagues
         .map(league => [normalize(league.name), league.id]));
       const eventRows = await db.select().from(eventsTable).where(eq(eventsTable.sportId, sport.id));
       const eventByExternalId = new Map(
@@ -374,4 +377,131 @@ async function refreshSelectedLiveEventsUnlocked(): Promise<void> {
 /** Public entrypoint shared by API routes, socket refreshes and the worker. */
 export async function refreshSelectedLiveEvents(): Promise<void> {
   await refreshSelectedLiveEventsUnlocked();
+}
+
+
+/**
+ * Imports only upcoming/live fixtures belonging to leagues explicitly selected
+ * by an administrator. Imported rows are drafts: no markets or odds are created,
+ * so the public catalogue cannot expose them until an admin configures valid odds.
+ */
+export async function importSelectedSportScoreEvents(performedBy: number): Promise<{
+  imported: number;
+  duplicates: number;
+  ignored: number;
+  leagues: number;
+}> {
+  const summary = { imported: 0, duplicates: 0, ignored: 0, leagues: 0 };
+  for (const configured of SPORTS) {
+    const allSports = await db.select().from(sportsTable);
+    const sport = allSports.find(row => configured.slugs.includes(row.slug.toLowerCase()));
+    if (!sport) continue;
+    const selectedLeagues = await db.select().from(leaguesTable).where(and(
+      eq(leaguesTable.sportId, sport.id),
+      eq(leaguesTable.isActive, true),
+      eq(leaguesTable.sportScoreSelected, true),
+    ));
+    if (selectedLeagues.length === 0) continue;
+    summary.leagues += selectedLeagues.length;
+
+    // Read the complete bounded cache payload; 50 silently dropped fixtures on busy sports.
+    const feed = await getSportScoreMatches(configured.code, 1_000, Date.now(), false);
+
+    for (const match of feed.matches) {
+      if (!isEligibleSportScoreImportMatch(match)) {
+        summary.ignored++;
+        continue;
+      }
+      const league = findSelectedSportScoreLeague(match, selectedLeagues);
+      if (!league) {
+        summary.ignored++;
+        continue;
+      }
+      if (!match.home.trim() || !match.away.trim() || normalize(match.home) === normalize(match.away)) {
+        summary.ignored++;
+        continue;
+      }
+      const startTime = new Date(match.startsAt);
+      if (!Number.isFinite(startTime.getTime())) {
+        summary.ignored++;
+        continue;
+      }
+      const externalId = externalEventKey(configured.code + ":" + match.externalId);
+
+      const outcome = await db.transaction(async tx => {
+        // Serialize imports for this league; retries cannot create duplicate teams/events.
+        const [lockedLeague] = await tx.select().from(leaguesTable)
+          .where(eq(leaguesTable.id, league.id)).for("update").limit(1);
+        if (!lockedLeague || !lockedLeague.isActive || !lockedLeague.sportScoreSelected) return "ignored" as const;
+
+        const [existing] = await tx.select({ id: eventsTable.id })
+          .from(eventsTable).where(eq(eventsTable.externalId, externalId)).limit(1);
+        if (existing) return "duplicate" as const;
+
+        const existingTeams = await tx.select().from(teamsTable).where(eq(teamsTable.sportId, sport.id));
+        const findTeam = (name: string) => existingTeams.find(team => normalize(team.name) === normalize(name));
+        let homeTeam = findTeam(match.home);
+        let awayTeam = findTeam(match.away);
+
+        if (!homeTeam) {
+          const [created] = await tx.insert(teamsTable).values({
+            name: match.home,
+            sportId: sport.id,
+            leagueId: league.id,
+            country: lockedLeague.country || "Internacional",
+            logoUrl: match.homeLogo,
+          }).returning();
+          homeTeam = created;
+          existingTeams.push(created);
+        }
+        if (!awayTeam) {
+          const [created] = await tx.insert(teamsTable).values({
+            name: match.away,
+            sportId: sport.id,
+            leagueId: league.id,
+            country: lockedLeague.country || "Internacional",
+            logoUrl: match.awayLogo,
+          }).returning();
+          awayTeam = created;
+        }
+        if (!homeTeam || !awayTeam || homeTeam.id === awayTeam.id) return "ignored" as const;
+
+        const metadata = {
+          provider: "SportScore",
+          externalId: match.externalId,
+          fixtureSlug: match.slug,
+          competition: match.competition,
+          competitionSlug: match.competitionSlug,
+          importedAt: new Date().toISOString(),
+          visibility: "admin_only",
+        };
+        const [createdEvent] = await tx.insert(eventsTable).values({
+          externalId,
+          sportId: sport.id,
+          leagueId: league.id,
+          homeTeamId: homeTeam.id,
+          awayTeamId: awayTeam.id,
+          startTime,
+          status: match.status as "upcoming" | "live",
+          homeScore: match.homeScore,
+          awayScore: match.awayScore,
+          isFeatured: false,
+          sportDetails: JSON.stringify(metadata),
+        }).onConflictDoNothing().returning({ id: eventsTable.id });
+        if (!createdEvent) return "duplicate" as const;
+
+        await writeAudit(tx, {
+          action: "import_sportscore_event",
+          entityType: "event",
+          entityId: createdEvent.id,
+          performedBy,
+          details: `SportScore fixture imported as private draft: ${match.externalId} / ${lockedLeague.name}`,
+        });
+        return "imported" as const;
+      });
+
+      summary[outcome === "imported" ? "imported" : outcome === "duplicate" ? "duplicates" : "ignored"]++;
+    }
+  }
+  return summary;
 }
